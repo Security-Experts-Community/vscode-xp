@@ -1404,11 +1404,18 @@ export class Configuration {
   }
 
   /**
-   * Пользователь явно указал внешний LSP-сервер. В этом случае встроенный LSP (legacy-сервер и
-   * языковые провайдеры расширения) не запускается: он дублирует внешний и конфликтует с ним.
+   * Внешний LSP-сервер: явно заданный в xpConfig.lspServerExecutablePath (даже если файла по этому
+   * пути нет) или найденный в каталоге KBT. Если он есть, встроенный LSP не запускается.
    */
-  public isBuiltInLspDisabled(): boolean {
-    return this.getLSPMode() !== 'legacy' && !!this.getExplicitSetting('lspServerExecutablePath');
+  public getExternalLSPServerPath(): string | undefined {
+    if (this.getLSPMode() === 'legacy') {
+      return undefined;
+    }
+
+    return (
+      this.getExplicitSetting('lspServerExecutablePath') ??
+      this.getResolvedLSPServerExecutablePath()
+    );
   }
 
   public getDirectFormatterExecutablePath(): string {

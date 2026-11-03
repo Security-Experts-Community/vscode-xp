@@ -70,7 +70,7 @@
 	"xp.xpConfig.macos.showContainerSetupPromptDescription": "Show the macOS container backend setup prompt on extension activation.",
 	"xp.xpConfig.correlatorTimeoutDescription": "Max correlation time in seconds. If the time is exceeded, the correlation will be canceled.",
 	"xp.xpConfig.integrationTests.buildCacheDescription": "Rebuild graphs and table lists before running integration tests only if the files of the corresponding content type have changed.",
-	"xp.xpConfig.lspServerExecutablePathDescription": "Path of the LSP server executable. On local macOS and in Docker tool mode this must point to an evt-xp-language-server binary on the host if you want LSP features: the server runs on the host while the other tools run in the container. When the path is set, the built-in LSP of the extension (legacy server, completion, signature help, rename and semantic highlighting) is disabled completely.",
+	"xp.xpConfig.lspServerExecutablePathDescription": "Path of the LSP server executable. On local macOS and in Docker tool mode this must point to an evt-xp-language-server binary on the host if you want LSP features: the server runs on the host while the other tools run in the container. When the path is set or the LSP server is found in the KBT directory, the built-in LSP of the extension (legacy server, completion, signature help, rename and semantic highlighting) is disabled completely.",
 	"xp.xpConfig.formatterExecutablePathDescription": "Optional path of the formatter executable. On local macOS this can point to a native evt-xp-formatter binary; if empty, Docker formatting will be used in Docker tool mode.",
 
 	"xp.xpConfig.originDescription": "Vendor information. Used to export objects to a KB file.",

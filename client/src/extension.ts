@@ -51,6 +51,9 @@ let siemCustomPackingTaskProvider: vscode.Disposable | undefined;
 interface LspStartupResult {
   client?: LanguageClient;
   usesKbtFormatter: boolean;
+  // Внешний LSP-сервер найден: встроенный LSP (legacy-сервер и языковые провайдеры расширения)
+  // не запускается, так как дублирует внешний и конфликтует с ним.
+  builtInLspDisabled: boolean;
 }
 
 class XpLanguageClient extends LanguageClient {
@@ -197,10 +200,8 @@ export async function activate(context: ExtensionContext): Promise<void> {
       Log.info('Registered fallback XP formatter because KBT LSP formatting is not active.');
     }
 
-    if (config.isBuiltInLspDisabled()) {
-      Log.info(
-        'Skipping built-in XP language providers because xpConfig.lspServerExecutablePath is set explicitly.'
-      );
+    if (lspStartupResult.builtInLspDisabled) {
+      Log.info('Skipping built-in XP language providers because an external XPLang LSP is used.');
     } else {
       // Подпись функций.
       await XpSignatureHelpProvider.init(context);
@@ -315,7 +316,8 @@ async function configureLSPClient(
 
           return {
             client: externalClient,
-            usesKbtFormatter: true
+            usesKbtFormatter: true,
+            builtInLspDisabled: true
           };
         } catch (error) {
           vscode.window.showErrorMessage(
@@ -327,7 +329,8 @@ async function configureLSPClient(
 
         return {
           client: undefined,
-          usesKbtFormatter: false
+          usesKbtFormatter: false,
+          builtInLspDisabled: true
         };
       }
 
@@ -336,7 +339,8 @@ async function configureLSPClient(
       );
       return {
         client: undefined,
-        usesKbtFormatter: false
+        usesKbtFormatter: false,
+        builtInLspDisabled: false
       };
     }
 
@@ -384,18 +388,17 @@ async function configureLSPClient(
 
           return {
             client: externalClient,
-            usesKbtFormatter: true
+            usesKbtFormatter: true,
+            builtInLspDisabled: true
           };
         } catch (error) {
           // Падение KBT LSP не должно ронять активацию расширения целиком: без него остаётся
-          // рабочим весь остальной функционал, а подсветка и автодополнение берутся из legacy LSP.
+          // рабочим весь остальной функционал. Legacy LSP при этом не запускается, чтобы не
+          // подменять выбранный внешний сервер.
           vscode.window.showErrorMessage(
             'Failed to start XPLang Language Server: ' + error.message
           );
-          Log.error(
-            'Failed to start KBT XPLang LSP server. Falling back to the legacy one.',
-            error
-          );
+          Log.error('Failed to start KBT XPLang LSP server.', error);
           await stopFailedLspClient(externalClient);
         }
       }
@@ -405,16 +408,21 @@ async function configureLSPClient(
     Log.warn(`Exception while searching XPLang LSP server: ${e.message}`);
   }
 
-  if (config.isBuiltInLspDisabled()) {
-    const message = config.getMessage(
-      'LSPServer.BuiltInLspDisabled',
-      config.getDirectLSPServerExecutablePath()
-    );
+  let externalLspServerPath: string | undefined;
+  try {
+    externalLspServerPath = config.getExternalLSPServerPath();
+  } catch (error) {
+    Log.warn(`Exception while searching XPLang LSP server: ${error.message}`);
+  }
+
+  if (externalLspServerPath) {
+    const message = config.getMessage('LSPServer.BuiltInLspDisabled', externalLspServerPath);
     Log.warn(message);
     vscode.window.showWarningMessage(message);
     return {
       client: undefined,
-      usesKbtFormatter: false
+      usesKbtFormatter: false,
+      builtInLspDisabled: true
     };
   }
 
@@ -489,7 +497,8 @@ async function configureLSPClient(
 
   return {
     client: legacyClient,
-    usesKbtFormatter: false
+    usesKbtFormatter: false,
+    builtInLspDisabled: false
   };
 }
 

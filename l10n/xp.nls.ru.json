@@ -47,7 +47,7 @@
 
     "LSPServer.ServerExecutableFoundAt": "Исполняемый файл XPLang LSP сервера найден по пути {0}",
     "LSPServer.UsingLegacyLSPServer": "Не удалось найти исполняемый файл XPLang LSP сервера, будет использована старая версия LSP сервера",
-    "LSPServer.BuiltInLspDisabled": "Встроенный XPLang LSP-сервер отключен, так как задан параметр xpConfig.lspServerExecutablePath, но внешний LSP-сервер '{0}' запустить не удалось. Проверьте путь в настройках или очистите его, чтобы использовать встроенный LSP-сервер",
+    "LSPServer.BuiltInLspDisabled": "Встроенный XPLang LSP-сервер отключен, так как найден внешний LSP-сервер '{0}', но запустить его не удалось. Проверьте параметр xpConfig.lspServerExecutablePath или выберите legacy в параметре xpConfig.lspMode, чтобы использовать встроенный LSP-сервер",
     "LSPServer.ServerHasStarted": "XPLang LSP сервер успешно запущен. PID: {0}",
 
     "View.ObjectTree.Message.TheKnowledgeBaseIsNotInitialized": "База знаний не найдена. Создать стандартные папки для продукта {0}?",
