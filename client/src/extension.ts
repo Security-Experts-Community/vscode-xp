@@ -190,12 +190,6 @@ export async function activate(context: ExtensionContext): Promise<void> {
       new XPPackingTaskProvider(config)
     );
 
-    // Подпись функций.
-    await XpSignatureHelpProvider.init(context);
-
-    // Автодополнение функций.
-    await XpCompletionItemProvider.init(config);
-    await XpEnumValuesCompletionItemProvider.init(config);
     if (lspStartupResult.usesKbtFormatter) {
       Log.info('Skipping fallback XP formatter registration because KBT LSP formatting is active.');
     } else {
@@ -203,21 +197,34 @@ export async function activate(context: ExtensionContext): Promise<void> {
       Log.info('Registered fallback XP formatter because KBT LSP formatting is not active.');
     }
 
-    context.subscriptions.push(
-      vscode.languages.registerRenameProvider(
-        {
-          scheme: 'file',
-          language: 'co'
-        },
-        new XpRenameProvide()
-      )
-    );
+    if (config.isBuiltInLspDisabled()) {
+      Log.info(
+        'Skipping built-in XP language providers because xpConfig.lspServerExecutablePath is set explicitly.'
+      );
+    } else {
+      // Подпись функций.
+      await XpSignatureHelpProvider.init(context);
 
-    // Не очень понятно как тут сделать разумно.
-    const tokenModifiers = ['declaration', 'documentation'];
-    const tokenTypes = ['function', 'variable'];
-    const legend = new vscode.SemanticTokensLegend(tokenTypes, tokenModifiers);
-    await XpDocumentHighlightProvider.init(config, legend);
+      // Автодополнение функций.
+      await XpCompletionItemProvider.init(config);
+      await XpEnumValuesCompletionItemProvider.init(config);
+
+      context.subscriptions.push(
+        vscode.languages.registerRenameProvider(
+          {
+            scheme: 'file',
+            language: 'co'
+          },
+          new XpRenameProvide()
+        )
+      );
+
+      // Не очень понятно как тут сделать разумно.
+      const tokenModifiers = ['declaration', 'documentation'];
+      const tokenTypes = ['function', 'variable'];
+      const legend = new vscode.SemanticTokensLegend(tokenTypes, tokenModifiers);
+      await XpDocumentHighlightProvider.init(config, legend);
+    }
 
     Log.info(`Extension '${Configuration.getExtensionDisplayName()}' is activated`);
   } catch (error) {
@@ -396,6 +403,19 @@ async function configureLSPClient(
   } catch (e) {
     // if error just use legacy server
     Log.warn(`Exception while searching XPLang LSP server: ${e.message}`);
+  }
+
+  if (config.isBuiltInLspDisabled()) {
+    const message = config.getMessage(
+      'LSPServer.BuiltInLspDisabled',
+      config.getDirectLSPServerExecutablePath()
+    );
+    Log.warn(message);
+    vscode.window.showWarningMessage(message);
+    return {
+      client: undefined,
+      usesKbtFormatter: false
+    };
   }
 
   Log.info(config.getMessage('LSPServer.UsingLegacyLSPServer'));

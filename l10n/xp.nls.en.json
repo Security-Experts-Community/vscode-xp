@@ -47,6 +47,7 @@
 
     "LSPServer.ServerExecutableFoundAt": "XPLang LSP server executable found at {0}",
     "LSPServer.UsingLegacyLSPServer": "Can't find XPLang LSP server executable, switch to legacy version",
+    "LSPServer.BuiltInLspDisabled": "The built-in XPLang LSP server is disabled because xpConfig.lspServerExecutablePath is set, but the external LSP server '{0}' could not be started. Check the path in the settings or clear it to use the built-in LSP server",
     "LSPServer.ServerHasStarted": "XPLang LSP server has successfully started. PID: {0}",
 
     "View.ObjectTree.Message.TheKnowledgeBaseIsNotInitialized": "The knowledge base was not found. Create standard folders for {0}?",

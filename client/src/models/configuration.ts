@@ -1395,6 +1395,14 @@ export class Configuration {
     return lspServerExecutablePath;
   }
 
+  /**
+   * Пользователь явно указал внешний LSP-сервер. В этом случае встроенный LSP (legacy-сервер и
+   * языковые провайдеры расширения) не запускается: он дублирует внешний и конфликтует с ним.
+   */
+  public isBuiltInLspDisabled(): boolean {
+    return this.getLSPMode() !== 'legacy' && !!this.getExplicitSetting('lspServerExecutablePath');
+  }
+
   public getDirectFormatterExecutablePath(): string {
     const configuration = this.getWorkspaceConfiguration();
     const formatterExecutablePath = configuration.get<string>('formatterExecutablePath');
