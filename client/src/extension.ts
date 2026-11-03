@@ -285,11 +285,13 @@ async function configureLSPClient(
   const initializationOptions = await buildKbtLspInitializationOptions(config);
 
   try {
-    if (config.isLocalMacOS()) {
+    // На macOS и в Docker-режиме LSP-сервер из xpConfig.lspServerExecutablePath запускается на
+    // хосте, а инструменты XP при этом могут выполняться в контейнере.
+    if (config.isLocalMacOS() || config.shouldRunLspOnHost()) {
       const lspServerExecutablePath = config.getResolvedLSPServerExecutablePath();
       if (lspServerExecutablePath) {
         Log.info(config.getMessage('LSPServer.ServerExecutableFoundAt', lspServerExecutablePath));
-        const serverOptions = createNativeMacLspServerOptions(config, lspServerExecutablePath);
+        const serverOptions = createHostLspServerOptions(config, lspServerExecutablePath);
 
         const clientOptions: LanguageClientOptions = {
           documentSelector,
@@ -342,7 +344,7 @@ async function configureLSPClient(
       Log.info('Skipping external KBT LSP startup because xpConfig.lspMode=legacy.');
     } else if (config.shouldUseDockerToolRunner()) {
       Log.info(
-        'Skipping external KBT LSP startup in Docker tool execution mode. Falling back to the legacy in-extension LSP because the containerized KBT LSP still requires additional configuration/taxonomy plumbing.'
+        'Skipping external KBT LSP startup in Docker tool execution mode because xpConfig.lspServerExecutablePath does not point to an executable on the host. The containerized KBT LSP is not supported.'
       );
     } else {
       const lspServerExecutablePath = config.getResolvedLSPServerExecutablePath();
@@ -352,15 +354,13 @@ async function configureLSPClient(
         // Без transport клиент общается с процессом по его stdin/stdout напрямую. Указывать
         // TransportKind.stdio нельзя: клиент добавит в командную строку аргумент --stdio, а
         // evt-xp-language-server его не понимает и завершается с кодом 1.
-        const serverOptions = config.isLocalMacOS()
-          ? createNativeMacLspServerOptions(config, lspServerExecutablePath)
-          : {
-              command: lspServerExecutablePath,
-              args: [],
-              options: {
-                cwd: __dirname
-              }
-            };
+        const serverOptions = {
+          command: lspServerExecutablePath,
+          args: [],
+          options: {
+            cwd: __dirname
+          }
+        };
 
         const clientOptions: LanguageClientOptions = {
           documentSelector,
@@ -500,17 +500,16 @@ async function buildKbtLspInitializationOptions(
     locale: vscode.env.language
   };
 
-  const shouldUseHostPathsForLsp =
-    config.isLocalMacOS() && !!config.getResolvedLSPServerExecutablePath();
+  const shouldUseHostPathsForLsp = config.shouldRunLspOnHost();
   const mapLspPath = (value: string) =>
     shouldUseHostPathsForLsp ? value : config.mapPathForExecution(value);
 
   // Taxonomy и schema резолвятся независимо: отсутствие KBT-таксономии не должно мешать
   // построению schema (и наоборот), поэтому каждый шаг обёрнут в собственный try.
   try {
-    // Гибридный режим macOS (нативный LSP + Docker-бэкенд): KBT живёт в контейнере, а
-    // нативному серверу нужны хостовые пути — выгружаем taxonomy из контейнера на хост.
-    const stagedTaxonomy = config.isMacOsNativeLspWithDockerBackend()
+    // Гибридный режим (LSP на хосте + Docker-бэкенд): KBT живёт в контейнере, а серверу на
+    // хосте нужны хостовые пути — выгружаем taxonomy из контейнера на хост.
+    const stagedTaxonomy = config.isHostLspWithDockerBackend()
       ? await config.stageTaxonomyFromContainer()
       : undefined;
 
@@ -551,7 +550,7 @@ async function buildKbtLspInitializationOptions(
   return initializationOptions;
 }
 
-function createNativeMacLspServerOptions(
+function createHostLspServerOptions(
   config: Configuration,
   lspServerExecutablePath: string
 ): ServerOptions {

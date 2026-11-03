@@ -206,23 +206,31 @@ export class Configuration {
   }
 
   private shouldUseNativeMacLspPaths(): boolean {
-    return this.isLocalMacOS() && !!this.getResolvedLSPServerExecutablePath();
+    return this.shouldRunLspOnHost();
   }
 
   /**
-   * Гибридный режим macOS: нативный XPLang LSP-сервер + Docker-бэкенд с инструментами XP.
-   * Выгружаем из запущенного контейнера на хост taxonomy из KBT.
+   * LSP-сервер запускается на хосте и получает хостовые пути: на локальной macOS и в Docker-режиме,
+   * если путь до сервера задан в xpConfig.lspServerExecutablePath. Остальные инструменты XP при
+   * этом могут выполняться в контейнере.
    */
-  public isMacOsNativeLspWithDockerBackend(): boolean {
+  public shouldRunLspOnHost(): boolean {
     return (
-      this.isLocalMacOS() &&
-      !!this.getResolvedLSPServerExecutablePath() &&
-      this.shouldUseDockerToolRunner()
+      (this.isLocalMacOS() || this.shouldUseDockerToolRunner()) &&
+      !!this.getResolvedLSPServerExecutablePath()
     );
   }
 
   /**
-   * Хостовый staging-каталог, куда выгружается taxonomy из контейнера для нативного LSP.
+   * Гибридный режим: LSP-сервер на хосте + Docker-бэкенд с инструментами XP.
+   * Выгружаем из запущенного контейнера на хост taxonomy из KBT.
+   */
+  public isHostLspWithDockerBackend(): boolean {
+    return this.shouldUseDockerToolRunner() && !!this.getResolvedLSPServerExecutablePath();
+  }
+
+  /**
+   * Хостовый staging-каталог, куда выгружается taxonomy из контейнера для LSP на хосте.
    */
   public getContainerLspInputsDirectory(): string {
     return path.join(this.getBaseOutputDirectoryPath(), 'lsp-inputs');
@@ -1497,7 +1505,7 @@ export class Configuration {
 
     if (this.shouldUseDockerToolRunner()) {
       Log.info(
-        'Skipping local KBT LSP auto-detection in Docker tool execution mode. External KBT LSP is not launched via Docker because host file URIs are not mapped into the LSP protocol yet.'
+        'Skipping local KBT LSP auto-detection in Docker tool execution mode. Set xpConfig.lspServerExecutablePath to run an XPLang language server on the host; the containerized KBT LSP is not launched because host file URIs are not mapped into the LSP protocol yet.'
       );
       return;
     }
