@@ -63,8 +63,8 @@ export class SetKBTVersionCommand {
 
   /**
    * @param kbtVersion версия, выбранная пользователем. Если её нет, то версия определяется по
-   * настройкам и запомненному состоянию, а сами настройки не переписываются: иначе выбранный
-   * вручную путь к KBT затирался бы при каждой активации расширения.
+   * настройкам и запомненному состоянию, а отдельно подложенная в kbtBaseDirectory поставка
+   * остаётся выбранной.
    */
   private async updateKBTVersionStatusBarItem(
     item: vscode.StatusBarItem,
@@ -86,9 +86,8 @@ export class SetKBTVersionCommand {
     await config.setKBTVersion(kbtVersion);
     Log.info(`Current KBT version: ${kbtVersion}`);
 
-    if (isExplicitlySelected) {
-      await SetKBTVersionCommand.updateKbtBaseDirectorySetting(config, kbtVersion);
-    }
+    // Версия, выбранная из списка, заменяет и отдельно подложенную в kbtBaseDirectory поставку.
+    await config.persistKbtPaths(kbtVersion, isExplicitlySelected);
 
     Log.debug('-= Updating LSP configuration =-');
 
@@ -116,47 +115,7 @@ export class SetKBTVersionCommand {
 
     item.text = kbtVersion;
     // Подсказка при наведении.
-    item.tooltip = 'Choose KBT version from availible.';
+    item.tooltip = `Choose KBT version from availible.\n${config.getKbtBaseDirectory()}`;
     item.show();
-  }
-
-  /**
-   * Перенацеливает на выбранную версию настройки, которые пользователь задал явно. Настройки,
-   * которых у пользователя нет, не создаются: пути к KBT вычисляются от выбранной версии,
-   * а записанное значение затем указывало бы на прежнюю поставку.
-   */
-  private static async updateKbtBaseDirectorySetting(
-    config: Configuration,
-    kbtVersion: string
-  ): Promise<void> {
-    const kbtVersionsDirectory = config.getKbtVersionsDirectory();
-    if (!kbtVersionsDirectory) {
-      return;
-    }
-
-    const newKbtBaseDirectory = join(kbtVersionsDirectory, kbtVersion);
-    if (!fs.existsSync(newKbtBaseDirectory)) {
-      return;
-    }
-
-    try {
-      if (await config.updateExplicitSetting('kbtBaseDirectory', newKbtBaseDirectory)) {
-        Log.info(`Updated kbtBaseDirectory to: ${newKbtBaseDirectory}`);
-      }
-    } catch (error) {
-      Log.warn(`Failed to update kbtBaseDirectory: ${error.message}`);
-    }
-
-    try {
-      const lspServerPath = config.getResolvedLSPServerExecutablePath();
-      if (
-        lspServerPath &&
-        (await config.updateExplicitSetting('lspServerExecutablePath', lspServerPath))
-      ) {
-        Log.info(`Updated lspServerExecutablePath to: ${lspServerPath}`);
-      }
-    } catch (error) {
-      Log.warn(`Failed to update lspServerExecutablePath: ${error.message}`);
-    }
   }
 }

@@ -624,16 +624,18 @@ function createHostLspServerOptions(
  * не смешивались со старыми, и предлагаем перезагрузить окно.
  */
 function subscribeToKbtSettingsChanges(context: ExtensionContext, config: Configuration): void {
-  const watchedSettings = [
-    'xpConfig.kbtBaseDirectory',
-    'xpConfig.kbtVersionsDirectory',
-    'xpConfig.lspServerExecutablePath',
-    'xpConfig.formatterExecutablePath'
-  ];
+  const watchedSettings = Configuration.KBT_PATH_SETTINGS.map(
+    (section) => `${config.getExtensionSettingsPrefix()}.${section}`
+  );
 
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(async (event) => {
       if (!watchedSettings.some((setting) => event.affectsConfiguration(setting))) {
+        return;
+      }
+
+      // Пути, которые расширение само прописало в настройках, перезагрузки не требуют.
+      if (!config.haveKbtPathSettingsChanged()) {
         return;
       }
 

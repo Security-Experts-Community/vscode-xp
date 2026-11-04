@@ -30,6 +30,19 @@ export type EncodingType = 'windows-1251' | 'utf-8' | 'utf-16';
 
 export class Configuration {
   private SIEMJVersion: string;
+  private kbtPathSettingsSnapshot: string | undefined;
+  private isPersistingKbtPaths = false;
+
+  private static readonly KBT_VERSIONS_DIRECTORY_STATE_KEY = 'KBTVersionsDirectory';
+  private static readonly KBT_TOOL_PATH_SETTINGS = [
+    'lspServerExecutablePath',
+    'formatterExecutablePath'
+  ];
+  public static readonly KBT_PATH_SETTINGS = [
+    'kbtBaseDirectory',
+    'kbtVersionsDirectory',
+    ...Configuration.KBT_TOOL_PATH_SETTINGS
+  ];
   private constructor(context: vscode.ExtensionContext) {
     this.context = context;
 
@@ -590,24 +603,24 @@ export class Configuration {
   }
 
   /**
-   * Обновляет настройку в той области (folder/workspace/user), где пользователь уже задал её
-   * значение. Если настройка не задана явно, значение не записывается: расширение не должно
-   * создавать за пользователя настройки, которые потом перекрывают вычисляемые пути.
+   * Записывает значение настройки в ту область (folder/workspace/user), где она уже задана явно,
+   * а если нигде не задана, то в пользовательские настройки. Так найденные расширением пути
+   * становятся видны в настройках и их можно поменять.
    *
-   * @returns была ли настройка обновлена.
+   * @returns была ли настройка изменена.
    */
-  public async updateExplicitSetting(section: string, value: string): Promise<boolean> {
+  public async updateSetting(section: string, value: string): Promise<boolean> {
     const configuration = this.getWorkspaceConfiguration();
     const setting = configuration.inspect<string>(section);
 
-    let target: vscode.ConfigurationTarget;
+    let target = vscode.ConfigurationTarget.Global;
     if (setting?.workspaceFolderValue?.trim()) {
       target = vscode.ConfigurationTarget.WorkspaceFolder;
     } else if (setting?.workspaceValue?.trim()) {
       target = vscode.ConfigurationTarget.Workspace;
-    } else if (setting?.globalValue?.trim()) {
-      target = vscode.ConfigurationTarget.Global;
-    } else {
+    }
+
+    if (this.getExplicitSetting(section) === value) {
       return false;
     }
 
@@ -616,20 +629,29 @@ export class Configuration {
   }
 
   /**
-   * Возвращает актуальную версию KBT: либо следующую из заданного пользователем пути, либо
-   * запомненную ранее, либо первую доступную в директории с версиями.
+   * Возвращает актуальную версию KBT.
    *
-   * Запомненная версия проверяется на существование: после смены директории с версиями в кеше
-   * воркспейса остаётся версия из прежней директории, и без проверки все пути продолжают
-   * собираться от неё.
+   * Версия выбирается в директории с версиями (xpConfig.kbtVersionsDirectory): та, на которую
+   * указывает xpConfig.kbtBaseDirectory, запомненная ранее или первая доступная. Если же
+   * xpConfig.kbtBaseDirectory указывает за пределы директории с версиями, это отдельно
+   * подложенная поставка (например, тестовая сборка), и версия берётся из неё.
    */
   public resolveKbtVersion(): string | undefined {
+    const kbtVersionsDirectory = this.getKbtVersionsDirectory();
     const explicitBaseDirectory = this.getExplicitSetting('kbtBaseDirectory');
     if (explicitBaseDirectory) {
-      return path.basename(explicitBaseDirectory);
+      if (!this.isKbtBaseDirectoryFromVersions(explicitBaseDirectory)) {
+        return path.basename(explicitBaseDirectory);
+      }
+
+      if (
+        this.isSamePath(path.dirname(explicitBaseDirectory), kbtVersionsDirectory) &&
+        fs.existsSync(explicitBaseDirectory)
+      ) {
+        return path.basename(explicitBaseDirectory);
+      }
     }
 
-    const kbtVersionsDirectory = this.getKbtVersionsDirectory();
     if (!kbtVersionsDirectory || !fs.existsSync(kbtVersionsDirectory)) {
       Log.warn(`KBT versions directory not found: '${kbtVersionsDirectory}'`);
       return undefined;
@@ -654,22 +676,189 @@ export class Configuration {
   }
 
   /**
-   * Выбирает версию KBT, если она ещё не выбрана или указывает на несуществующую директорию.
+   * Выбирает версию KBT, если она ещё не выбрана или указывает на несуществующую директорию,
+   * и прописывает в настройках найденные пути к KBT.
    */
   public async autoSelectKbtVersionIfNeeded(): Promise<void> {
+    this.rememberKbtPathSettings();
     if (this.shouldUseDockerToolRunner()) {
       return;
     }
 
     try {
       const kbtVersion = this.resolveKbtVersion();
-      if (kbtVersion && kbtVersion !== this.getKbtVersion()) {
+      if (!kbtVersion) {
+        return;
+      }
+
+      if (kbtVersion !== this.getKbtVersion()) {
         await this.setKBTVersion(kbtVersion);
         Log.info(`Automatically selected KBT version: ${kbtVersion}`);
       }
+
+      await this.persistKbtPaths(kbtVersion);
     } catch (error) {
       Log.warn(`Failed to auto-select KBT: ${error.message}`);
     }
+  }
+
+  /**
+   * Прописывает в настройках директорию с версиями KBT и директорию выбранной версии, а также
+   * найденные в ней LSP-сервер и форматтер.
+   *
+   * Если xpConfig.kbtBaseDirectory указывает на поставку вне директории с версиями, она остаётся
+   * как есть: это осознанная подмена версии, и выбор версии из списка её не затирает, пока
+   * пользователь не выберет версию явно (`selectFromVersions`).
+   */
+  public async persistKbtPaths(kbtVersion: string, selectFromVersions = false): Promise<void> {
+    this.isPersistingKbtPaths = true;
+    try {
+      await this.writeKbtPaths(kbtVersion, selectFromVersions);
+    } finally {
+      this.isPersistingKbtPaths = false;
+      this.rememberKbtPathSettings();
+    }
+  }
+
+  private async writeKbtPaths(kbtVersion: string, selectFromVersions: boolean): Promise<void> {
+    const kbtVersionsDirectory = this.getKbtVersionsDirectory();
+    const previousBaseDirectory = this.getExplicitSetting('kbtBaseDirectory');
+
+    if (fs.existsSync(kbtVersionsDirectory)) {
+      await this.updateKbtPathSetting('kbtVersionsDirectory', kbtVersionsDirectory);
+    }
+
+    const isBaseDirectoryFromVersions =
+      !previousBaseDirectory || this.isKbtBaseDirectoryFromVersions(previousBaseDirectory);
+    const kbtBaseDirectory = path.join(kbtVersionsDirectory, kbtVersion);
+    if ((selectFromVersions || isBaseDirectoryFromVersions) && fs.existsSync(kbtBaseDirectory)) {
+      await this.updateKbtPathSetting('kbtBaseDirectory', kbtBaseDirectory);
+      if (previousBaseDirectory) {
+        await this.rebaseKbtToolSettings(previousBaseDirectory, kbtBaseDirectory);
+      }
+    }
+
+    await this.persistDetectedKbtToolPaths();
+
+    await this.context.globalState.update(
+      Configuration.KBT_VERSIONS_DIRECTORY_STATE_KEY,
+      kbtVersionsDirectory
+    );
+  }
+
+  /**
+   * Пути к LSP-серверу и форматтеру, заданные внутри прежней версии KBT, переносятся в новую.
+   * Пути вне KBT заданы пользователем отдельно и не меняются.
+   */
+  private async rebaseKbtToolSettings(
+    previousBaseDirectory: string,
+    kbtBaseDirectory: string
+  ): Promise<void> {
+    for (const section of Configuration.KBT_TOOL_PATH_SETTINGS) {
+      const toolPath = this.getExplicitSetting(section);
+      if (!toolPath) {
+        continue;
+      }
+
+      const relativePath = path.relative(previousBaseDirectory, toolPath);
+      if (relativePath.startsWith('..') || path.isAbsolute(relativePath)) {
+        continue;
+      }
+
+      const newToolPath = path.join(kbtBaseDirectory, relativePath);
+      if (fs.existsSync(newToolPath)) {
+        await this.updateKbtPathSetting(section, newToolPath);
+      }
+    }
+  }
+
+  /**
+   * Прописывает в настройках найденные в KBT LSP-сервер и форматтер. На macOS в KBT нет нативных
+   * сборок, а в Docker-режиме утилиты лежат в контейнере, поэтому там пути не ищутся.
+   */
+  private async persistDetectedKbtToolPaths(): Promise<void> {
+    if (this.isLocalMacOS() || this.shouldUseDockerToolRunner()) {
+      return;
+    }
+
+    const detectors: [string, () => string | undefined][] = [
+      [
+        'lspServerExecutablePath',
+        () => (this.getLSPMode() === 'legacy' ? undefined : this.getKBTLSPFullPath())
+      ],
+      ['formatterExecutablePath', () => this.getResolvedFormatterExecutablePath()]
+    ];
+
+    for (const [section, detect] of detectors) {
+      if (this.getExplicitSetting(section)) {
+        continue;
+      }
+
+      try {
+        const toolPath = detect();
+        if (toolPath) {
+          await this.updateKbtPathSetting(section, toolPath);
+        }
+      } catch (error) {
+        Log.warn(`Failed to detect xpConfig.${section}: ${error.message}`);
+      }
+    }
+  }
+
+  private async updateKbtPathSetting(section: string, value: string): Promise<void> {
+    if (await this.updateSetting(section, value)) {
+      Log.info(`Updated xpConfig.${section} to: ${value}`);
+    }
+  }
+
+  /**
+   * Директория KBT выбрана из директории с версиями: текущей или той, что была задана при
+   * прошлом выборе версии (после смены директории с версиями выбор нужно сделать заново).
+   */
+  private isKbtBaseDirectoryFromVersions(kbtBaseDirectory: string): boolean {
+    const parentDirectory = path.dirname(kbtBaseDirectory);
+    return [
+      this.getKbtVersionsDirectory(),
+      this.context.globalState.get<string>(Configuration.KBT_VERSIONS_DIRECTORY_STATE_KEY)
+    ].some(
+      (versionsDirectory) =>
+        versionsDirectory && this.isSamePath(parentDirectory, versionsDirectory)
+    );
+  }
+
+  private isSamePath(first: string, second: string): boolean {
+    const normalize = (value: string) => {
+      const resolved = path.resolve(value);
+      return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    };
+
+    return normalize(first) === normalize(second);
+  }
+
+  /**
+   * Запоминает текущие значения путей к KBT, чтобы отличать записи расширения от правок
+   * пользователя (см. {@link haveKbtPathSettingsChanged}).
+   */
+  public rememberKbtPathSettings(): void {
+    this.kbtPathSettingsSnapshot = this.getKbtPathSettingsSnapshot();
+  }
+
+  /**
+   * Изменились ли пути к KBT с момента последнего {@link rememberKbtPathSettings}. События смены
+   * настроек от собственных записей расширения так отсеиваются и не предлагают перезагрузку.
+   */
+  public haveKbtPathSettingsChanged(): boolean {
+    if (this.isPersistingKbtPaths) {
+      return false;
+    }
+
+    return this.getKbtPathSettingsSnapshot() !== this.kbtPathSettingsSnapshot;
+  }
+
+  private getKbtPathSettingsSnapshot(): string {
+    return JSON.stringify(
+      Configuration.KBT_PATH_SETTINGS.map((section) => this.getExplicitSetting(section) ?? null)
+    );
   }
 
   /**
@@ -687,8 +876,6 @@ export class Configuration {
       return kbtVersionsDirectory;
     }
 
-    // Директория по умолчанию намеренно не записывается в настройки: записанное значение
-    // неотличимо от выбора пользователя и не даёт сменить путь при следующем запуске.
     const globalStorageUri = this.context.globalStorageUri;
     return vscode.Uri.joinPath(globalStorageUri, 'kbt').fsPath;
   }
