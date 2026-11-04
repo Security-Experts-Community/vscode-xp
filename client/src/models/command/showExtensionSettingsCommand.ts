@@ -10,7 +10,7 @@ export class ShowExtensionSettingsCommand extends Command {
   }
 
   public async execute(): Promise<boolean> {
-    VsCodeApiHelper.openExtensionSettings(this.config.getExtensionSettingsPrefix());
+    VsCodeApiHelper.openExtensionSettings(this.config.getExtensionId());
     return true;
   }
 }

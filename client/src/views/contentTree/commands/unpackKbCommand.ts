@@ -35,7 +35,7 @@ export class UnpackKbCommand extends ViewCommand {
       DialogHelper.showError(
         'Путь к утилите сборке kb-файла задан не верно. Измените его в настройках и повторите попытку'
       );
-      await VsCodeApiHelper.openSettings(this.config.getExtensionSettingsPrefix());
+      await VsCodeApiHelper.openExtensionSettings(this.config.getExtensionId());
       return;
     }
 

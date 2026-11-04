@@ -701,6 +701,14 @@ export class Configuration {
     return this.CONFIGURATION_PREFIX;
   }
 
+  /**
+   * Возвращает полный идентификатор расширения вида publisher.name.
+   * @returns идентификатор расширения.
+   */
+  public getExtensionId(): string {
+    return this.context.extension.id;
+  }
+
   public getResourcesUri(): vscode.Uri {
     const templatesUri = vscode.Uri.joinPath(this.getExtensionUri(), 'templates');
     return templatesUri;

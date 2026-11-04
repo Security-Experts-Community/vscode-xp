@@ -66,8 +66,8 @@ export class VsCodeApiHelper {
     return vscode.commands.executeCommand('workbench.action.showErrorsWarnings');
   }
 
-  public static openExtensionSettings(settingsPrefix: string): Thenable<unknown> {
-    return vscode.commands.executeCommand('workbench.action.openSettings', settingsPrefix);
+  public static openExtensionSettings(extensionId: string): Thenable<unknown> {
+    return vscode.commands.executeCommand('workbench.action.openSettings', `@ext:${extensionId}`);
   }
 
   public static closeActiveEditor(): Thenable<unknown> {
