@@ -69,6 +69,21 @@ export class TestHelper {
     return objectCopy;
   }
 
+  /**
+   * Удаляет поля, имя которых оканчивается на один из суффиксов, например `.process.system_id`
+   * у `subject.process.system_id` и `object.process.system_id`.
+   */
+  public static removeKeysBySuffix(object: any, removedSuffixes: string[]): any {
+    const objectCopy = Object.assign({}, object);
+    for (const objectKey of Object.keys(object)) {
+      if (removedSuffixes.some((suffix) => objectKey.endsWith(suffix))) {
+        delete objectCopy[objectKey];
+      }
+    }
+
+    return objectCopy;
+  }
+
   public static removeAnotherObjectKeys(object: any, requiredKeys: string[]): any {
     const objectCopy = Object.assign({}, object);
     const objectKeys = Object.keys(object);
@@ -336,6 +351,7 @@ export class TestHelper {
 
         TestHelper.APPLIED_ENRICHMENT_RULES_FIELD
       ]);
+      object = TestHelper.removeKeysBySuffix(object, TestHelper.TECHNICAL_FIELD_SUFFIXES);
       object = JsHelper.sortObjectKeys(object);
       return JsHelper.formatJsonObject(object);
     } catch (error) {
@@ -504,6 +520,7 @@ export class TestHelper {
       'subevents',
       'subevents.time'
     ]);
+    object = TestHelper.removeKeysBySuffix(object, TestHelper.TECHNICAL_FIELD_SUFFIXES);
     object = JsHelper.sortObjectKeys(object);
     return JsHelper.formatJsonObject(object);
   }
@@ -654,8 +671,8 @@ export class TestHelper {
       return jsonlStr;
     }
     return StringHelper.splitTextOnLines(jsonlStr)
-      .filter(line => line.trim())
-      .map(line => {
+      .filter((line) => line.trim())
+      .map((line) => {
         try {
           const obj = JSON.parse(line);
           const sorted = JsHelper.sortEventKeys(obj, EVENT_PRIORITY_FIELDS);
@@ -1099,6 +1116,8 @@ export class TestHelper {
   }
 
   public static APPLIED_ENRICHMENT_RULES_FIELD = '_applied_enrichment_rules';
+  // Идентификатор процесса в системе-источнике меняется от прогона к прогону.
+  public static TECHNICAL_FIELD_SUFFIXES = ['.process.system_id'];
 
   private static CORRELATION_NAME_COMPARE_REGEX = /correlation_name\s*==\s*"(\w+)"/gm;
   private static LOWER_CORRELATION_NAME_COMPARE_REGEX =
