@@ -113,7 +113,7 @@ export class CorrelationUnitTestsRunnerViaEvtTests implements UnitTestRunner {
     // Получаем путь к правилу для которого запускали тест
     const ruleFileUri = vscode.Uri.file(ruleFilePath);
 
-    if (output.output.includes(this.SUCCESS_TEST_SUBSTRING)) {
+    if (this.SUCCESS_TEST_SUBSTRINGS.some((substring) => output.output.includes(substring))) {
       // Обновление статуса теста.
       test.setStatus(TestStatus.Success);
 
@@ -180,5 +180,6 @@ export class CorrelationUnitTestsRunnerViaEvtTests implements UnitTestRunner {
     return test;
   }
 
-  private readonly SUCCESS_TEST_SUBSTRING = 'Test success';
+  // Прежние сборки evt-tests сообщали об успехе строкой «Test success», актуальные — «SUCCESS!».
+  private readonly SUCCESS_TEST_SUBSTRINGS = ['SUCCESS!', 'Test success'];
 }
