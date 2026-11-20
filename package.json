@@ -834,7 +834,7 @@
         "xpConfig.kbtVersionsDirectory": {
           "scope": "window",
           "type": "string",
-          "markdownDescription": "Folder with all availible versions of KBT"
+          "markdownDescription": "%xp.xpConfig.kbtVersionsDirectoryDescription%"
         },
         "xpConfig.outputDirectoryPath": {
           "scope": "window",

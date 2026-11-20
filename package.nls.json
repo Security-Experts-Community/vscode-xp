@@ -56,8 +56,9 @@
 
 	"xp.views.knowledgebaseTree.defaultContent": "This extension helps you develop rules for event processing using the eXtraction and Processing (XP) language.\nTo start, [open a knowledge base](command:xp.contentTree.openKnowledgebaseCommand) or create a new one.\nEnjoy!",
 
-	"xp.xpConfig.kbtBaseDirectoryDescription": "Path of the folder with the [Knowledge Base Toolkit](https://github.com/vxcontrol/xp-kbt/releases)",
-	"xp.xpConfig.outputDirectoryPathDescription": "Path of the folder where temporary objects are saved. The folder is emptied automatically every time you start the extension.",
+	"xp.xpConfig.kbtBaseDirectoryDescription": "Path of the folder with the [Knowledge Base Toolkit](https://github.com/vxcontrol/xp-kbt/releases). Use the ${globalStorage}/ prefix for paths inside the extension storage directory.",
+	"xp.xpConfig.kbtVersionsDirectoryDescription": "Path of the folder with all available KBT versions. Use the ${globalStorage}/ prefix for paths inside the extension storage directory.",
+	"xp.xpConfig.outputDirectoryPathDescription": "Folder for temporary results. The extension clears it on startup. Local mode defaults to `${globalStorage}/output`. In Docker mode, use a folder mounted in the container. The macOS setup wizard uses `tmp/xp-output` in the knowledge base.",
 	"xp.xpConfig.toolExecutionModeDescription": "How XP external tools are executed. Auto keeps local execution on Linux/Windows and uses Docker for local macOS VS Code.",
 	"xp.xpConfig.lspModeDescription": "Which XP language server to use on Linux and Windows. On local macOS this setting is ignored; configure xpConfig.lspServerExecutablePath to use a native LSP binary, otherwise no LSP will be started.",
 	"xp.xpConfig.docker.containerNameDescription": "Name of the running Docker container with xp-kbt and related XP tools.",
@@ -70,8 +71,8 @@
 	"xp.xpConfig.macos.showContainerSetupPromptDescription": "Show the macOS container backend setup prompt on extension activation.",
 	"xp.xpConfig.correlatorTimeoutDescription": "Max correlation time in seconds. If the time is exceeded, the correlation will be canceled.",
 	"xp.xpConfig.integrationTests.buildCacheDescription": "Rebuild graphs and table lists before running integration tests only if the files of the corresponding content type have changed.",
-	"xp.xpConfig.lspServerExecutablePathDescription": "Path of the LSP server executable. On local macOS and in Docker tool mode this must point to an evt-xp-language-server binary on the host if you want LSP features: the server runs on the host while the other tools run in the container. When the path is set or the LSP server is found in the KBT directory, the built-in LSP of the extension (legacy server, completion, signature help, rename and semantic highlighting) is disabled completely.",
-	"xp.xpConfig.formatterExecutablePathDescription": "Optional path of the formatter executable. On local macOS this can point to a native evt-xp-formatter binary; if empty, Docker formatting will be used in Docker tool mode.",
+	"xp.xpConfig.lspServerExecutablePathDescription": "Path of the LSP server executable. On local macOS and in Docker tool mode this must point to an evt-xp-language-server binary on the host if you want LSP features: the server runs on the host while the other tools run in the container. When the path is set or the LSP server is found in the KBT directory, the built-in LSP of the extension (legacy server, completion, signature help, rename and semantic highlighting) is disabled completely. Use the ${globalStorage}/ prefix for paths inside the extension storage directory.",
+	"xp.xpConfig.formatterExecutablePathDescription": "Optional path of the formatter executable. On local macOS this can point to a native evt-xp-formatter binary; if empty, Docker formatting will be used in Docker tool mode. Use the ${globalStorage}/ prefix for paths inside the extension storage directory.",
 
 	"xp.xpConfig.originDescription": "Vendor information. Used to export objects to a KB file.",
 	"xp.xpConfig.origin.contentPrefixDescription": "Object vendor prefix. Must match ObjectId. By default, custom rules have the LOC prefix, and system rules have the PT prefix. If no prefix is specified, the rules you create will not have ObjectId either.",

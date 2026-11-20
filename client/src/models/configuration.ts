@@ -24,6 +24,12 @@ import {
   ToolRunnerFactory
 } from '../tools/toolRunner';
 import { DEFAULT_CONTAINER_KBT_BASE_DIRECTORY } from '../tools/kbtToolPaths';
+import {
+  isWithinHostPath,
+  resolveHostPath,
+  resolveKbtHostPath,
+  storeHostPath
+} from '../tools/hostStoragePaths';
 import { ProcessHelper } from '../helpers/processHelper';
 
 export type EncodingType = 'windows-1251' | 'utf-8' | 'utf-16';
@@ -34,6 +40,7 @@ export class Configuration {
   private isPersistingKbtPaths = false;
 
   private static readonly KBT_VERSIONS_DIRECTORY_STATE_KEY = 'KBTVersionsDirectory';
+  private static readonly OUTPUT_DIRECTORY_SETTING = 'outputDirectoryPath';
   private static readonly KBT_TOOL_PATH_SETTINGS = [
     'lspServerExecutablePath',
     'formatterExecutablePath'
@@ -323,8 +330,7 @@ export class Configuration {
   }
 
   private getNativeMacKbtBaseDirectory(): string {
-    const configuration = this.getWorkspaceConfiguration();
-    const basePath = configuration.get<string>('kbtBaseDirectory');
+    const basePath = this.getExplicitKbtPath('kbtBaseDirectory');
     if (basePath) {
       if (!fs.existsSync(basePath)) {
         throw new XpException(this.getMessage('Error.KbtDirectoryPathIsNoExist', basePath));
@@ -566,7 +572,7 @@ export class Configuration {
 
     // Явно заданный пользователем путь приоритетнее пути, собранного из директории с версиями
     // KBT: иначе настройка ни на что не влияет и её правки выглядят как проигнорированные.
-    const explicitBaseDirectory = this.getExplicitSetting('kbtBaseDirectory');
+    const explicitBaseDirectory = this.getExplicitKbtPath('kbtBaseDirectory');
     if (explicitBaseDirectory) {
       if (!fs.existsSync(explicitBaseDirectory)) {
         throw new XpException(
@@ -602,6 +608,22 @@ export class Configuration {
     return value?.trim() || undefined;
   }
 
+  public resolveHostPath(value: string): string {
+    return resolveHostPath(value, this.context.globalStorageUri.fsPath);
+  }
+
+  public storeHostPath(value: string): string {
+    return storeHostPath(value, this.context.globalStorageUri.fsPath);
+  }
+
+  private resolveKbtHostPath(value: string): string {
+    return resolveKbtHostPath(value, this.context.globalStorageUri.fsPath);
+  }
+
+  private getExplicitKbtPath(section: string): string | undefined {
+    return this.resolveKbtHostPath(this.getExplicitSetting(section));
+  }
+
   /**
    * Записывает значение настройки в ту область (folder/workspace/user), где она уже задана явно,
    * а если нигде не задана, то в пользовательские настройки. Так найденные расширением пути
@@ -614,9 +636,9 @@ export class Configuration {
     const setting = configuration.inspect<string>(section);
 
     let target = vscode.ConfigurationTarget.Global;
-    if (setting?.workspaceFolderValue?.trim()) {
+    if (setting?.workspaceFolderValue !== undefined) {
       target = vscode.ConfigurationTarget.WorkspaceFolder;
-    } else if (setting?.workspaceValue?.trim()) {
+    } else if (setting?.workspaceValue !== undefined) {
       target = vscode.ConfigurationTarget.Workspace;
     }
 
@@ -638,7 +660,7 @@ export class Configuration {
    */
   public resolveKbtVersion(): string | undefined {
     const kbtVersionsDirectory = this.getKbtVersionsDirectory();
-    const explicitBaseDirectory = this.getExplicitSetting('kbtBaseDirectory');
+    const explicitBaseDirectory = this.getExplicitKbtPath('kbtBaseDirectory');
     if (explicitBaseDirectory) {
       if (!this.isKbtBaseDirectoryFromVersions(explicitBaseDirectory)) {
         return path.basename(explicitBaseDirectory);
@@ -680,12 +702,13 @@ export class Configuration {
    * и прописывает в настройках найденные пути к KBT.
    */
   public async autoSelectKbtVersionIfNeeded(): Promise<void> {
-    this.rememberKbtPathSettings();
-    if (this.shouldUseDockerToolRunner()) {
-      return;
-    }
-
+    this.isPersistingKbtPaths = true;
     try {
+      await this.migrateKbtHostPaths();
+      if (this.shouldUseDockerToolRunner()) {
+        return;
+      }
+
       const kbtVersion = this.resolveKbtVersion();
       if (!kbtVersion) {
         return;
@@ -696,9 +719,12 @@ export class Configuration {
         Log.info(`Automatically selected KBT version: ${kbtVersion}`);
       }
 
-      await this.persistKbtPaths(kbtVersion);
+      await this.writeKbtPaths(kbtVersion, false);
     } catch (error) {
       Log.warn(`Failed to auto-select KBT: ${error.message}`);
+    } finally {
+      this.isPersistingKbtPaths = false;
+      this.rememberKbtPathSettings();
     }
   }
 
@@ -713,6 +739,7 @@ export class Configuration {
   public async persistKbtPaths(kbtVersion: string, selectFromVersions = false): Promise<void> {
     this.isPersistingKbtPaths = true;
     try {
+      await this.migrateKbtHostPaths();
       await this.writeKbtPaths(kbtVersion, selectFromVersions);
     } finally {
       this.isPersistingKbtPaths = false;
@@ -720,9 +747,53 @@ export class Configuration {
     }
   }
 
+  private async migrateHostPathSetting(
+    configuration: vscode.WorkspaceConfiguration,
+    section: string,
+    resolve: (value: string) => string
+  ): Promise<void> {
+    const setting = configuration.inspect<string>(section);
+    if (!setting) {
+      return;
+    }
+    const scopes: [string | undefined, vscode.ConfigurationTarget][] = [
+      [setting.globalValue, vscode.ConfigurationTarget.Global],
+      [setting.workspaceValue, vscode.ConfigurationTarget.Workspace],
+      [setting.workspaceFolderValue, vscode.ConfigurationTarget.WorkspaceFolder]
+    ];
+    for (const [value, target] of scopes) {
+      if (!value) {
+        continue;
+      }
+      const resolved = resolve(value);
+      const portable = this.storeHostPath(resolved);
+      if (portable !== resolved && portable !== value) {
+        await configuration.update(section, portable, target, false);
+      }
+    }
+  }
+
+  private async migrateKbtHostPaths(): Promise<void> {
+    const configuration = this.getWorkspaceConfiguration();
+    for (const section of Configuration.KBT_PATH_SETTINGS) {
+      await this.migrateHostPathSetting(configuration, section, (value) =>
+        this.resolveKbtHostPath(value.trim())
+      );
+    }
+
+    const stateKey = Configuration.KBT_VERSIONS_DIRECTORY_STATE_KEY;
+    const previousDirectory = this.context.globalState.get<string>(stateKey);
+    if (previousDirectory) {
+      const portable = this.storeHostPath(this.resolveKbtHostPath(previousDirectory));
+      if (portable !== previousDirectory) {
+        await this.context.globalState.update(stateKey, portable);
+      }
+    }
+  }
+
   private async writeKbtPaths(kbtVersion: string, selectFromVersions: boolean): Promise<void> {
     const kbtVersionsDirectory = this.getKbtVersionsDirectory();
-    const previousBaseDirectory = this.getExplicitSetting('kbtBaseDirectory');
+    const previousBaseDirectory = this.getExplicitKbtPath('kbtBaseDirectory');
 
     if (fs.existsSync(kbtVersionsDirectory)) {
       await this.updateKbtPathSetting('kbtVersionsDirectory', kbtVersionsDirectory);
@@ -742,7 +813,7 @@ export class Configuration {
 
     await this.context.globalState.update(
       Configuration.KBT_VERSIONS_DIRECTORY_STATE_KEY,
-      kbtVersionsDirectory
+      this.storeHostPath(kbtVersionsDirectory)
     );
   }
 
@@ -755,7 +826,7 @@ export class Configuration {
     kbtBaseDirectory: string
   ): Promise<void> {
     for (const section of Configuration.KBT_TOOL_PATH_SETTINGS) {
-      const toolPath = this.getExplicitSetting(section);
+      const toolPath = this.getExplicitKbtPath(section);
       if (!toolPath) {
         continue;
       }
@@ -806,7 +877,7 @@ export class Configuration {
   }
 
   private async updateKbtPathSetting(section: string, value: string): Promise<void> {
-    if (await this.updateSetting(section, value)) {
+    if (await this.updateSetting(section, this.storeHostPath(value))) {
       Log.info(`Updated xpConfig.${section} to: ${value}`);
     }
   }
@@ -819,7 +890,9 @@ export class Configuration {
     const parentDirectory = path.dirname(kbtBaseDirectory);
     return [
       this.getKbtVersionsDirectory(),
-      this.context.globalState.get<string>(Configuration.KBT_VERSIONS_DIRECTORY_STATE_KEY)
+      this.resolveKbtHostPath(
+        this.context.globalState.get<string>(Configuration.KBT_VERSIONS_DIRECTORY_STATE_KEY)
+      )
     ].some(
       (versionsDirectory) =>
         versionsDirectory && this.isSamePath(parentDirectory, versionsDirectory)
@@ -871,7 +944,7 @@ export class Configuration {
   }
 
   public getKbtVersionsDirectory(): string {
-    const kbtVersionsDirectory = this.getExplicitSetting('kbtVersionsDirectory');
+    const kbtVersionsDirectory = this.getExplicitKbtPath('kbtVersionsDirectory');
     if (kbtVersionsDirectory) {
       return kbtVersionsDirectory;
     }
@@ -1595,7 +1668,7 @@ export class Configuration {
   public getDirectLSPServerExecutablePath(): string {
     const configuration = this.getWorkspaceConfiguration();
     const lspServerExecutablePath = configuration.get<string>('lspServerExecutablePath');
-    return lspServerExecutablePath;
+    return this.resolveKbtHostPath(lspServerExecutablePath);
   }
 
   /**
@@ -1608,7 +1681,7 @@ export class Configuration {
     }
 
     return (
-      this.getExplicitSetting('lspServerExecutablePath') ??
+      this.getExplicitKbtPath('lspServerExecutablePath') ??
       this.getResolvedLSPServerExecutablePath()
     );
   }
@@ -1616,7 +1689,7 @@ export class Configuration {
   public getDirectFormatterExecutablePath(): string {
     const configuration = this.getWorkspaceConfiguration();
     const formatterExecutablePath = configuration.get<string>('formatterExecutablePath');
-    return formatterExecutablePath;
+    return this.resolveKbtHostPath(formatterExecutablePath);
   }
 
   public getResolvedLSPServerExecutablePath(): string | undefined {
@@ -1712,7 +1785,7 @@ export class Configuration {
       return;
     }
 
-    if (this.getExplicitSetting('lspServerExecutablePath')) {
+    if (this.getExplicitKbtPath('lspServerExecutablePath')) {
       return;
     }
 
@@ -1755,11 +1828,113 @@ export class Configuration {
   }
 
   public getBaseOutputDirectoryPath(): string {
-    const extensionSettings = this.getWorkspaceConfiguration();
-    const configuredPath = extensionSettings.get<string>('outputDirectoryPath');
-    return this.normalizeLegacyHostOutputDirectoryPath(
-      configuredPath || this.getDefaultBaseOutputDirectoryPath()
+    const outputPath = this.getConfiguredOutputDirectoryPath();
+    if (/^\$\{globalStorage\}[/\\]/.test(outputPath)) {
+      throw new XpException(this.getMessage('Error.IncorrectOutputDirectoryPath', outputPath));
+    }
+    const localPath = this.mapLegacyLocalOutputDirectory(outputPath);
+    return this.shouldUseDockerToolRunner()
+      ? this.getDockerHostOutputDirectoryPath(localPath)
+      : localPath;
+  }
+
+  private getConfiguredOutputDirectoryPath(): string {
+    const configuredPath = this.getWorkspaceConfiguration().get<string>(
+      Configuration.OUTPUT_DIRECTORY_SETTING
     );
+    return configuredPath ? this.resolveHostPath(configuredPath) : '';
+  }
+
+  private mapLegacyLocalOutputDirectory(outputPath: string): string {
+    return !outputPath || this.isLegacyOutputDirectoryPath(outputPath)
+      ? this.getDefaultLocalOutputDirectoryPath()
+      : outputPath;
+  }
+
+  private getDockerHostOutputDirectoryPath(localPath: string): string {
+    const workspaceHostPath =
+      this.getDockerWorkspaceHostPath() || this.getExtensionTmpDirectoryPath();
+    const usesLocalDefault = this.isSamePath(localPath, this.getDefaultLocalOutputDirectoryPath());
+    const usesDockerDefault =
+      (usesLocalDefault && !this.hasWorkspaceOutputMount(localPath)) ||
+      this.isSamePath(localPath, path.join(workspaceHostPath, '.xp-output'));
+    return usesDockerDefault ? path.join(workspaceHostPath, 'tmp', 'xp-output') : localPath;
+  }
+
+  private hasWorkspaceOutputMount(localPath: string): boolean {
+    const setting = this.getWorkspaceConfiguration().inspect<string>(
+      Configuration.OUTPUT_DIRECTORY_SETTING
+    );
+    const workspaceValue = setting?.workspaceFolderValue ?? setting?.workspaceValue;
+    return (
+      !!workspaceValue &&
+      !!this.getExplicitSetting('docker.outputDirectoryPath') &&
+      this.isSamePath(this.resolveHostPath(workspaceValue), localPath)
+    );
+  }
+
+  public async initializeOutputDirectorySetting(): Promise<void> {
+    const section = Configuration.OUTPUT_DIRECTORY_SETTING;
+    const configuration = this.getWorkspaceConfiguration();
+    await this.migrateHostPathSetting(configuration, section, (value) =>
+      this.mapLegacyLocalOutputDirectory(value)
+    );
+    if (this.shouldUseDockerToolRunner()) {
+      return;
+    }
+
+    const setting = configuration.inspect<string>(section);
+    const { globalValue, workspaceValue, workspaceFolderValue } = setting ?? {};
+    if (!(globalValue || workspaceValue || workspaceFolderValue)) {
+      const defaultValue = this.storeHostPath(this.getDefaultLocalOutputDirectoryPath());
+      await configuration.update(section, defaultValue, vscode.ConfigurationTarget.Global);
+    }
+  }
+
+  public async getOutputDirectoryPathToClear(): Promise<string | undefined> {
+    const outputPath = this.getConfiguredOutputDirectoryPath();
+    if (
+      !path.isAbsolute(outputPath) ||
+      !this.isSamePath(outputPath, this.getBaseOutputDirectoryPath())
+    ) {
+      return;
+    }
+
+    const realOutputPath = await fs.promises.realpath(outputPath).catch(() => undefined);
+    if (!realOutputPath || (await this.isProtectedOutputPath(outputPath, realOutputPath))) {
+      return;
+    }
+    return realOutputPath;
+  }
+
+  private async isProtectedOutputPath(outputPath: string, realOutputPath: string): Promise<boolean> {
+    const storagePath = this.context.globalStorageUri.fsPath;
+    const realStoragePath = await fs.promises.realpath(storagePath).catch(() => storagePath);
+    const portablePathEscapesStorage =
+      isWithinHostPath(outputPath, storagePath) &&
+      !isWithinHostPath(realOutputPath, realStoragePath);
+    if (portablePathEscapesStorage || isWithinHostPath(realStoragePath, realOutputPath)) {
+      return true;
+    }
+
+    const kbtPaths = [
+      path.join(storagePath, 'kbt'),
+      this.getExplicitKbtPath('kbtVersionsDirectory'),
+      this.getExplicitKbtPath('kbtBaseDirectory')
+    ];
+    for (const kbtPath of kbtPaths) {
+      if (!kbtPath) {
+        continue;
+      }
+      const realKbtPath = await fs.promises.realpath(kbtPath).catch(() => kbtPath);
+      if (
+        isWithinHostPath(realKbtPath, realOutputPath) ||
+        isWithinHostPath(realOutputPath, realKbtPath)
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -1805,9 +1980,7 @@ export class Configuration {
   }
 
   public getDockerOutputDirectoryPath(): string {
-    const configuredPath = this.getWorkspaceConfiguration().get<string>(
-      'docker.outputDirectoryPath'
-    );
+    const configuredPath = this.getExplicitSetting('docker.outputDirectoryPath');
     return this.normalizeLegacyDockerOutputDirectoryPath(
       configuredPath || this.getDefaultDockerOutputDirectoryPath()
     );
@@ -1849,17 +2022,8 @@ export class Configuration {
     return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   }
 
-  private getWorkspaceRootPath(): string | undefined {
-    return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-  }
-
-  private getDefaultBaseOutputDirectoryPath(): string {
-    const workspaceRootPath = this.getWorkspaceRootPath();
-    if (workspaceRootPath) {
-      return path.join(workspaceRootPath, 'tmp', 'xp-output');
-    }
-
-    return path.join(os.tmpdir(), Configuration.getExtensionDirectoryName(), 'tmp', 'xp-output');
+  private getDefaultLocalOutputDirectoryPath(): string {
+    return path.join(this.context.globalStorageUri.fsPath, 'output');
   }
 
   private getDefaultDockerOutputDirectoryPath(): string {
@@ -1869,18 +2033,11 @@ export class Configuration {
     return path.posix.join(workspaceContainerPath, 'tmp', 'xp-output');
   }
 
-  private normalizeLegacyHostOutputDirectoryPath(outputDirectoryPath: string): string {
-    const workspaceRootPath = this.getWorkspaceRootPath();
-    if (!workspaceRootPath) {
-      return outputDirectoryPath;
-    }
-
-    const legacyPath = path.join(workspaceRootPath, '.xp-output');
-    if (path.resolve(outputDirectoryPath) === path.resolve(legacyPath)) {
-      return this.getDefaultBaseOutputDirectoryPath();
-    }
-
-    return outputDirectoryPath;
+  private isLegacyOutputDirectoryPath(outputDirectoryPath: string): boolean {
+    return (
+      path.isAbsolute(outputDirectoryPath) &&
+      this.isSamePath(outputDirectoryPath, path.join(this.getExtensionTmpDirectoryPath(), 'output'))
+    );
   }
 
   private normalizeLegacyDockerOutputDirectoryPath(outputDirectoryPath: string): string {
@@ -1961,15 +2118,6 @@ export class Configuration {
   }
 
   public async checkUserSetting(): Promise<void> {
-    const extensionConfig = this.getWorkspaceConfiguration();
-
-    // Порядок обратный по приоритету, так как вторая ошибка появится выше чем первая.
-    await this.checkAndCreateOutputDirectory(extensionConfig);
-  }
-
-  private async checkAndCreateOutputDirectory(
-    extensionConfig: vscode.WorkspaceConfiguration
-  ): Promise<void> {
     const outputDirectoryPath = this.getBaseOutputDirectoryPath();
 
     try {

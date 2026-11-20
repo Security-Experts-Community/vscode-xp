@@ -259,9 +259,8 @@ async function clearRuntimeDirectories(config: Configuration): Promise<void> {
     }
   }
 
-  const extensionSettings = config.getWorkspaceConfiguration();
-  const outputDirectoryPath = extensionSettings.get<string>('outputDirectoryPath');
-  if (fs.existsSync(outputDirectoryPath)) {
+  const outputDirectoryPath = await config.getOutputDirectoryPathToClear();
+  if (outputDirectoryPath) {
     try {
       await FileSystemHelper.deleteAllSubDirectoriesAndFiles(outputDirectoryPath);
       Log.info(`The output directory '${outputDirectoryPath}' was successfully cleared`);

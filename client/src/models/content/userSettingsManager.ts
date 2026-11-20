@@ -1,6 +1,4 @@
 import { Guid } from 'guid-typescript';
-import * as path from 'path';
-import * as fs from 'fs';
 
 import { Configuration } from '../configuration';
 import { XpException } from '../xpException';
@@ -24,25 +22,7 @@ export class UserSettingsManager {
       await configuration.update(UserSettingsManager.ORIGIN_NAME, origin, true, false);
     }
 
-    // Если выходная директория не задана, то задаем ее.
-    let outputDirectoryPath = configuration.get<string>(UserSettingsManager.OUTPUT_DIRECTORY_PATH);
-    if (!outputDirectoryPath) {
-      outputDirectoryPath = path.join(
-        config.getExtensionTmpDirectoryPath(),
-        UserSettingsManager.DEFAULT_OUTPUT_DIR_NAME
-      );
-      await configuration.update(
-        UserSettingsManager.OUTPUT_DIRECTORY_PATH,
-        outputDirectoryPath,
-        true,
-        false
-      );
-    }
-
-    // Если выходная директория не создана, создаем.
-    if (!fs.existsSync(outputDirectoryPath)) {
-      await fs.promises.mkdir(outputDirectoryPath, { recursive: true });
-    }
+    await config.initializeOutputDirectorySetting();
   }
 
   public static async getCurrentOrigin(config: Configuration): Promise<any> {
@@ -117,8 +97,5 @@ export class UserSettingsManager {
     );
   }
 
-  public static readonly DEFAULT_OUTPUT_DIR_NAME = 'output';
-
   public static readonly ORIGIN_NAME = 'origin';
-  public static readonly OUTPUT_DIRECTORY_PATH = 'outputDirectoryPath';
 }
