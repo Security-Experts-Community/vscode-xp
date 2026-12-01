@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- In Docker mode on macOS, you can use Linux amd64 KBT unpacked on your Mac. Set `xpConfig.docker.localKbtDirectory` to the distribution directory so the extension can build the image for the XP container
 - In local mode, you can select an unpacked KBT version from `xpConfig.kbtVersionsDirectory`. The extension saves the selected KBT path and the paths to the language server and formatter it finds
 - KBT and local output paths inside XP storage are saved with the `${xpGlobalStorage}/` prefix. The extension reads the previous `${globalStorage}/` prefix and updates it when migrating settings. The **Show Active XP Tool Paths** command shows the resolved paths
 - Updated language server selection in `xpConfig.lspMode`. In `auto` mode, the built-in server runs when no external server is configured or discovered. In `kbt` mode, language features are unavailable if the external server is unavailable. In `legacy` mode, the built-in server runs

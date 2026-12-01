@@ -33,6 +33,11 @@ export function showActiveToolPaths(config: Configuration): void {
   if (docker) {
     const settings = config.getWorkspaceConfiguration();
     add('container', () => settings.get<string>('docker.containerName'), 'docker.containerName');
+    add(
+      'localDockerKbt',
+      () => config.resolveHostPath(settings.get<string>('docker.localKbtDirectory')),
+      'docker.localKbtDirectory'
+    );
     add('dockerKbt', () => config.getKbtBaseDirectory(), 'docker.kbtBaseDirectory');
     add(
       'hostWorkspace',

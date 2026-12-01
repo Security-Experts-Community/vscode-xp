@@ -873,26 +873,33 @@
             "markdownDescription": "%xp.xpConfig.docker.kbtBaseDirectoryDescription%",
             "order": 2
           },
+          "xpConfig.docker.localKbtDirectory": {
+            "scope": "window",
+            "type": "string",
+            "default": "",
+            "markdownDescription": "%xp.xpConfig.docker.localKbtDirectoryDescription%",
+            "order": 3
+          },
           "xpConfig.docker.workspaceHostPath": {
             "scope": "window",
             "type": "string",
             "default": "",
             "markdownDescription": "%xp.xpConfig.docker.workspaceHostPathDescription%",
-            "order": 3
+            "order": 4
           },
           "xpConfig.docker.workspaceContainerPath": {
             "scope": "window",
             "type": "string",
             "default": "/workspaces/knowledgebase",
             "markdownDescription": "%xp.xpConfig.docker.workspaceContainerPathDescription%",
-            "order": 4
+            "order": 5
           },
           "xpConfig.macos.showContainerSetupPrompt": {
             "scope": "window",
             "type": "boolean",
             "default": true,
             "markdownDescription": "%xp.xpConfig.macos.showContainerSetupPromptDescription%",
-            "order": 5
+            "order": 6
           }
         }
       },

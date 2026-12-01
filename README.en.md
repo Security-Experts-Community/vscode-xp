@@ -47,8 +47,8 @@ Minimum steps to get rule builds and tests working on macOS (via Docker):
 2. Open your knowledgebase folder in VS Code (its root is the directory that contains `packages`).
 3. Install the eXtraction and Processing extension.
 4. The extension offers to configure the container backend — click **Configure**. If you dismissed the prompt, run the **VSCode-XP: Configure macOS Container Backend** command from the Command Palette.
-5. Go through the wizard: select the knowledgebase folder, let it check Docker, then pick an already running container with XP tools or create a new one. If `xp-kbt` is not found in the container, choose **Download the latest xp-kbt**, **Choose the xp-kbt version**, or **Enter the path manually**.
-6. Done: build and test operations run through the container. Detailed progress is shown in the `eXtraction and Processing` output channel.
+5. In the setup wizard, select the knowledge base folder and choose a running container or create one. You can download KBT, specify an existing installation inside the container, or [use an unpacked KBT distribution on your Mac](#using-local-kbt-with-docker).
+6. After configuring KBT, run a build or test. Progress appears in the `eXtraction and Processing` output channel.
 
 See the sections below for how it works and which settings are available.
 
@@ -61,7 +61,7 @@ The backend can be any Docker container that has XP tools installed. The contain
 - host: `/Users/alice/Work/knowledgebase`
 - container: `/workspaces/knowledgebase`
 
-When the extension starts in local macOS VS Code, it offers to configure the container backend. The wizard selects the local knowledgebase path, checks Docker, selects a running container or creates a new tools container, detects the container mount path, detects or asks for the KBT path, and saves settings. If xp-kbt is not found in the selected container, the wizard can download the latest `vxcontrol/xp-kbt` release, let you choose one of the recent releases, or use a manually entered KBT path. A new container is created from `mcr.microsoft.com/dotnet/sdk:8.0`, bind mounts the selected knowledgebase at `/workspaces/knowledgebase`, and then continues through the same KBT installation step.
+The wizard checks Docker, saves the knowledge base paths on the Mac and inside the container, and configures KBT. If the selected container has no KBT, you can download the latest or a specific `vxcontrol/xp-kbt` release, or point `xpConfig.docker.kbtBaseDirectory` to an existing installation inside the container. When creating a new container, the wizard uses the `mcr.microsoft.com/dotnet/sdk:8.0` base image and mounts the knowledge base at `/workspaces/knowledgebase`.
 
 If the automatic notification was dismissed or you want to rerun setup later, use the **VSCode-XP: Configure macOS Container Backend** command from the Command Palette.
 
@@ -71,8 +71,6 @@ If the automatic notification was dismissed or you want to rerun setup later, us
 - the container needs network access and root privileges;
 - the downloaded archive is not verified against a checksum yet.
 
-If that doesn't fit your security requirements, install `xp-kbt` into the container yourself beforehand and just point `xpConfig.docker.kbtBaseDirectory` at it. The automatic download is then skipped.
-
 In local mode, temporary results are stored in `${xpGlobalStorage}/output` by default. In Docker mode, the default is `tmp/xp-output` under the knowledge base root on the host. This corresponds to `<knowledge base path>/tmp/xp-output` in the container. To use a custom output folder in Docker mode, mount it in the container and set its host path in `xpConfig.outputDirectoryPath` and its container path in `xpConfig.docker.outputDirectoryPath`. The output channel shows mapped paths on the host.
 
 Docker mode settings
@@ -81,19 +79,36 @@ Docker mode settings
 - `xpConfig.docker.containerName`
 - `xpConfig.docker.workspaceHostPath`
 - `xpConfig.docker.workspaceContainerPath`
-- `xpConfig.docker.kbtBaseDirectory`
+- `xpConfig.docker.kbtBaseDirectory` — path to an existing KBT installation inside the container.
+- `xpConfig.docker.localKbtDirectory` — path to unpacked KBT on the Mac.
 - `xpConfig.outputDirectoryPath`
 - `xpConfig.docker.outputDirectoryPath`
 - `xpConfig.macos.showContainerSetupPrompt`
 
 While the container is being created and KBT is being installed, the extension writes detailed progress to the `eXtraction and Processing` output channel. The setup notification includes a direct action to open that output.
 
+#### Using local KBT with Docker
+
+To use KBT unpacked on your Mac, select **Choose a Linux KBT folder** in the Docker setup wizard. You can also set `xpConfig.docker.localKbtDirectory` to the directory containing the Linux amd64 distribution. Use an absolute path (for example, `/Users/alice/Tools/kbt-linux-amd64`) or a path starting with `${xpGlobalStorage}/` (for example, `${xpGlobalStorage}/kbt/kbt.28.1`).
+
+The extension builds a local Docker image with KBT and starts a container for the XP tools from that image. The image contains KBT at `/home/coder/xp-kbt`. If you select an existing container in the wizard, the extension keeps it and starts a separate XP container based on .NET SDK 8.0. The new container mounts the configured knowledge base and output directories. When the local path is set, the wizard uses that distribution without contacting GitHub.
+
+To verify local KBT setup after creating a container, follow these steps.
+
+1. Unpack a Linux amd64 KBT distribution on your Mac.
+2. Run the Docker setup wizard for XP tools.
+3. Choose to create a container.
+4. At the KBT selection step, select **Set the path in Settings later**. The wizard saves the Docker configuration.
+5. Set `xpConfig.docker.localKbtDirectory` to the unpacked distribution directory.
+6. Reload the VS Code window.
+7. Run a rule build or test. The `eXtraction and Processing` output channel shows image preparation and the operation running in Docker.
+
 #### Docker setup troubleshooting
 
 - Docker not installed: install and start Docker Desktop.
 - Container not running: start a container with XP tools, choose an already running container in the wizard, or rerun the setup wizard and choose to create a new container.
 - Path mapping failed: check that `workspaceHostPath` points to the local knowledgebase and `workspaceContainerPath` matches the bind mount in the container.
-- Tool not found in container: run the setup wizard again and choose `Download the latest xp-kbt`, `Choose the xp-kbt version`, or check `xpConfig.docker.kbtBaseDirectory`.
+- If a tool is missing from the container, check the local distribution path in `xpConfig.docker.localKbtDirectory` or the existing installation path in `xpConfig.docker.kbtBaseDirectory`. You can also download KBT through the setup wizard.
 
 ### XP language server
 

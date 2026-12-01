@@ -83,6 +83,7 @@
 	"xp.xpConfig.docker.serviceNameDescription": "Необязательное имя сервиса Compose для контейнера. XP запускает утилиты в запущенном контейнере, указанном в `xpConfig.docker.containerName`.",
 	"xp.xpConfig.docker.workspaceHostPathDescription": "Путь на хосте к папке базы знаний, подключенной к Docker-контейнеру. Укажите исходную папку подключения, чтобы XP мог сопоставить пути на хосте и в контейнере.",
 	"xp.xpConfig.docker.workspaceContainerPathDescription": "Путь внутри Docker-контейнера, по которому подключена папка базы знаний.",
+	"xp.xpConfig.docker.localKbtDirectoryDescription": "Папка на Mac с распакованным KBT для Linux x86-64. XP копирует поставку в локальный Docker-образ и запускает из него контейнер для утилит. Укажите абсолютный путь или путь с префиксом `${xpGlobalStorage}/`. После изменения перезагрузите окно VS Code.",
 	"xp.xpConfig.docker.kbtBaseDirectoryDescription": "Путь к папке распакованной версии KBT внутри Docker-контейнера.",
 	"xp.xpConfig.docker.outputDirectoryPathDescription": "Путь внутри Docker-контейнера к той же папке временных результатов, на которую указывает `xpConfig.outputDirectoryPath` на хосте.",
 	"xp.xpConfig.macos.showContainerSetupPromptDescription": "Предлагать настроить Docker-контейнер для утилит XP при запуске расширения на macOS.",

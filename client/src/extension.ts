@@ -627,6 +627,18 @@ function subscribeToKbtSettingsChanges(context: ExtensionContext, config: Config
         return;
       }
 
+      if (
+        config.isLocalMacOS() &&
+        config.shouldUseDockerToolRunner() &&
+        event.affectsConfiguration('xpConfig.docker.localKbtDirectory')
+      ) {
+        await offerWindowReload(
+          config.getMessage('MacOS.ContainerSetup.LocalKbtPathChanged'),
+          config
+        );
+        return;
+      }
+
       if (!watchedSettings.some((setting) => event.affectsConfiguration(setting))) {
         return;
       }

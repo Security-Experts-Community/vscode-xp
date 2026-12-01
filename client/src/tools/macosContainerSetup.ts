@@ -1,20 +1,38 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
+import { createHash } from 'crypto';
 
 import { ProcessHelper } from '../helpers/processHelper';
 import { Configuration } from '../models/configuration';
 import { KbtInstaller } from './kbtInstaller';
+import { buildLocalKbtImage } from './localKbtImage';
+import { VsCodeApiHelper } from '../helpers/vsCodeApiHelper';
 import { DEFAULT_CONTAINER_KBT_BASE_DIRECTORY } from './kbtToolPaths';
 import { Log } from '../extension';
 
 interface ContainerSelection {
   name: string;
-  created: boolean;
+  create: boolean;
   workspaceContainerPath?: string;
 }
 
+interface DockerWorkspacePaths {
+  host: string;
+  container: string;
+  hostOutput: string;
+  containerOutput: string;
+}
+
+type KbtSource =
+  | { kind: 'local'; directory: string }
+  | { kind: 'container'; directory: string }
+  | { kind: 'latest' | 'release' | 'later' };
+
 export class MacOSContainerSetup {
+  private static readonly LOCAL_KBT_SETTING = 'docker.localKbtDirectory';
+  private static readonly LOCAL_KBT_LABEL = 'org.securityexpertscommunity.xp.kbt-setup';
+  private static readonly DEFERRED_KBT = 'xp.deferredDockerKbt';
   private static readonly DEFAULT_TOOLS_IMAGE = 'mcr.microsoft.com/dotnet/sdk:8.0';
   private static readonly DEFAULT_KNOWLEDGEBASE_CONTAINER_PATH = '/workspaces/knowledgebase';
   private static readonly KBT_PATH_CANDIDATES = [
@@ -30,6 +48,29 @@ export class MacOSContainerSetup {
 
   public static async maybePrompt(config: Configuration): Promise<void> {
     if (!config.isLocalMacOS()) {
+      return;
+    }
+
+    const settings = config.getWorkspaceConfiguration();
+    const source = settings.get<string>(this.LOCAL_KBT_SETTING);
+    const host = settings.get<string>('docker.workspaceHostPath');
+    const container = settings.get<string>('docker.workspaceContainerPath');
+    if (source && host && container && config.shouldUseDockerToolRunner()) {
+      try {
+        await this.ensureDockerAvailable();
+        if (!fs.existsSync(host)) {
+          throw new Error(this.t('MacOS.ContainerSetup.Issue.HostPathDoesNotExist', host));
+        }
+        const name = await this.prepareLocalContainer(config, config.resolveHostPath(source), {
+          host,
+          container,
+          hostOutput: config.getBaseOutputDirectoryPath(),
+          containerOutput: config.getDockerOutputDirectoryPath()
+        });
+        await this.saveLocalContainer(config, name);
+      } catch (error) {
+        this.showLocalKbtSetting(error.message, true);
+      }
       return;
     }
 
@@ -51,10 +92,7 @@ export class MacOSContainerSetup {
       ? this.t('MacOS.ContainerSetup.SetupIssue', setupIssue)
       : this.t('MacOS.ContainerSetup.NotNativelyAvailable');
 
-    const answer = await vscode.window.showInformationMessage(
-      message,
-      ...buttons
-    );
+    const answer = await vscode.window.showInformationMessage(message, ...buttons);
 
     switch (answer) {
       case configureAction:
@@ -129,6 +167,9 @@ export class MacOSContainerSetup {
       return this.t('MacOS.ContainerSetup.Issue.ContainerIsNotRunning', containerName);
     }
 
+    if (config.getContext().workspaceState.get(this.DEFERRED_KBT) === containerName) {
+      return undefined;
+    }
     const kbtAvailable = await this.isKbtAvailable(containerName, kbtBaseDirectory);
     if (!kbtAvailable) {
       return this.t('MacOS.ContainerSetup.Issue.KbtIsNotFound', kbtBaseDirectory);
@@ -155,9 +196,7 @@ export class MacOSContainerSetup {
       return false;
     }
 
-    const containerName = config
-      .getWorkspaceConfiguration()
-      .get<string>('docker.containerName');
+    const containerName = config.getWorkspaceConfiguration().get<string>('docker.containerName');
 
     // Контейнер не выбран в настройках — предлагаем настроить бэкенд с нуля.
     if (!containerName) {
@@ -219,10 +258,7 @@ export class MacOSContainerSetup {
     return true;
   }
 
-  private static async promptConfigure(
-    config: Configuration,
-    reason: string
-  ): Promise<boolean> {
+  private static async promptConfigure(config: Configuration, reason: string): Promise<boolean> {
     const configureAction = this.t('MacOS.ContainerSetup.CreateContainer');
     const outputAction = this.t('MacOS.ContainerSetup.ShowOutput');
 
@@ -274,9 +310,7 @@ export class MacOSContainerSetup {
         });
 
         if (result.exitCode !== 0) {
-          Log.error(
-            `Failed to start XP tools container '${containerName}': ${result.output}`
-          );
+          Log.error(`Failed to start XP tools container '${containerName}': ${result.output}`);
           return false;
         }
 
@@ -301,7 +335,7 @@ export class MacOSContainerSetup {
       knowledgebaseFolder[0].fsPath
     );
     await this.ensureDockerAvailable();
-    const container = await this.pickContainer(knowledgebaseHostPath, config.getOutputChannel());
+    const container = await this.pickContainer(knowledgebaseHostPath);
     if (!container) {
       return;
     }
@@ -319,65 +353,200 @@ export class MacOSContainerSetup {
       return;
     }
 
-    // Явно заданный в настройках путь имеет приоритет над хардкод-кандидатами: пользователь
-    // мог установить KBT в нестандартный каталог и прописать его сам.
-    const configuredKbtBaseDirectory = config
-      .getWorkspaceConfiguration()
-      .get<string>('docker.kbtBaseDirectory');
-
-    let kbtBaseDirectory = await this.detectKbtBaseDirectory(
-      containerName,
-      configuredKbtBaseDirectory
-    );
-
-    if (!kbtBaseDirectory) {
-      kbtBaseDirectory = await this.resolveMissingKbt(containerName, config.getOutputChannel());
+    const xpConfig = config.getWorkspaceConfiguration();
+    const paths: DockerWorkspacePaths = {
+      host: knowledgebaseHostPath,
+      container: workspaceContainerPath,
+      hostOutput: path.join(knowledgebaseHostPath, 'tmp', 'xp-output'),
+      containerOutput: path.posix.join(workspaceContainerPath, 'tmp', 'xp-output')
+    };
+    if (
+      config.shouldUseDockerToolRunner() &&
+      xpConfig.get('docker.workspaceHostPath') === paths.host &&
+      xpConfig.get('docker.workspaceContainerPath') === paths.container
+    ) {
+      paths.hostOutput = config.getBaseOutputDirectoryPath();
+      paths.containerOutput = config.getDockerOutputDirectoryPath();
     }
 
-    if (!kbtBaseDirectory) {
+    const configuredSource = xpConfig.get<string>(this.LOCAL_KBT_SETTING);
+    const source = configuredSource
+      ? { kind: 'local' as const, directory: config.resolveHostPath(configuredSource) }
+      : await this.selectKbtSource(container, xpConfig.get<string>('docker.kbtBaseDirectory'));
+    if (!source) {
       return;
     }
 
-    const xpConfig = config.getWorkspaceConfiguration();
-    const hostOutputDirectory = path.join(knowledgebaseHostPath, 'tmp', 'xp-output');
-    await fs.promises.mkdir(hostOutputDirectory, { recursive: true });
+    const outputChannel = config.getOutputChannel();
+    let activeContainer = containerName;
+    let kbtDirectory = DEFAULT_CONTAINER_KBT_BASE_DIRECTORY;
+    if (source.kind === 'local') {
+      activeContainer = await this.prepareLocalContainer(
+        config,
+        source.directory,
+        paths,
+        container.create ? containerName : undefined
+      );
+    } else {
+      if (container.create) {
+        await this.startToolsContainer(
+          containerName,
+          this.DEFAULT_TOOLS_IMAGE,
+          paths,
+          outputChannel
+        );
+      }
+      if (source.kind === 'latest') {
+        kbtDirectory = await KbtInstaller.installLatestIntoContainer(
+          containerName,
+          kbtDirectory,
+          outputChannel
+        );
+      } else if (source.kind === 'release') {
+        kbtDirectory = await this.chooseAndInstallKbtVersion(containerName, outputChannel);
+        if (!kbtDirectory) {
+          return;
+        }
+      } else if (source.kind === 'container') {
+        kbtDirectory = source.directory;
+      }
+    }
 
-    await xpConfig.update('toolExecutionMode', 'docker', vscode.ConfigurationTarget.Workspace);
-    await xpConfig.update(
-      'outputDirectoryPath',
-      hostOutputDirectory,
-      vscode.ConfigurationTarget.Workspace
-    );
-    await xpConfig.update(
-      'docker.workspaceHostPath',
-      knowledgebaseHostPath,
-      vscode.ConfigurationTarget.Workspace
-    );
-    await xpConfig.update(
-      'docker.workspaceContainerPath',
-      workspaceContainerPath,
-      vscode.ConfigurationTarget.Workspace
-    );
-    await xpConfig.update(
-      'docker.kbtBaseDirectory',
-      kbtBaseDirectory,
-      vscode.ConfigurationTarget.Workspace
-    );
-    await xpConfig.update(
-      'docker.outputDirectoryPath',
-      path.posix.join(workspaceContainerPath, 'tmp', 'xp-output'),
-      vscode.ConfigurationTarget.Workspace
-    );
-
-    await xpConfig.update(
-      'docker.containerName',
-      containerName,
-      vscode.ConfigurationTarget.Workspace
-    );
-
+    await fs.promises.mkdir(paths.hostOutput, { recursive: true });
+    const target = this.settingsTarget();
+    await xpConfig.update('docker.workspaceHostPath', paths.host, target);
+    await xpConfig.update('docker.workspaceContainerPath', paths.container, target);
+    await xpConfig.update('outputDirectoryPath', paths.hostOutput, target);
+    await xpConfig.update('docker.outputDirectoryPath', paths.containerOutput, target);
+    await xpConfig.update('docker.kbtBaseDirectory', kbtDirectory, target);
+    await xpConfig.update('docker.containerName', activeContainer, target);
+    await xpConfig.update('toolExecutionMode', 'docker', target);
+    if (source.kind === 'local' && !configuredSource) {
+      await xpConfig.update(this.LOCAL_KBT_SETTING, config.storeHostPath(source.directory), target);
+    }
+    await config
+      .getContext()
+      .workspaceState.update(
+        this.DEFERRED_KBT,
+        source.kind === 'later' ? activeContainer : undefined
+      );
     await config.setMacOSShowContainerSetupPrompt(false);
+    if (source.kind === 'later') {
+      this.showLocalKbtSetting(this.t('MacOS.ContainerSetup.DeferredKbt'), false);
+    } else {
+      void vscode.window.showInformationMessage(
+        this.t('MacOS.ContainerSetup.Configured', activeContainer)
+      );
+    }
+  }
 
-    vscode.window.showInformationMessage(this.t('MacOS.ContainerSetup.Configured', containerName));
+  private static settingsTarget(): vscode.ConfigurationTarget {
+    return vscode.workspace.workspaceFile || vscode.workspace.workspaceFolders?.length
+      ? vscode.ConfigurationTarget.Workspace
+      : vscode.ConfigurationTarget.Global;
+  }
+
+  private static showLocalKbtSetting(message: string, isError: boolean): void {
+    const open = this.t('MacOS.ContainerSetup.OpenLocalKbtSetting');
+    const choice = isError
+      ? vscode.window.showErrorMessage(message, open)
+      : vscode.window.showInformationMessage(message, open);
+    void choice.then((answer) => {
+      if (answer === open) {
+        return VsCodeApiHelper.openSettings('@id:xpConfig.' + this.LOCAL_KBT_SETTING);
+      }
+    });
+  }
+
+  private static async saveLocalContainer(config: Configuration, name: string): Promise<void> {
+    const settings = config.getWorkspaceConfiguration();
+    if (settings.get('docker.kbtBaseDirectory') !== DEFAULT_CONTAINER_KBT_BASE_DIRECTORY) {
+      await settings.update(
+        'docker.kbtBaseDirectory',
+        DEFAULT_CONTAINER_KBT_BASE_DIRECTORY,
+        this.settingsTarget()
+      );
+    }
+    if (settings.get('docker.containerName') !== name) {
+      await settings.update('docker.containerName', name, this.settingsTarget());
+    }
+    if (config.getContext().workspaceState.get(this.DEFERRED_KBT)) {
+      await config.getContext().workspaceState.update(this.DEFERRED_KBT, undefined);
+    }
+  }
+
+  private static async prepareLocalContainer(
+    config: Configuration,
+    source: string,
+    paths: DockerWorkspacePaths,
+    newContainerName?: string
+  ): Promise<string> {
+    if (vscode.workspace.isTrusted === false) {
+      throw new Error(this.t('MacOS.ContainerSetup.TrustWorkspace'));
+    }
+    for (const mount of [paths.container, paths.containerOutput]) {
+      const relative = path.posix.relative(mount, DEFAULT_CONTAINER_KBT_BASE_DIRECTORY);
+      if (
+        (relative !== '..' && !relative.startsWith('../')) ||
+        path.posix.resolve(mount).startsWith(DEFAULT_CONTAINER_KBT_BASE_DIRECTORY + '/')
+      ) {
+        throw new Error(this.t('MacOS.ContainerSetup.MountOverlapsKbt', mount));
+      }
+    }
+    const signature = createHash('sha256')
+      .update(
+        JSON.stringify([
+          source,
+          paths.host,
+          paths.container,
+          paths.hostOutput,
+          paths.containerOutput
+        ])
+      )
+      .digest('hex');
+    const labelFormat = `{{index .Config.Labels "${this.LOCAL_KBT_LABEL}"}} {{.State.Running}}`;
+    const current = config.getWorkspaceConfiguration().get<string>('docker.containerName');
+    const name = newContainerName || 'xp-kbt-' + signature.slice(0, 20);
+    const outputChannel = config.getOutputChannel();
+
+    const reuse = async (candidate: string): Promise<boolean> => {
+      const result = await ProcessHelper.execute(
+        'docker',
+        ['inspect', '--type', 'container', '--format', labelFormat, candidate],
+        { encoding: 'utf-8' }
+      );
+      const [label, running] = result.output.trim().split(/\s+/);
+      if (result.exitCode !== 0 || label !== signature) {
+        return false;
+      }
+      if (running !== 'true' && !(await this.startContainer(candidate, outputChannel))) {
+        throw new Error(this.t('MacOS.ContainerSetup.FailedToStartContainer', candidate));
+      }
+      return true;
+    };
+    if (!newContainerName && current && current !== name && (await reuse(current))) {
+      return current;
+    }
+    if (await reuse(name)) {
+      return name;
+    }
+    const image = await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: this.t('MacOS.ContainerSetup.BuildingLocalKbtImage'),
+        cancellable: false
+      },
+      () => buildLocalKbtImage(source, this.DEFAULT_TOOLS_IMAGE, outputChannel)
+    );
+    try {
+      await this.startToolsContainer(name, image, paths, outputChannel, signature);
+    } catch (error) {
+      // Another VS Code window may have started the same tools container while the image was building.
+      if (!(await reuse(name))) {
+        throw error;
+      }
+    }
+    return name;
   }
 
   private static async ensureDockerAvailable(): Promise<void> {
@@ -392,14 +561,11 @@ export class MacOSContainerSetup {
   }
 
   private static async pickContainer(
-    knowledgebaseHostPath: string,
-    outputChannel: vscode.OutputChannel
+    knowledgebaseHostPath: string
   ): Promise<ContainerSelection | undefined> {
-    const result = await ProcessHelper.execute(
-      'docker',
-      ['ps', '--format', '{{.Names}}'],
-      { encoding: 'utf-8' }
-    );
+    const result = await ProcessHelper.execute('docker', ['ps', '--format', '{{.Names}}'], {
+      encoding: 'utf-8'
+    });
 
     const containerNames = result.output
       .split(/\r?\n/)
@@ -430,18 +596,17 @@ export class MacOSContainerSetup {
     }
 
     if (selected.label === createContainerLabel) {
-      return this.createToolsContainer(knowledgebaseHostPath, outputChannel);
+      return this.askNewContainer(knowledgebaseHostPath);
     }
 
     return {
       name: selected.label,
-      created: false
+      create: false
     };
   }
 
-  private static async createToolsContainer(
-    knowledgebaseHostPath: string,
-    outputChannel: vscode.OutputChannel
+  private static async askNewContainer(
+    knowledgebaseHostPath: string
   ): Promise<ContainerSelection | undefined> {
     const defaultName = this.makeDefaultContainerName(knowledgebaseHostPath);
     const containerName = await vscode.window.showInputBox({
@@ -458,20 +623,41 @@ export class MacOSContainerSetup {
       return undefined;
     }
 
-    const workspaceContainerPath =
-      (await this.askContainerPath(
-        this.t('MacOS.ContainerSetup.KnowledgeBaseContainerPath'),
-        this.DEFAULT_KNOWLEDGEBASE_CONTAINER_PATH
-      )) ?? this.DEFAULT_KNOWLEDGEBASE_CONTAINER_PATH;
+    const workspaceContainerPath = await this.askContainerPath(
+      this.t('MacOS.ContainerSetup.KnowledgeBaseContainerPath'),
+      this.DEFAULT_KNOWLEDGEBASE_CONTAINER_PATH
+    );
+    return workspaceContainerPath
+      ? { name: containerName, create: true, workspaceContainerPath }
+      : undefined;
+  }
+
+  private static async startToolsContainer(
+    containerName: string,
+    image: string,
+    paths: DockerWorkspacePaths,
+    outputChannel: vscode.OutputChannel,
+    localSignature?: string
+  ): Promise<void> {
+    await fs.promises.mkdir(paths.hostOutput, { recursive: true });
+    const mounts = ['-v', `${paths.host}:${paths.container}`];
+    const relativeOutput = path.relative(paths.host, paths.hostOutput);
+    if (
+      relativeOutput === '..' ||
+      relativeOutput.startsWith('..' + path.sep) ||
+      path.posix.resolve(paths.container, relativeOutput) !== paths.containerOutput
+    ) {
+      mounts.push('-v', `${paths.hostOutput}:${paths.containerOutput}`);
+    }
 
     this.showOutputLinkedNotification(
       this.t('MacOS.ContainerSetup.CreatingContainerNotice', containerName),
       outputChannel
     );
     Log.info(`XP container setup: creating container '${containerName}'`);
-    Log.info(`XP container setup: image ${this.DEFAULT_TOOLS_IMAGE}`);
+    Log.info(`XP container setup: image ${image}`);
     Log.info(`XP container setup: platform linux/amd64`);
-    Log.info(`XP container setup: mounting ${knowledgebaseHostPath} -> ${workspaceContainerPath}`);
+    Log.info(`XP container setup: mounting ${paths.host} -> ${paths.container}`);
 
     await vscode.window.withProgress(
       {
@@ -480,7 +666,7 @@ export class MacOSContainerSetup {
         title: this.t('MacOS.ContainerSetup.CreatingContainer', containerName)
       },
       async (progress) => {
-        Log.progress(progress, `Pulling/starting Docker image ${this.DEFAULT_TOOLS_IMAGE}`);
+        Log.progress(progress, `Pulling/starting Docker image ${image}`);
         const result = await ProcessHelper.execute(
           'docker',
           [
@@ -490,11 +676,11 @@ export class MacOSContainerSetup {
             'linux/amd64',
             '--name',
             containerName,
-            '-v',
-            `${knowledgebaseHostPath}:${workspaceContainerPath}`,
+            ...mounts,
+            ...(localSignature ? ['--label', `${this.LOCAL_KBT_LABEL}=${localSignature}`] : []),
             '-w',
-            workspaceContainerPath,
-            this.DEFAULT_TOOLS_IMAGE,
+            paths.container,
+            image,
             'sleep',
             'infinity'
           ],
@@ -516,18 +702,15 @@ export class MacOSContainerSetup {
         Log.progress(progress, `XP tools container '${containerName}' is running`);
       }
     );
-
-    return {
-      name: containerName,
-      created: true,
-      workspaceContainerPath
-    };
   }
 
   private static makeDefaultContainerName(knowledgebaseHostPath: string): string {
     const folderName = path.basename(path.resolve(knowledgebaseHostPath)) || 'knowledgebase';
     const safeFolderName = folderName.replace(/[^a-zA-Z0-9_.-]/g, '-').replace(/^-+/, '');
-    const suffix = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 12);
+    const suffix = new Date()
+      .toISOString()
+      .replace(/[-:TZ.]/g, '')
+      .slice(0, 12);
     return `xp-tools-${safeFolderName || 'kb'}-${suffix}`.slice(0, 64);
   }
 
@@ -646,19 +829,7 @@ export class MacOSContainerSetup {
         : this.KBT_PATH_CANDIDATES;
 
     for (const candidate of candidates) {
-      const result = await ProcessHelper.execute(
-        'docker',
-        [
-          'exec',
-          containerName,
-          'sh',
-          '-lc',
-          `test -x '${candidate}/extra-tools/siemj/siemj' -o -x '${candidate}/build-tools/normalize'`
-        ],
-        { encoding: 'utf-8' }
-      );
-
-      if (result.exitCode === 0) {
+      if (await this.isKbtAvailable(containerName, candidate)) {
         return candidate;
       }
     }
@@ -700,7 +871,9 @@ export class MacOSContainerSetup {
         containerName,
         'sh',
         '-lc',
-        `test -x '${kbtBaseDirectory}/extra-tools/siemj/siemj' -o -x '${kbtBaseDirectory}/build-tools/normalize'`
+        'test -x "$1/extra-tools/siemj/siemj" || test -x "$1/build-tools/normalize"',
+        'sh',
+        kbtBaseDirectory
       ],
       { encoding: 'utf-8' }
     );
@@ -708,51 +881,64 @@ export class MacOSContainerSetup {
     return result.exitCode === 0;
   }
 
-  private static async resolveMissingKbt(
-    containerName: string,
-    outputChannel: vscode.OutputChannel
-  ): Promise<string | undefined> {
-    const downloadLatestLabel = this.t('MacOS.ContainerSetup.DownloadLatestKbt');
-    const chooseVersionLabel = this.t('MacOS.ContainerSetup.ChooseKbtVersion');
-    const enterPathLabel = this.t('MacOS.ContainerSetup.EnterKbtPath');
-
-    const action = await vscode.window.showQuickPick(
-      [
-        {
-          label: downloadLatestLabel,
-          description: this.t('MacOS.ContainerSetup.Recommended')
-        },
-        {
-          label: chooseVersionLabel,
-          description: this.t('MacOS.ContainerSetup.ChooseKbtVersionDescription')
-        },
-        {
-          label: enterPathLabel,
-          description: this.t('MacOS.ContainerSetup.EnterKbtPathDescription')
-        }
-      ],
+  private static async selectKbtSource(
+    container: ContainerSelection,
+    preferredDirectory?: string
+  ): Promise<KbtSource | undefined> {
+    const directory = container.create
+      ? undefined
+      : await this.detectKbtBaseDirectory(container.name, preferredDirectory);
+    const items = [
+      ...(directory
+        ? [
+            {
+              source: 'detected' as const,
+              label: this.t('MacOS.ContainerSetup.UseDetectedKbt'),
+              description: directory
+            }
+          ]
+        : []),
+      { source: 'local', label: this.t('MacOS.ContainerSetup.ChooseLocalKbt') },
+      { source: 'latest', label: this.t('MacOS.ContainerSetup.DownloadLatestKbt') },
       {
-        placeHolder: this.t('MacOS.ContainerSetup.KbtIsNotFound', containerName)
+        source: 'release',
+        label: this.t('MacOS.ContainerSetup.ChooseKbtVersion'),
+        description: this.t('MacOS.ContainerSetup.ChooseKbtVersionDescription')
+      },
+      {
+        source: 'container',
+        label: this.t('MacOS.ContainerSetup.EnterKbtPath'),
+        description: this.t('MacOS.ContainerSetup.EnterKbtPathDescription')
+      },
+      {
+        source: 'later',
+        label: this.t('MacOS.ContainerSetup.DeferKbt'),
+        description: 'xpConfig.' + this.LOCAL_KBT_SETTING
       }
-    );
-
-    switch (action?.label) {
-      case downloadLatestLabel:
-        return KbtInstaller.installLatestIntoContainer(
-          containerName,
-          DEFAULT_CONTAINER_KBT_BASE_DIRECTORY,
-          outputChannel
-        );
-      case chooseVersionLabel:
-        return this.chooseAndInstallKbtVersion(containerName, outputChannel);
-      case enterPathLabel:
-        return this.askContainerPath(
-          this.t('MacOS.ContainerSetup.KbtContainerPath'),
-          DEFAULT_CONTAINER_KBT_BASE_DIRECTORY
-        );
-      default:
-        return undefined;
+    ] as const;
+    const action = await vscode.window.showQuickPick(items, {
+      placeHolder: this.t('MacOS.ContainerSetup.SelectKbtSource', container.name)
+    });
+    if (action?.source === 'detected') {
+      return { kind: 'container', directory };
     }
+    if (action?.source === 'local') {
+      const selected = await vscode.window.showOpenDialog({
+        canSelectFolders: true,
+        canSelectFiles: false,
+        canSelectMany: false,
+        title: this.t('MacOS.ContainerSetup.ChooseLocalKbt')
+      });
+      return selected?.[0] && { kind: 'local', directory: selected[0].fsPath };
+    }
+    if (action?.source === 'container') {
+      const selected = await this.askContainerPath(
+        this.t('MacOS.ContainerSetup.KbtContainerPath'),
+        preferredDirectory || DEFAULT_CONTAINER_KBT_BASE_DIRECTORY
+      );
+      return selected && { kind: 'container', directory: selected };
+    }
+    return action && { kind: action.source };
   }
 
   private static async chooseAndInstallKbtVersion(

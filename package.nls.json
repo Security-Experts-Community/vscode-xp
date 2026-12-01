@@ -83,6 +83,7 @@
 	"xp.xpConfig.docker.serviceNameDescription": "Optional name of the Compose service for the container. XP runs tools in the running container identified by `xpConfig.docker.containerName`.",
 	"xp.xpConfig.docker.workspaceHostPathDescription": "Host path to the knowledge base folder mounted in Docker. Specify the mount source so XP can translate file paths between the host and the container.",
 	"xp.xpConfig.docker.workspaceContainerPathDescription": "Path inside the Docker container where the knowledge base folder is mounted.",
+	"xp.xpConfig.docker.localKbtDirectoryDescription": "Folder on the Mac containing an unpacked KBT for Linux x86-64. XP copies the distribution into a local Docker image and starts a tools container from it. Enter an absolute path or a path starting with `${xpGlobalStorage}/`. Reload the VS Code window after changing this setting.",
 	"xp.xpConfig.docker.kbtBaseDirectoryDescription": "Path to the unpacked KBT version inside the Docker container.",
 	"xp.xpConfig.docker.outputDirectoryPathDescription": "Container path to the same temporary results folder that `xpConfig.outputDirectoryPath` references on the host.",
 	"xp.xpConfig.macos.showContainerSetupPromptDescription": "Offer to configure the Docker container for XP tools when the extension starts on macOS.",
