@@ -7,7 +7,7 @@ import { Log } from '../extension';
 
 export interface ExecutionProcessOptions {
   encoding?: EncodingType;
-  outputChannel?: vscode.OutputChannel;
+  outputChannel?: Pick<vscode.OutputChannel, 'append'>;
   cancellationToken?: vscode.CancellationToken;
   cwd?: string;
   /**

@@ -98,6 +98,26 @@ export class PathMapper {
     return result;
   }
 
+  /**
+   * Заменяет в тексте контейнерные пути на хостовые. Путь заменяется, только если он стоит
+   * целиком: не задевает ни `/workspaces/kb2`, ни `/home/u/workspaces/kb`.
+   */
+  public mapTextToHost(text: string): string {
+    if (this.mappings.length === 0) {
+      return text;
+    }
+
+    const hostPaths = new Map(this.mappings.map((m) => [m.containerPath, m.hostPath]));
+    const containerPaths = [...hostPaths.keys()]
+      .sort((a, b) => b.length - a.length)
+      .map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+
+    return text.replace(
+      new RegExp(`(?<![\\w./-])(?:${containerPaths.join('|')})(?![\\w.-])`, 'g'),
+      (containerPath) => hostPaths.get(containerPath)
+    );
+  }
+
   private mapPath(inputPath: string, direction: 'hostToContainer' | 'containerToHost'): string {
     if (!this.shouldMapInput(inputPath)) {
       return inputPath;

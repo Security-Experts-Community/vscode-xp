@@ -36,7 +36,7 @@ suite('portable KBT settings', () => {
           workspaceValue: path.join(oldStorage, 'kbt', version)
         },
         lspServerExecutablePath: {
-          globalValue: path.join(storage, ...executable),
+          globalValue: '${globalStorage}/' + executable.join('/'),
           workspaceFolderValue: path.join(oldStorage, ...executable)
         },
         formatterExecutablePath: { workspaceValue: customFormatter },
@@ -47,7 +47,7 @@ suite('portable KBT settings', () => {
         values,
         true
       );
-      state.set('KBTVersionsDirectory', path.join(oldStorage, 'kbt'));
+      state.set('KBTVersionsDirectory', '${globalStorage}/kbt');
       config.rememberKbtPathSettings();
 
       await config.autoSelectKbtVersionIfNeeded();
@@ -62,12 +62,12 @@ suite('portable KBT settings', () => {
         values.kbtBaseDirectory.globalValue,
         path.join(temporaryDirectory, 'custom-kbt')
       );
-      assert.equal(values.kbtBaseDirectory.workspaceValue, '${globalStorage}/kbt/' + version);
+      assert.equal(values.kbtBaseDirectory.workspaceValue, '${xpGlobalStorage}/kbt/' + version);
       assert.equal(
         values.lspServerExecutablePath.workspaceFolderValue,
-        '${globalStorage}/' + executable.join('/')
+        '${xpGlobalStorage}/' + executable.join('/')
       );
-      assert.equal(state.get('KBTVersionsDirectory'), '${globalStorage}/kbt');
+      assert.equal(state.get('KBTVersionsDirectory'), '${xpGlobalStorage}/kbt');
       assert.equal(config.getResolvedLSPServerExecutablePath(), hostServer);
       assert.equal(config.getDirectFormatterExecutablePath(), customFormatter);
       assert.equal(config.getKbtBaseDirectory(), '/container/kbt');
@@ -81,6 +81,45 @@ suite('portable KBT settings', () => {
       assert.equal(config.resolveKbtVersion(), version);
     } finally {
       fs.rmSync(temporaryDirectory, { recursive: true, force: true });
+    }
+  });
+
+  test('refreshes both LSP paths when the selected taxonomy moves', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'xp-lsp-taxonomy-'));
+    try {
+      const values: Settings = {
+        kbtBaseDirectory: {},
+        taxonomy_i18n_path: { globalValue: '' }
+      };
+      const { config, writes } = createConfiguration(directory, values);
+      for (const version of ['kbt.1', 'kbt.2']) {
+        const base = path.join(directory, version);
+        const taxonomy = path.join(base, 'knowledgebase', 'contracts', 'taxonomy', 'taxonomy.json');
+        const translations = path.join(path.dirname(taxonomy), 'i18n');
+        fs.mkdirSync(translations, { recursive: true });
+        fs.writeFileSync(taxonomy, '{}');
+        values.kbtBaseDirectory.globalValue = base;
+
+        assert.deepEqual(await config.updateLspTaxonomyPaths(), {
+          taxonomyPath: taxonomy,
+          taxonomyI18nPath: translations
+        });
+        assert.equal(values.taxonomy_path.globalValue, taxonomy);
+        assert.equal(values.taxonomy_i18n_path.globalValue, translations);
+        const hasWorkspace = !!(
+          vscode.workspace.workspaceFile || vscode.workspace.workspaceFolders?.length
+        );
+        assert.equal(values.taxonomy_path.workspaceValue, hasWorkspace ? taxonomy : undefined);
+        assert.equal(
+          values.taxonomy_i18n_path.workspaceValue,
+          hasWorkspace ? translations : undefined
+        );
+        writes.length = 0;
+        await config.updateLspTaxonomyPaths();
+        assert.deepEqual(writes, []);
+      }
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
     }
   });
 
@@ -106,17 +145,17 @@ suite('portable KBT settings', () => {
       await config.autoSelectKbtVersionIfNeeded();
 
       assert.equal(config.getKbtVersion(), first);
-      assert.equal(values.kbtVersionsDirectory.globalValue, '${globalStorage}/kbt');
-      assert.equal(values.kbtBaseDirectory.globalValue, '${globalStorage}/kbt/' + first);
+      assert.equal(values.kbtVersionsDirectory.globalValue, '${xpGlobalStorage}/kbt');
+      assert.equal(values.kbtBaseDirectory.globalValue, '${xpGlobalStorage}/kbt/' + first);
       assert.equal(
         values.lspServerExecutablePath.globalValue,
-        '${globalStorage}/kbt/' + first + '/xp-sdk/cli/' + lsp
+        '${xpGlobalStorage}/kbt/' + first + '/xp-sdk/cli/' + lsp
       );
       assert.equal(
         values.formatterExecutablePath.globalValue,
-        '${globalStorage}/kbt/' + first + '/xp-sdk/cli/' + formatter
+        '${xpGlobalStorage}/kbt/' + first + '/xp-sdk/cli/' + formatter
       );
-      assert.equal(state.get('KBTVersionsDirectory'), '${globalStorage}/kbt');
+      assert.equal(state.get('KBTVersionsDirectory'), '${xpGlobalStorage}/kbt');
       assert.equal(config.getResolvedLSPServerExecutablePath(), path.join(firstBin, lsp));
       assert.equal(config.getResolvedFormatterExecutablePath(), path.join(firstBin, formatter));
 
@@ -132,10 +171,10 @@ suite('portable KBT settings', () => {
       await config.persistKbtPaths(second, true);
 
       assert.equal(config.getKbtVersion(), second);
-      assert.equal(values.kbtBaseDirectory.globalValue, '${globalStorage}/kbt/' + second);
+      assert.equal(values.kbtBaseDirectory.globalValue, '${xpGlobalStorage}/kbt/' + second);
       assert.equal(
         values.lspServerExecutablePath.globalValue,
-        '${globalStorage}/kbt/' + second + '/xp-sdk/cli/' + lsp
+        '${xpGlobalStorage}/kbt/' + second + '/xp-sdk/cli/' + lsp
       );
       assert.equal(config.getResolvedLSPServerExecutablePath(), path.join(secondBin, lsp));
       assert.equal(config.getResolvedFormatterExecutablePath(), externalFormatter);
@@ -222,6 +261,7 @@ function createConfiguration(storage: string, values: Settings, docker = false) 
       workspaceState: configurationState
     },
     getWorkspaceConfiguration: () => settings,
+    getKBTLSPConfiguration: () => settings,
     shouldUseDockerToolRunner: () => docker,
     isLocalMacOS: () => false,
     getOsType: () => (process.platform === 'win32' ? OsType.Windows : OsType.Linux)

@@ -1,7 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-const GLOBAL_STORAGE = '${globalStorage}';
+const XP_GLOBAL_STORAGE = '${xpGlobalStorage}';
+const STORAGE_TOKENS = [XP_GLOBAL_STORAGE, '${globalStorage}'];
 const LEGACY_KBT_PATH =
   /[\\/]globalStorage[\\/]securityexpertscommunity\.xp[\\/]kbt(?:[\\/](.*))?$/i;
 
@@ -18,12 +19,20 @@ function resolveWithinStorage(storage: string, suffix: string): string | undefin
   return isWithinHostPath(resolved, storage) ? resolved : undefined;
 }
 
+export function getHostStorageToken(value: string): string | undefined {
+  return STORAGE_TOKENS.find((token) => value?.startsWith(token));
+}
+
 export function resolveHostPath(value: string, storage: string): string {
-  if (!value || value === GLOBAL_STORAGE) {
-    return value ? storage : value;
+  const token = getHostStorageToken(value);
+  if (!token) {
+    return value;
   }
-  if (value.startsWith(GLOBAL_STORAGE + '/')) {
-    return resolveWithinStorage(storage, value.slice(GLOBAL_STORAGE.length + 1)) ?? value;
+  if (value === token) {
+    return storage;
+  }
+  if (value.startsWith(token + '/')) {
+    return resolveWithinStorage(storage, value.slice(token.length + 1)) ?? value;
   }
 
   return value;
@@ -34,7 +43,7 @@ export function resolveKbtHostPath(value: string, storage: string): string {
   if (!resolved || resolved !== value) {
     return resolved;
   }
-  if (value.startsWith(GLOBAL_STORAGE)) {
+  if (getHostStorageToken(value)) {
     return undefined;
   }
   return recoverLegacyKbtPath(value, storage);
@@ -63,5 +72,5 @@ export function storeHostPath(value: string, storage: string): string {
     return value;
   }
 
-  return relative ? GLOBAL_STORAGE + '/' + relative.split(path.sep).join('/') : GLOBAL_STORAGE;
+  return relative ? XP_GLOBAL_STORAGE + '/' + relative.split(path.sep).join('/') : XP_GLOBAL_STORAGE;
 }

@@ -1,5 +1,18 @@
 # Change Log
 
+## Unreleased
+
+- In local mode, you can select an unpacked KBT version from `xpConfig.kbtVersionsDirectory`. The extension saves the selected KBT path and the paths to the language server and formatter it finds
+- KBT and local output paths inside XP storage are saved with the `${xpGlobalStorage}/` prefix. The extension reads the previous `${globalStorage}/` prefix and updates it when migrating settings. The **Show Active XP Tool Paths** command shows the resolved paths
+- Updated language server selection in `xpConfig.lspMode`. In `auto` mode, the built-in server runs when no external server is configured or discovered. In `kbt` mode, language features are unavailable if the external server is unavailable. In `legacy` mode, the built-in server runs
+- When the external language server starts or the KBT version changes, XP updates both absolute paths: `xplang_ls.taxonomy_path` for `taxonomy.json` and `xplang_ls.taxonomy_i18n_path` for the adjacent translations folder. After a bundle move, taxonomy hints use the translations at the new location
+- In Docker mode, the external language server runs on the host from an explicitly configured path. The extension copies `taxonomy.json` and its adjacent `i18n` folder from the container for taxonomy field hints. `xplang_ls.schema_path` points to the table list schema file on the host
+- The output channel shows mapped host paths for Docker operations. The macOS Docker setup wizard, KBT installation in the container, and tool launch errors are now localized
+- The command that opens extension settings filters them by the extension ID
+- The extension recognizes `SUCCESS!` as a passing correlation unit test in SIEMJ 2
+- When preparing actual events for test comparison, the extension omits fields ending in `.process.system_id`, which can change between runs
+- The Codicons font is embedded in the webview editor styles so buttons display without a separate font request
+
 ## 3.21.7 (Pre-Release)
 
 - Added the **Normalize Events from Files** command: it compiles the normalization formulas and normalizes the events from the selected files. EVTX files are converted automatically, and for the other files the extension asks for the event format. The raw, not normalized, and normalized events are opened in the editor and saved in the output directory

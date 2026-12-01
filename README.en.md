@@ -33,6 +33,12 @@ Expansion options:
 You can easily get a ready-made development environment for XP if you use the [VSCode XP Workspace](https://github.com/Security-Experts-Community/vscode-xp-workspace) project. Everything in it is collected in a single Docker container, and editing occurs through the web version of VSCode.
 Details in the project repository.
 
+### Local KBT versions
+
+`xpConfig.kbtVersionsDirectory` points to a folder containing unpacked KBT versions. By default, the extension looks in `${xpGlobalStorage}/kbt`. Each version is in a subfolder such as `kbt.28.1`. In local mode, you can select a version from the status bar. The extension saves the selected KBT path and the paths to the language server and formatter it finds. To use a separately unpacked distribution, set `xpConfig.kbtBaseDirectory` to its folder.
+
+The `${xpGlobalStorage}/` prefix resolves paths relative to the XP extension folder in VS Code user data (`User/globalStorage/securityexpertscommunity.xp`). It is supported in the settings for KBT paths, the external language server, the formatter, and the local output folder. The extension can read the previous `${globalStorage}/` prefix and saves paths inside its storage with the new prefix when it migrates settings. Run **VSCode-XP: Show Active XP Tool Paths** to see the resolved paths.
+
 ### macOS quick start
 
 Minimum steps to get rule builds and tests working on macOS (via Docker):
@@ -40,8 +46,8 @@ Minimum steps to get rule builds and tests working on macOS (via Docker):
 1. Install and start **Docker Desktop**.
 2. Open your knowledgebase folder in VS Code (its root is the directory that contains `packages`).
 3. Install the eXtraction and Processing extension.
-4. The extension offers to configure the container backend — click **Configure**. If you dismissed the prompt, run the `XP: Configure macOS Container Backend` command from the Command Palette.
-5. Go through the wizard: select the knowledgebase folder, let it check Docker, then pick an already running container with XP tools or create a new one. If `xp-kbt` is not found in the container, choose `Download latest xp-kbt` (or a specific version, or enter a path manually).
+4. The extension offers to configure the container backend — click **Configure**. If you dismissed the prompt, run the **VSCode-XP: Configure macOS Container Backend** command from the Command Palette.
+5. Go through the wizard: select the knowledgebase folder, let it check Docker, then pick an already running container with XP tools or create a new one. If `xp-kbt` is not found in the container, choose **Download the latest xp-kbt**, **Choose the xp-kbt version**, or **Enter the path manually**.
 6. Done: build and test operations run through the container. Detailed progress is shown in the `eXtraction and Processing` output channel.
 
 See the sections below for how it works and which settings are available.
@@ -57,7 +63,7 @@ The backend can be any Docker container that has XP tools installed. The contain
 
 When the extension starts in local macOS VS Code, it offers to configure the container backend. The wizard selects the local knowledgebase path, checks Docker, selects a running container or creates a new tools container, detects the container mount path, detects or asks for the KBT path, and saves settings. If xp-kbt is not found in the selected container, the wizard can download the latest `vxcontrol/xp-kbt` release, let you choose one of the recent releases, or use a manually entered KBT path. A new container is created from `mcr.microsoft.com/dotnet/sdk:8.0`, bind mounts the selected knowledgebase at `/workspaces/knowledgebase`, and then continues through the same KBT installation step.
 
-If the automatic notification was dismissed or you want to rerun setup later, use the `XP: Configure macOS Container Backend` command from the Command Palette.
+If the automatic notification was dismissed or you want to rerun setup later, use the **VSCode-XP: Configure macOS Container Backend** command from the Command Palette.
 
 **How the extension installs xp-kbt into the container.** If you allow the automatic download, the wizard fetches `xp-kbt` right inside the container: it pulls the relevant GitHub release (`curl -fL <github-release-asset> | tar/unzip`), and if `curl`, `tar`, or `unzip` are missing, installs them via `apt-get`/`apk`. Before you agree, it's worth knowing that this means:
 
@@ -67,32 +73,41 @@ If the automatic notification was dismissed or you want to rerun setup later, us
 
 If that doesn't fit your security requirements, install `xp-kbt` into the container yourself beforehand and just point `xpConfig.docker.kbtBaseDirectory` at it. The automatic download is then skipped.
 
-Temporary extension artifacts are stored in `tmp/xp-output` inside the local knowledgebase by default. Inside the container, the matching path is `xpConfig.docker.outputDirectoryPath`, which defaults to `/workspaces/knowledgebase/tmp/xp-output`.
+In local mode, temporary results are stored in `${xpGlobalStorage}/output` by default. In Docker mode, the default is `tmp/xp-output` under the knowledge base root on the host. This corresponds to `<knowledge base path>/tmp/xp-output` in the container. To use a custom output folder in Docker mode, mount it in the container and set its host path in `xpConfig.outputDirectoryPath` and its container path in `xpConfig.docker.outputDirectoryPath`. The output channel shows mapped paths on the host.
 
-Relevant settings:
+Docker mode settings
 
 - `xpConfig.toolExecutionMode`: `auto`, `local`, or `docker`
 - `xpConfig.docker.containerName`
 - `xpConfig.docker.workspaceHostPath`
 - `xpConfig.docker.workspaceContainerPath`
 - `xpConfig.docker.kbtBaseDirectory`
+- `xpConfig.outputDirectoryPath`
 - `xpConfig.docker.outputDirectoryPath`
-- `xpConfig.lspServerExecutablePath`
-- `xpConfig.formatterExecutablePath`
 - `xpConfig.macos.showContainerSetupPrompt`
 
 While the container is being created and KBT is being installed, the extension writes detailed progress to the `eXtraction and Processing` output channel. The setup notification includes a direct action to open that output.
 
-On local macOS, the legacy in-extension LSP is disabled. If you want definition lookup, hover, diagnostics and other language-server features, set `xpConfig.lspServerExecutablePath` to a native macOS `evt-xp-language-server` binary. Formatting can also use a native macOS binary via `xpConfig.formatterExecutablePath`. If that formatter path is empty, formatting falls back to Docker in Docker tool mode.
-
-Troubleshooting:
+#### Docker setup troubleshooting
 
 - Docker not installed: install and start Docker Desktop.
 - Container not running: start a container with XP tools, choose an already running container in the wizard, or rerun the setup wizard and choose to create a new container.
 - Path mapping failed: check that `workspaceHostPath` points to the local knowledgebase and `workspaceContainerPath` matches the bind mount in the container.
-- Tool not found in container: run the setup wizard again and choose `Download latest xp-kbt`, `Choose xp-kbt version`, or check `xpConfig.docker.kbtBaseDirectory`.
-- Native LSP starts but reports schema warnings: run a build flow that generates the table schema, for example a normalization or correlation test/build that includes schema generation, and then restart or reload the extension if needed.
-- Native LSP is not required on macOS: if you do not have a native `evt-xp-language-server`, leave `xpConfig.lspServerExecutablePath` empty. Docker-backed build/test operations will continue to work without LSP features.
+- Tool not found in container: run the setup wizard again and choose `Download the latest xp-kbt`, `Choose the xp-kbt version`, or check `xpConfig.docker.kbtBaseDirectory`.
+
+### XP language server
+
+`xpConfig.lspMode` controls which language server runs.
+
+- `auto` uses the external server specified in `xpConfig.lspServerExecutablePath` or discovered in the local KBT distribution. In Docker mode and in local VS Code on macOS, the external server requires an explicit path to an executable on the host. If no external server is configured or discovered, the extension uses the built-in server. If the selected external server is unavailable or fails to start, language features are unavailable.
+- `legacy` uses the built-in server.
+- `kbt` requires the external server. If it is unavailable or fails to start, language features are unavailable.
+
+On macOS, you can set `xpConfig.formatterExecutablePath` to a formatter on the host. If this path is empty, the extension uses the container formatter in Docker mode.
+
+When the mode changes, the extension prompts you to reload the VS Code window. Builds and tests use the configured XP tools and can run without a language server.
+
+The external server receives the path to `taxonomy.json` in `xplang_ls.taxonomy_path` and the path to the adjacent `i18n` folder in `xplang_ls.taxonomy_i18n_path`. The `i18n` folder contains translations used in taxonomy field hints. In Docker mode, the extension copies the taxonomy folder from the container to `lsp-inputs/taxonomy` inside the host output folder and passes the copied paths to the external server running on the host. `xplang_ls.schema_path` contains the host path to the table list schema. This is typically `packages/schema.json` relative to the output folder. A build that generates the schema populates the file.
 
 ## Event normalization
 

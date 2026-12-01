@@ -6,6 +6,9 @@ export default defineConfig({
   plugins: [react()],
   build: {
     outDir: 'out',
+    // Шрифт иконок встраивается в CSS как data URI: иначе webview запрашивает его отдельно
+    // и при сбое загрузки вместо иконок остаются пустые кнопки.
+    assetsInlineLimit: (filePath) => (filePath.endsWith('codicon.ttf') ? true : undefined),
     rollupOptions: {
       output: {
         entryFileNames: `assets/[name].js`,

@@ -12,7 +12,7 @@ export class ConfigureMacOSContainerBackendCommand extends Command {
   public async execute(): Promise<boolean> {
     if (!this.config.isLocalMacOS()) {
       vscode.window.showInformationMessage(
-        'XP container backend setup is intended for local macOS VS Code.'
+        this.config.getMessage('MacOS.ContainerSetup.OnlyForLocalMacOS')
       );
       return false;
     }

@@ -25,6 +25,7 @@ import {
 } from '../tools/toolRunner';
 import { DEFAULT_CONTAINER_KBT_BASE_DIRECTORY } from '../tools/kbtToolPaths';
 import {
+  getHostStorageToken,
   isWithinHostPath,
   resolveHostPath,
   resolveKbtHostPath,
@@ -145,48 +146,30 @@ export class Configuration {
   }
 
   public getLSPMode(): 'auto' | 'legacy' | 'kbt' {
-    if (this.isLocalMacOS()) {
-      return 'auto';
-    }
-
     const mode = this.getWorkspaceConfiguration().get<'auto' | 'legacy' | 'kbt'>('lspMode');
     return mode ?? 'auto';
   }
 
-  public getLSPTaxonomyPath(): string {
-    const configuration = this.getKBTLSPConfiguration();
-    return configuration.get<string>('taxonomy_path');
-  }
-
-  public craftLSPTaxonomyPath(): string {
-    if (this.shouldUseNativeMacLspPaths()) {
+  private craftLSPTaxonomyPath(): string {
+    if (this.shouldRunLspOnHost()) {
       return this.getNativeMacTaxonomyFullPath();
     }
 
     return this.getTaxonomyFullPath();
   }
 
-  public getLSPi18nTaxonomyPath(): string {
-    const configuration = this.getKBTLSPConfiguration();
-    return configuration.get<string>('taxonomy_i18n_path');
-  }
-
-  public craftLSPi18nTaxonomyPath(): string {
-    if (this.shouldUseNativeMacLspPaths()) {
-      return this.getNativeMacTaxonomyI18nDirPath();
-    }
-
-    return path.join(this.getTaxonomyDirPath(), 'i18n');
-  }
-
-  public async updateLSPTaxonomyPath(): Promise<void> {
-    const taxonomyPath = this.craftLSPTaxonomyPath();
+  public async updateLspTaxonomyPaths(): Promise<{
+    taxonomyPath: string;
+    taxonomyI18nPath: string;
+  }> {
+    const stagedTaxonomy = this.isHostLspWithDockerBackend()
+      ? await this.stageTaxonomyFromContainer()
+      : undefined;
+    const taxonomyPath = stagedTaxonomy ?? this.craftLSPTaxonomyPath();
+    const taxonomyI18nPath = path.join(path.dirname(taxonomyPath), 'i18n');
     await this.updateKbtLspSetting('taxonomy_path', taxonomyPath);
-  }
-
-  public async updateLSPi18nTaxonomyPath(): Promise<void> {
-    const taxonomyPath = this.craftLSPi18nTaxonomyPath();
-    await this.updateKbtLspSetting('taxonomy_i18n_path', taxonomyPath);
+    await this.updateKbtLspSetting('taxonomy_i18n_path', taxonomyI18nPath);
+    return { taxonomyPath, taxonomyI18nPath };
   }
 
   public async updateLSPSchemaTaxonomyPath(schemaPath: string): Promise<void> {
@@ -225,10 +208,6 @@ export class Configuration {
     return placeholderSchemaPath;
   }
 
-  private shouldUseNativeMacLspPaths(): boolean {
-    return this.shouldRunLspOnHost();
-  }
-
   /**
    * LSP-сервер запускается на хосте и получает хостовые пути: на локальной macOS и в Docker-режиме,
    * если путь до сервера задан в xpConfig.lspServerExecutablePath. Остальные инструменты XP при
@@ -258,13 +237,11 @@ export class Configuration {
 
   /**
    * Копирует каталог таксономии (`taxonomy.json` + `i18n/`) из запущенного контейнера на хост
-   * и возвращает хостовые пути, пригодные для нативного LSP-сервера. Возвращает `undefined`,
+   * и возвращает путь к файлу таксономии на хосте. Возвращает `undefined`,
    * если контейнер не настроен/недоступен или копирование не удалось — в этом случае вызывающий
    * код откатывается на обычную логику вычисления путей.
    */
-  public async stageTaxonomyFromContainer(): Promise<
-    { taxonomyPath: string; taxonomyI18nPath: string } | undefined
-  > {
+  private async stageTaxonomyFromContainer(): Promise<string | undefined> {
     const containerName = this.getWorkspaceConfiguration().get<string>('docker.containerName');
     if (!containerName) {
       Log.warn('Cannot stage KBT taxonomy from container: docker.containerName is not configured.');
@@ -310,7 +287,6 @@ export class Configuration {
     }
 
     const taxonomyPath = path.join(hostTaxonomyDir, 'taxonomy.json');
-    const taxonomyI18nPath = path.join(hostTaxonomyDir, 'i18n');
 
     if (!fs.existsSync(taxonomyPath)) {
       Log.warn(
@@ -319,14 +295,11 @@ export class Configuration {
       return undefined;
     }
 
-    await this.updateKbtLspSetting('taxonomy_path', taxonomyPath);
-    await this.updateKbtLspSetting('taxonomy_i18n_path', taxonomyI18nPath);
-
     Log.info(
       `Staged KBT taxonomy from container '${containerName}' to host path '${hostTaxonomyDir}'.`
     );
 
-    return { taxonomyPath, taxonomyI18nPath };
+    return taxonomyPath;
   }
 
   private getNativeMacKbtBaseDirectory(): string {
@@ -365,16 +338,6 @@ export class Configuration {
       this.getNativeMacContractsDirectory(),
       Configuration.TAXONOMY_DIR_NAME,
       'taxonomy.json'
-    );
-    this.checkReadablePath(fullPath);
-    return fullPath;
-  }
-
-  private getNativeMacTaxonomyI18nDirPath(): string {
-    const fullPath = path.join(
-      this.getNativeMacContractsDirectory(),
-      Configuration.TAXONOMY_DIR_NAME,
-      'i18n'
     );
     this.checkReadablePath(fullPath);
     return fullPath;
@@ -1651,8 +1614,16 @@ export class Configuration {
     value: string
   ): Promise<void> {
     const configuration = this.getKBTLSPConfiguration();
-    await configuration.update(section, value, vscode.ConfigurationTarget.Global, false);
-    await configuration.update(section, value, vscode.ConfigurationTarget.Workspace, false);
+    const setting = configuration.inspect<string>(section);
+    if (setting?.globalValue !== value) {
+      await configuration.update(section, value, vscode.ConfigurationTarget.Global, false);
+    }
+    if (
+      (vscode.workspace.workspaceFile || vscode.workspace.workspaceFolders?.length) &&
+      setting?.workspaceValue !== value
+    ) {
+      await configuration.update(section, value, vscode.ConfigurationTarget.Workspace, false);
+    }
   }
 
   /**
@@ -1761,12 +1732,9 @@ export class Configuration {
 
   /**
    * Проверяет, что LSP-сервер удаётся найти, и пишет об этом в лог.
-   *
-   * Найденный путь намеренно не сохраняется в настройки: он производный от версии KBT, и
-   * сохранённое значение продолжает указывать на прежнюю поставку после её смены.
    */
   public autoSetLspServerExecutablePath(): void {
-    if (!this.isLocalMacOS() && this.getLSPMode() === 'legacy') {
+    if (this.getLSPMode() === 'legacy') {
       Log.info('Skipping KBT LSP auto-detection because xpConfig.lspMode=legacy.');
       return;
     }
@@ -1829,7 +1797,7 @@ export class Configuration {
 
   public getBaseOutputDirectoryPath(): string {
     const outputPath = this.getConfiguredOutputDirectoryPath();
-    if (/^\$\{globalStorage\}[/\\]/.test(outputPath)) {
+    if (getHostStorageToken(outputPath)) {
       throw new XpException(this.getMessage('Error.IncorrectOutputDirectoryPath', outputPath));
     }
     const localPath = this.mapLegacyLocalOutputDirectory(outputPath);
@@ -1877,7 +1845,7 @@ export class Configuration {
     const section = Configuration.OUTPUT_DIRECTORY_SETTING;
     const configuration = this.getWorkspaceConfiguration();
     await this.migrateHostPathSetting(configuration, section, (value) =>
-      this.mapLegacyLocalOutputDirectory(value)
+      this.mapLegacyLocalOutputDirectory(this.resolveHostPath(value))
     );
     if (this.shouldUseDockerToolRunner()) {
       return;
@@ -2002,7 +1970,7 @@ export class Configuration {
     }
 
     if (!fs.existsSync(fullPath)) {
-      throw new XpException(`Required XP file was not found: ${fullPath}`);
+      throw new XpException(this.getMessage('Error.RequiredXpFileIsNotFound', fullPath));
     }
   }
 

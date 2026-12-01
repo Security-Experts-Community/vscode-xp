@@ -8,6 +8,8 @@ import {
   ProcessHelper
 } from '../helpers/processHelper';
 import { XpException } from '../models/xpException';
+import { ToolBackendUnavailableException } from '../models/toolBackendUnavailableException';
+import { Configuration } from '../models/configuration';
 import { Log } from '../extension';
 import {
   DEFAULT_CONTAINER_KBT_BASE_DIRECTORY,
@@ -17,8 +19,13 @@ import {
   getNormalizeToolPermissionsShellCommand
 } from './kbtToolPaths';
 import { PathMapper, PathMapping } from './pathMapper';
+import { HostPathOutputChannel } from './hostPathOutputChannel';
 
 export type ToolExecutionMode = 'auto' | 'local' | 'docker';
+
+function t(key: string, ...args: (string | number)[]): string {
+  return Configuration.get().getMessage(key, ...args);
+}
 
 export interface ToolRunOptions extends ExecutionProcessOptions {
   cwd?: string;
@@ -76,14 +83,12 @@ export class LocalToolRunner implements ToolRunner {
 
   private resolveKbtTool(relativePath: string): string {
     if (!this.kbtBaseDirectory) {
-      throw new XpException('KBT base directory is not configured.');
+      throw new XpException(t('ToolRunner.KbtBaseDirectoryIsNotSet'));
     }
 
     const fullPath = path.join(this.kbtBaseDirectory, relativePath);
     if (!fs.existsSync(fullPath)) {
-      throw new XpException(
-        `XP tool not found: '${fullPath}'. Check the xpConfig.kbtBaseDirectory setting and make sure XP tools are installed.`
-      );
+      throw new XpException(t('ToolRunner.ToolIsNotFound', fullPath));
     }
 
     this.ensureSdkCliToolsExecutable();
@@ -155,17 +160,23 @@ export class DockerToolRunner implements ToolRunner {
 
     const mappingValidation = this.pathMapper.validateMapping();
     if (!mappingValidation.isValid) {
-      throw new XpException(`Path mapping failed. ${mappingValidation.message}`);
+      throw new ToolBackendUnavailableException(t('ToolRunner.PathMappingIsNotConfigured'));
     }
 
     const mappedCommand = this.mapCommand(command);
     const { args: mappedArgs, tempFiles } = await this.mapArgs(args);
+    // Пользователю показываем хостовые пути, а в result.output оставляем контейнерные:
+    // по ним вывод разбирается и файлы читаются из контейнера.
+    const hostPathOutput = options.outputChannel
+      ? new HostPathOutputChannel(options.outputChannel, this.pathMapper)
+      : undefined;
 
     try {
       const dockerArgs = this.buildDockerExecArgs(containerName, mappedCommand, mappedArgs, options);
 
       const result = await ProcessHelper.execute('docker', dockerArgs, {
         ...options,
+        outputChannel: hostPathOutput,
         encoding: options.encoding ?? 'utf-8'
       });
 
@@ -173,8 +184,8 @@ export class DockerToolRunner implements ToolRunner {
       // разбирать её вывод), поэтому о них сообщаем всегда — в отличие от «обычных» ненулевых
       // кодов, которые может вернуть штатно не прошедший тест.
       if (result.exitCode === 127 || result.output.includes('executable file not found')) {
-        throw new XpException(
-          `Tool not found in container '${containerName}'. Check xpConfig.docker.kbtBaseDirectory and make sure the container has XP tools installed. Missing command: '${mappedCommand}'.`
+        throw new ToolBackendUnavailableException(
+          t('ToolRunner.ToolIsNotFoundInContainer', containerName, mappedCommand)
         );
       }
 
@@ -183,15 +194,14 @@ export class DockerToolRunner implements ToolRunner {
         !result.isInterrupted &&
         (result.exitCode === 132 || result.exitCode === 133)
       ) {
-        throw new XpException(
-          `Command exited with code ${result.exitCode}. The XP tool binary is likely incompatible with the container CPU architecture. Re-run the macOS setup wizard and create a new XP tools container; it will use linux/amd64 for xp-kbt compatibility.`
-        );
+        throw new XpException(t('ToolRunner.IncompatibleArchitecture', result.exitCode));
       }
 
       // Прочие ненулевые коды не считаем фатальными на уровне раннера: их интерпретирует
       // вызывающий (по выводу/созданным файлам). Так поведение совпадает с LocalToolRunner.
       return result;
     } finally {
+      hostPathOutput?.flush();
       await this.cleanupTempFiles(tempFiles);
     }
   }
@@ -251,9 +261,7 @@ export class DockerToolRunner implements ToolRunner {
     });
 
     if (result.exitCode !== 0) {
-      throw new XpException(
-        'Docker is not installed or is not available in PATH. Install Docker Desktop and start it, then retry the XP command.'
-      );
+      throw new ToolBackendUnavailableException(t('ToolRunner.DockerIsNotInstalled'));
     }
 
     DockerToolRunner.dockerAvailable = true;
@@ -276,8 +284,9 @@ export class DockerToolRunner implements ToolRunner {
 
     if (result.exitCode !== 0 || !result.output.trim().includes('true')) {
       DockerToolRunner.containerRunningCheckedAt.delete(containerName);
-      throw new XpException(
-        `Container '${containerName}' is not running. Start a container with XP tools, then retry.`
+      throw new ToolBackendUnavailableException(
+        t('ToolRunner.ContainerIsNotRunning', containerName),
+        true
       );
     }
 
@@ -320,9 +329,7 @@ export class DockerToolRunner implements ToolRunner {
       return discovered;
     }
 
-    throw new XpException(
-      'Container not running. Set xpConfig.docker.containerName or start/select a container with XP tools.'
-    );
+    throw new ToolBackendUnavailableException(t('ToolRunner.ContainerIsNotSelected'), true);
   }
 
   private async discoverContainer(): Promise<string | undefined> {

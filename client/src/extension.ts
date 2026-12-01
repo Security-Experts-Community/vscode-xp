@@ -38,6 +38,7 @@ import { RetroCorrelationViewController } from './views/retroCorrelation/retroCo
 import { XpHoverProvider } from './providers/xpHoverProvider';
 import { UserSettingsManager as UserSettingsManager } from './models/content/userSettingsManager';
 import { LocalizationEditorViewProvider } from './views/localization/localizationEditorViewProvider';
+import { showActiveToolPaths } from './models/command/showActiveToolPaths';
 import { CommonCommands } from './models/command/commonCommands';
 import { ToolsManager } from './models/content/toolsManager';
 import { SetKBTVersionCommand } from './models/siemj/setKBTVersionCommand';
@@ -97,6 +98,11 @@ export async function activate(context: ExtensionContext): Promise<void> {
     // Инициализация реестр глобальных параметров.
     const config = await Configuration.init(context);
     Log = Logger.init(config);
+    context.subscriptions.push(
+      vscode.commands.registerCommand('xp.commonCommands.showActiveToolPaths', () =>
+        showActiveToolPaths(config)
+      )
+    );
 
     let extensionVersion;
     try {
@@ -320,7 +326,7 @@ async function configureLSPClient(
           };
         } catch (error) {
           vscode.window.showErrorMessage(
-            'Failed to start XPLang Language Server: ' + error.message
+            config.getMessage('LSPServer.FailedToStart', error.message)
           );
           Log.error('Failed to start KBT XPLang LSP server.', error);
           await stopFailedLspClient(externalClient);
@@ -332,15 +338,6 @@ async function configureLSPClient(
           builtInLspDisabled: true
         };
       }
-
-      Log.info(
-        'Skipping XPLang LSP startup on macOS because xpConfig.lspServerExecutablePath is not configured. Legacy LSP is disabled on this platform.'
-      );
-      return {
-        client: undefined,
-        usesKbtFormatter: false,
-        builtInLspDisabled: false
-      };
     }
 
     if (config.getLSPMode() === 'legacy') {
@@ -395,7 +392,7 @@ async function configureLSPClient(
           // рабочим весь остальной функционал. Legacy LSP при этом не запускается, чтобы не
           // подменять выбранный внешний сервер.
           vscode.window.showErrorMessage(
-            'Failed to start XPLang Language Server: ' + error.message
+            config.getMessage('LSPServer.FailedToStart', error.message)
           );
           Log.error('Failed to start KBT XPLang LSP server.', error);
           await stopFailedLspClient(externalClient);
@@ -418,6 +415,17 @@ async function configureLSPClient(
     const message = config.getMessage('LSPServer.BuiltInLspDisabled', externalLspServerPath);
     Log.warn(message);
     vscode.window.showWarningMessage(message);
+    return {
+      client: undefined,
+      usesKbtFormatter: false,
+      builtInLspDisabled: true
+    };
+  }
+
+  if (config.getLSPMode() === 'kbt') {
+    Log.warn(
+      'XPLang LSP server is not started: xpConfig.lspMode=kbt allows only an external server, but it was not found.'
+    );
     return {
       client: undefined,
       usesKbtFormatter: false,
@@ -515,25 +523,9 @@ async function buildKbtLspInitializationOptions(
   // Taxonomy и schema резолвятся независимо: отсутствие KBT-таксономии не должно мешать
   // построению schema (и наоборот), поэтому каждый шаг обёрнут в собственный try.
   try {
-    // Гибридный режим (LSP на хосте + Docker-бэкенд): KBT живёт в контейнере, а серверу на
-    // хосте нужны хостовые пути — выгружаем taxonomy из контейнера на хост.
-    const stagedTaxonomy = config.isHostLspWithDockerBackend()
-      ? await config.stageTaxonomyFromContainer()
-      : undefined;
-
-    if (stagedTaxonomy) {
-      initializationOptions.taxonomy_path = stagedTaxonomy.taxonomyPath;
-      initializationOptions.taxonomy_i18n_path = stagedTaxonomy.taxonomyI18nPath;
-    } else {
-      const taxonomyPath = config.craftLSPTaxonomyPath();
-      const taxonomyI18nPath = config.craftLSPi18nTaxonomyPath();
-
-      await config.updateLSPTaxonomyPath();
-      await config.updateLSPi18nTaxonomyPath();
-
-      initializationOptions.taxonomy_path = mapLspPath(taxonomyPath);
-      initializationOptions.taxonomy_i18n_path = mapLspPath(taxonomyI18nPath);
-    }
+    const { taxonomyPath, taxonomyI18nPath } = await config.updateLspTaxonomyPaths();
+    initializationOptions.taxonomy_path = mapLspPath(taxonomyPath);
+    initializationOptions.taxonomy_i18n_path = mapLspPath(taxonomyI18nPath);
   } catch (error) {
     Log.warn(`Failed to prepare KBT LSP taxonomy paths: ${error.message}`);
   }
@@ -629,6 +621,12 @@ function subscribeToKbtSettingsChanges(context: ExtensionContext, config: Config
 
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(async (event) => {
+      // LSP-клиент создаётся при активации, поэтому смена сервера тоже требует перезагрузки окна.
+      if (event.affectsConfiguration(`${config.getExtensionSettingsPrefix()}.lspMode`)) {
+        await offerWindowReload(config.getMessage('Message.LspModeChanged'), config);
+        return;
+      }
+
       if (!watchedSettings.some((setting) => event.affectsConfiguration(setting))) {
         return;
       }
@@ -642,17 +640,18 @@ function subscribeToKbtSettingsChanges(context: ExtensionContext, config: Config
       await config.resetKbtCaches();
       await config.autoSelectKbtVersionIfNeeded();
 
-      const reloadAction = config.getMessage('Message.KbtSettingsChanged.Reload');
-      const selectedAction = await vscode.window.showInformationMessage(
-        config.getMessage('Message.KbtSettingsChanged'),
-        reloadAction
-      );
-
-      if (selectedAction === reloadAction) {
-        await vscode.commands.executeCommand('workbench.action.reloadWindow');
-      }
+      await offerWindowReload(config.getMessage('Message.KbtSettingsChanged'), config);
     })
   );
+}
+
+async function offerWindowReload(message: string, config: Configuration): Promise<void> {
+  const reloadAction = config.getMessage('Message.KbtSettingsChanged.Reload');
+  const selectedAction = await vscode.window.showInformationMessage(message, reloadAction);
+
+  if (selectedAction === reloadAction) {
+    await vscode.commands.executeCommand('workbench.action.reloadWindow');
+  }
 }
 
 /**
@@ -682,7 +681,8 @@ function notifyAboutStartedLspServer(
     return;
   }
 
-  const message = `${serverKind} has started.`;
-  Log.info(message);
-  void vscode.window.showInformationMessage(message);
+  Log.info(`${serverKind} has started.`);
+  void vscode.window.showInformationMessage(
+    config.getMessage('LSPServer.ServerHasStartedWithoutPid')
+  );
 }

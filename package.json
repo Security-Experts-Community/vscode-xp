@@ -575,6 +575,11 @@
         "category": "%xp.commonCommandCategory%"
       },
       {
+        "command": "xp.commonCommands.showActiveToolPaths",
+        "title": "%xp.commonCommands.showActiveToolPaths%",
+        "category": "%xp.commonCommandCategory%"
+      },
+      {
         "command": "xp.commonCommands.showOutputChannel",
         "title": "%xp.commonCommands.showOutputChannel%",
         "category": "%xp.commonCommandCategory%"
@@ -807,202 +812,294 @@
         "category": "%xp.commonCommandCategory%"
       }
     ],
-    "configuration": {
-      "type": "object",
-      "title": "xp",
-      "properties": {
-        "xplang_ls.taxonomy_path": {
-          "scope": "window",
-          "type": "string",
-          "markdownDescription": "LSP taxonomy path"
-        },
-        "xplang_ls.taxonomy_i18n_path": {
-          "scope": "window",
-          "type": "string",
-          "markdownDescription": "LSP i18n taxonomy path"
-        },
-        "xplang_ls.schema_path": {
-          "scope": "window",
-          "type": "string",
-          "markdownDescription": "LSP schema path"
-        },
-        "xpConfig.kbtBaseDirectory": {
-          "scope": "window",
-          "type": "string",
-          "markdownDescription": "%xp.xpConfig.kbtBaseDirectoryDescription%"
-        },
-        "xpConfig.kbtVersionsDirectory": {
-          "scope": "window",
-          "type": "string",
-          "markdownDescription": "%xp.xpConfig.kbtVersionsDirectoryDescription%"
-        },
-        "xpConfig.outputDirectoryPath": {
-          "scope": "window",
-          "type": "string",
-          "markdownDescription": "%xp.xpConfig.outputDirectoryPathDescription%"
-        },
-        "xpConfig.toolExecutionMode": {
-          "scope": "window",
-          "type": "string",
-          "enum": [
-            "auto",
-            "local",
-            "docker"
-          ],
-          "default": "auto",
-          "markdownDescription": "%xp.xpConfig.toolExecutionModeDescription%"
-        },
-        "xpConfig.lspMode": {
-          "scope": "window",
-          "type": "string",
-          "enum": [
-            "auto",
-            "legacy",
-            "kbt"
-          ],
-          "default": "auto",
-          "markdownDescription": "%xp.xpConfig.lspModeDescription%"
-        },
-        "xpConfig.docker.containerName": {
-          "scope": "window",
-          "type": "string",
-          "default": "",
-          "markdownDescription": "%xp.xpConfig.docker.containerNameDescription%"
-        },
-        "xpConfig.docker.composeFile": {
-          "scope": "window",
-          "type": "string",
-          "default": "",
-          "markdownDescription": "%xp.xpConfig.docker.composeFileDescription%"
-        },
-        "xpConfig.docker.serviceName": {
-          "scope": "window",
-          "type": "string",
-          "default": "",
-          "markdownDescription": "%xp.xpConfig.docker.serviceNameDescription%"
-        },
-        "xpConfig.docker.workspaceHostPath": {
-          "scope": "window",
-          "type": "string",
-          "default": "",
-          "markdownDescription": "%xp.xpConfig.docker.workspaceHostPathDescription%"
-        },
-        "xpConfig.docker.workspaceContainerPath": {
-          "scope": "window",
-          "type": "string",
-          "default": "/workspaces/knowledgebase",
-          "markdownDescription": "%xp.xpConfig.docker.workspaceContainerPathDescription%"
-        },
-        "xpConfig.docker.kbtBaseDirectory": {
-          "scope": "window",
-          "type": "string",
-          "default": "/home/coder/xp-kbt",
-          "markdownDescription": "%xp.xpConfig.docker.kbtBaseDirectoryDescription%"
-        },
-        "xpConfig.docker.outputDirectoryPath": {
-          "scope": "window",
-          "type": "string",
-          "default": "/workspaces/knowledgebase/tmp/xp-output",
-          "markdownDescription": "%xp.xpConfig.docker.outputDirectoryPathDescription%"
-        },
-        "xpConfig.macos.showContainerSetupPrompt": {
-          "scope": "window",
-          "type": "boolean",
-          "default": true,
-          "markdownDescription": "%xp.xpConfig.macos.showContainerSetupPromptDescription%"
-        },
-				"xpConfig.lspServerExecutablePath": {
-					"scope": "window",
-					"type": "string",
-					"default": "",
-					"description": "%xp.xpConfig.lspServerExecutablePathDescription%"
-				},
-        "xpConfig.formatterExecutablePath": {
-          "scope": "window",
-          "type": "string",
-          "default": "",
-          "markdownDescription": "%xp.xpConfig.formatterExecutablePathDescription%"
-        },
-        "xpConfig.correlatorTimeout": {
-          "scope": "window",
-          "type": "integer",
-          "description": "%xp.xpConfig.correlatorTimeoutDescription%",
-          "default": 250
-        },
-        "xpConfig.integrationTests.buildCache": {
-          "scope": "window",
-          "type": "boolean",
-          "description": "%xp.xpConfig.integrationTests.buildCacheDescription%",
-          "default": true
-        },
-        "xpConfig.origin": {
-          "type": "object",
-          "order": 2,
-          "description": "%xp.xpConfig.originDescription%",
-          "properties": {
-            "contentPrefix": {
-              "scope": "window",
-              "type": "string",
-              "description": "%xp.xpConfig.origin.contentPrefixDescription%"
-            },
-            "ru": {
-              "type": "string",
-              "description": "%xp.xpConfig.origin.ruDescription%"
-            },
-            "en": {
-              "type": "string",
-              "description": "%xp.xpConfig.origin.enDescription%"
-            },
-            "id": {
-              "type": "string",
-              "description": "%xp.xpConfig.origin.idDescription%"
-            }
-          },
-          "additionalProperties": false,
-          "default": {
-            "ru": "Security Experts Community",
-            "en": "Security Experts Community",
-            "contentPrefix": "SEC",
-            "id": ""
+    "configuration": [
+      {
+        "id": "xp.execution",
+        "title": "%xp.configuration.execution%",
+        "order": 1,
+        "type": "object",
+        "properties": {
+          "xpConfig.toolExecutionMode": {
+            "scope": "window",
+            "type": "string",
+            "enum": [
+              "auto",
+              "local",
+              "docker"
+            ],
+            "default": "auto",
+            "markdownDescription": "%xp.xpConfig.toolExecutionModeDescription%",
+            "order": 1
           }
-        },
-        "xpConfig.logLevel": {
-          "scope": "window",
-          "type": "string",
-          "enum": [
-            "Error",
-            "Warn",
-            "Info",
-            "Debug",
-            "Trace"
-          ],
-          "default": "Info",
-          "description": "%xp.xpConfig.logLevelDescription%"
-        },
-        "xpConfig.author": {
-          "type": "string",
-          "default": "",
-          "description": "%xp.xpConfig.defaultAuthor%"
-        },
-        "languageServer.maxNumberOfProblems": {
-          "scope": "resource",
-          "type": "number",
-          "default": 100,
-          "description": "Максимальное количество ошибок, выводимых LSP"
-        },
-        "languageServer.trace.server": {
-          "scope": "window",
-          "type": "string",
-          "enum": [
-            "off",
-            "messages",
-            "verbose"
-          ],
-          "default": "off",
-          "description": "Трассировка коммуникации между VS Code и LSP"
+        }
+      },
+      {
+        "id": "xp.localKbt",
+        "title": "%xp.configuration.localKbt%",
+        "order": 2,
+        "type": "object",
+        "properties": {
+          "xpConfig.kbtVersionsDirectory": {
+            "scope": "window",
+            "type": "string",
+            "markdownDescription": "%xp.xpConfig.kbtVersionsDirectoryDescription%",
+            "order": 1
+          },
+          "xpConfig.kbtBaseDirectory": {
+            "scope": "window",
+            "type": "string",
+            "markdownDescription": "%xp.xpConfig.kbtBaseDirectoryDescription%",
+            "order": 2
+          }
+        }
+      },
+      {
+        "id": "xp.docker",
+        "title": "%xp.configuration.docker%",
+        "order": 3,
+        "type": "object",
+        "properties": {
+          "xpConfig.docker.containerName": {
+            "scope": "window",
+            "type": "string",
+            "default": "",
+            "markdownDescription": "%xp.xpConfig.docker.containerNameDescription%",
+            "order": 1
+          },
+          "xpConfig.docker.kbtBaseDirectory": {
+            "scope": "window",
+            "type": "string",
+            "default": "/home/coder/xp-kbt",
+            "markdownDescription": "%xp.xpConfig.docker.kbtBaseDirectoryDescription%",
+            "order": 2
+          },
+          "xpConfig.docker.workspaceHostPath": {
+            "scope": "window",
+            "type": "string",
+            "default": "",
+            "markdownDescription": "%xp.xpConfig.docker.workspaceHostPathDescription%",
+            "order": 3
+          },
+          "xpConfig.docker.workspaceContainerPath": {
+            "scope": "window",
+            "type": "string",
+            "default": "/workspaces/knowledgebase",
+            "markdownDescription": "%xp.xpConfig.docker.workspaceContainerPathDescription%",
+            "order": 4
+          },
+          "xpConfig.macos.showContainerSetupPrompt": {
+            "scope": "window",
+            "type": "boolean",
+            "default": true,
+            "markdownDescription": "%xp.xpConfig.macos.showContainerSetupPromptDescription%",
+            "order": 5
+          }
+        }
+      },
+      {
+        "id": "xp.output",
+        "title": "%xp.configuration.output%",
+        "order": 4,
+        "type": "object",
+        "properties": {
+          "xpConfig.outputDirectoryPath": {
+            "scope": "window",
+            "type": "string",
+            "markdownDescription": "%xp.xpConfig.outputDirectoryPathDescription%",
+            "order": 1
+          },
+          "xpConfig.docker.outputDirectoryPath": {
+            "scope": "window",
+            "type": "string",
+            "default": "/workspaces/knowledgebase/tmp/xp-output",
+            "markdownDescription": "%xp.xpConfig.docker.outputDirectoryPathDescription%",
+            "order": 2
+          }
+        }
+      },
+      {
+        "id": "xp.editor",
+        "title": "%xp.configuration.editor%",
+        "order": 5,
+        "type": "object",
+        "properties": {
+          "xpConfig.lspMode": {
+            "scope": "window",
+            "type": "string",
+            "enum": [
+              "auto",
+              "legacy",
+              "kbt"
+            ],
+            "default": "auto",
+            "markdownDescription": "%xp.xpConfig.lspModeDescription%",
+            "order": 1
+          },
+          "xpConfig.lspServerExecutablePath": {
+            "scope": "window",
+            "type": "string",
+            "default": "",
+            "markdownDescription": "%xp.xpConfig.lspServerExecutablePathDescription%",
+            "order": 2
+          },
+          "xpConfig.formatterExecutablePath": {
+            "scope": "window",
+            "type": "string",
+            "default": "",
+            "markdownDescription": "%xp.xpConfig.formatterExecutablePathDescription%",
+            "order": 3
+          },
+          "xplang_ls.taxonomy_path": {
+            "scope": "window",
+            "type": "string",
+            "markdownDescription": "%xp.xplang_ls.taxonomy_pathDescription%",
+            "order": 4
+          },
+          "xplang_ls.taxonomy_i18n_path": {
+            "scope": "window",
+            "type": "string",
+            "markdownDescription": "%xp.xplang_ls.taxonomy_i18n_pathDescription%",
+            "order": 5
+          },
+          "xplang_ls.schema_path": {
+            "scope": "window",
+            "type": "string",
+            "markdownDescription": "%xp.xplang_ls.schema_pathDescription%",
+            "order": 6
+          }
+        }
+      },
+      {
+        "id": "xp.metadata",
+        "title": "%xp.configuration.metadata%",
+        "order": 6,
+        "type": "object",
+        "properties": {
+          "xpConfig.author": {
+            "type": "string",
+            "default": "",
+            "description": "%xp.xpConfig.defaultAuthor%",
+            "order": 1
+          },
+          "xpConfig.origin": {
+            "type": "object",
+            "order": 2,
+            "description": "%xp.xpConfig.originDescription%",
+            "properties": {
+              "contentPrefix": {
+                "scope": "window",
+                "type": "string",
+                "description": "%xp.xpConfig.origin.contentPrefixDescription%"
+              },
+              "ru": {
+                "type": "string",
+                "description": "%xp.xpConfig.origin.ruDescription%"
+              },
+              "en": {
+                "type": "string",
+                "description": "%xp.xpConfig.origin.enDescription%"
+              },
+              "id": {
+                "type": "string",
+                "description": "%xp.xpConfig.origin.idDescription%"
+              }
+            },
+            "additionalProperties": false,
+            "default": {
+              "ru": "Security Experts Community",
+              "en": "Security Experts Community",
+              "contentPrefix": "SEC",
+              "id": ""
+            }
+          }
+        }
+      },
+      {
+        "id": "xp.tests",
+        "title": "%xp.configuration.tests%",
+        "order": 7,
+        "type": "object",
+        "properties": {
+          "xpConfig.correlatorTimeout": {
+            "scope": "window",
+            "type": "integer",
+            "description": "%xp.xpConfig.correlatorTimeoutDescription%",
+            "default": 250,
+            "order": 1
+          },
+          "xpConfig.integrationTests.buildCache": {
+            "scope": "window",
+            "type": "boolean",
+            "description": "%xp.xpConfig.integrationTests.buildCacheDescription%",
+            "default": true,
+            "order": 2
+          }
+        }
+      },
+      {
+        "id": "xp.diagnostics",
+        "title": "%xp.configuration.diagnostics%",
+        "order": 8,
+        "type": "object",
+        "properties": {
+          "xpConfig.logLevel": {
+            "scope": "window",
+            "type": "string",
+            "enum": [
+              "Error",
+              "Warn",
+              "Info",
+              "Debug",
+              "Trace"
+            ],
+            "default": "Info",
+            "description": "%xp.xpConfig.logLevelDescription%",
+            "order": 1
+          },
+          "languageServer.trace.server": {
+            "scope": "window",
+            "type": "string",
+            "enum": [
+              "off",
+              "messages",
+              "verbose"
+            ],
+            "default": "off",
+            "description": "%xp.languageServer.trace.serverDescription%",
+            "order": 2
+          },
+          "languageServer.maxNumberOfProblems": {
+            "scope": "resource",
+            "type": "number",
+            "default": 100,
+            "description": "%xp.languageServer.maxNumberOfProblemsDescription%",
+            "order": 3
+          }
+        }
+      },
+      {
+        "id": "xp.compose",
+        "title": "%xp.configuration.compose%",
+        "order": 9,
+        "type": "object",
+        "properties": {
+          "xpConfig.docker.composeFile": {
+            "scope": "window",
+            "type": "string",
+            "default": "",
+            "markdownDescription": "%xp.xpConfig.docker.composeFileDescription%",
+            "order": 1
+          },
+          "xpConfig.docker.serviceName": {
+            "scope": "window",
+            "type": "string",
+            "default": "",
+            "markdownDescription": "%xp.xpConfig.docker.serviceNameDescription%",
+            "order": 2
+          }
         }
       }
-    }
+    ]
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",

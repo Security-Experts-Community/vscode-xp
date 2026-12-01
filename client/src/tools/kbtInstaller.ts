@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 
 import { ProcessHelper } from '../helpers/processHelper';
 import { Log } from '../extension';
+import { Configuration } from '../models/configuration';
 import {
   DEFAULT_CONTAINER_KBT_BASE_DIRECTORY,
   getNormalizeToolPermissionsShellCommand
@@ -19,6 +20,10 @@ interface GitHubRelease {
 }
 
 export class KbtInstaller {
+  private static t(key: string, ...args: (string | number)[]): string {
+    return Configuration.get().getMessage(key, ...args);
+  }
+
   private static readonly LatestReleaseUrl =
     'https://api.github.com/repos/vxcontrol/xp-kbt/releases/latest';
   private static readonly ReleasesUrl =
@@ -46,13 +51,11 @@ export class KbtInstaller {
     const asset = this.pickLinuxAsset(release);
 
     if (!asset) {
-      throw new Error(
-        `Could not find a Linux xp-kbt asset in release ${release.tag_name}. Open https://github.com/vxcontrol/xp-kbt/releases/latest and set xpConfig.docker.kbtBaseDirectory manually.`
-      );
+      throw new Error(this.t('KbtInstaller.NoLinuxAsset', release.tag_name));
     }
 
     this.showOutputLinkedNotification(
-      `Installing xp-kbt ${release.tag_name} into container '${containerName}'. Details are available in the extension output.`,
+      this.t('KbtInstaller.InstallingNotice', release.tag_name, containerName),
       outputChannel
     );
     Log.info(`XP container setup: installing xp-kbt ${release.tag_name}`);
@@ -63,7 +66,7 @@ export class KbtInstaller {
       {
         location: vscode.ProgressLocation.Notification,
         cancellable: false,
-        title: `Downloading xp-kbt ${release.tag_name}`
+        title: this.t('KbtInstaller.Downloading', release.tag_name)
       },
       async (progress) => {
         Log.progress(progress, `Installing into ${containerName}:${targetDirectory}`);
@@ -102,9 +105,7 @@ export class KbtInstaller {
         );
 
         if (result.exitCode !== 0) {
-          throw new Error(
-            `Failed to install xp-kbt in container '${containerName}'. ${result.output}`
-          );
+          throw new Error(this.t('KbtInstaller.FailedToInstall', containerName, result.output));
         }
 
         Log.progress(progress, `xp-kbt ${release.tag_name} installed`);
@@ -123,8 +124,9 @@ export class KbtInstaller {
       return;
     }
 
-    void vscode.window.showInformationMessage(message, 'Show Output').then((answer) => {
-      if (answer === 'Show Output') {
+    const showOutputAction = this.t('MacOS.ContainerSetup.ShowOutput');
+    void vscode.window.showInformationMessage(message, showOutputAction).then((answer) => {
+      if (answer === showOutputAction) {
         outputChannel.show();
       }
     });
@@ -194,7 +196,7 @@ export class KbtInstaller {
           },
           (response) => {
             if (response.statusCode < 200 || response.statusCode >= 300) {
-              reject(new Error(`GitHub release request failed with ${response.statusCode}`));
+              reject(new Error(this.t('KbtInstaller.FailedToGetReleases', response.statusCode)));
               return;
             }
 

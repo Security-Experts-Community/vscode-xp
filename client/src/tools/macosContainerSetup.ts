@@ -24,6 +24,10 @@ export class MacOSContainerSetup {
     '/workspaces/xp-kbt'
   ];
 
+  private static t(key: string, ...args: string[]): string {
+    return Configuration.get().getMessage(key, ...args);
+  }
+
   public static async maybePrompt(config: Configuration): Promise<void> {
     if (!config.isLocalMacOS()) {
       return;
@@ -34,12 +38,18 @@ export class MacOSContainerSetup {
       return;
     }
 
+    const configureAction = this.t('MacOS.ContainerSetup.Configure');
+    const showOutputAction = this.t('MacOS.ContainerSetup.ShowOutput');
+    const openReadmeAction = this.t('MacOS.ContainerSetup.OpenReadme');
+    const keepCurrentAction = this.t('MacOS.ContainerSetup.KeepCurrent');
+    const doNotShowAgainAction = this.t('MacOS.ContainerSetup.DoNotShowAgain');
+
     const buttons = setupIssue
-      ? ['Configure', 'Show Output', 'Open README', 'Keep current']
-      : ['Configure', 'Open README', 'Do not show again'];
+      ? [configureAction, showOutputAction, openReadmeAction, keepCurrentAction]
+      : [configureAction, openReadmeAction, doNotShowAgainAction];
     const message = setupIssue
-      ? `XP Docker backend needs configuration: ${setupIssue}. Configure it now?`
-      : 'XP tools are not available natively on macOS. Configure a container backend?';
+      ? this.t('MacOS.ContainerSetup.SetupIssue', setupIssue)
+      : this.t('MacOS.ContainerSetup.NotNativelyAvailable');
 
     const answer = await vscode.window.showInformationMessage(
       message,
@@ -47,24 +57,24 @@ export class MacOSContainerSetup {
     );
 
     switch (answer) {
-      case 'Configure':
+      case configureAction:
         try {
           await this.configure(config);
         } catch (error) {
           vscode.window.showErrorMessage(error.message);
         }
         break;
-      case 'Open README':
+      case openReadmeAction:
         await vscode.env.openExternal(
           vscode.Uri.parse(
             'https://github.com/Security-Experts-Community/vscode-xp#macos-hybrid-mode'
           )
         );
         break;
-      case 'Show Output':
+      case showOutputAction:
         config.getOutputChannel().show();
         break;
-      case 'Do not show again':
+      case doNotShowAgainAction:
         await config.setMacOSShowContainerSetupPrompt(false);
         break;
     }
@@ -81,47 +91,47 @@ export class MacOSContainerSetup {
 
     if (!config.shouldUseDockerToolRunner()) {
       return containerName || workspaceHostPath || workspaceContainerPath || kbtBaseDirectory
-        ? 'container backend is configured but not enabled'
+        ? this.t('MacOS.ContainerSetup.Issue.BackendIsNotEnabled')
         : undefined;
     }
 
     if (!containerName) {
-      return 'container is not selected';
+      return this.t('MacOS.ContainerSetup.Issue.ContainerIsNotSelected');
     }
 
     if (!workspaceHostPath) {
-      return 'local knowledgebase path is not configured';
+      return this.t('MacOS.ContainerSetup.Issue.HostPathIsNotSet');
     }
 
     if (!fs.existsSync(workspaceHostPath)) {
-      return `local knowledgebase path does not exist: ${workspaceHostPath}`;
+      return this.t('MacOS.ContainerSetup.Issue.HostPathDoesNotExist', workspaceHostPath);
     }
 
     if (!workspaceContainerPath) {
-      return 'container knowledgebase mount path is not configured';
+      return this.t('MacOS.ContainerSetup.Issue.ContainerPathIsNotSet');
     }
 
     if (!kbtBaseDirectory) {
-      return 'container KBT path is not configured';
+      return this.t('MacOS.ContainerSetup.Issue.ContainerKbtPathIsNotSet');
     }
 
     if (!this.looksLikeKnowledgebaseRoot(workspaceHostPath)) {
-      return 'selected host path does not look like a knowledgebase root';
+      return this.t('MacOS.ContainerSetup.Issue.NotKnowledgeBaseRoot');
     }
 
     const dockerAvailable = await this.isDockerAvailable();
     if (!dockerAvailable) {
-      return 'Docker Desktop is not available';
+      return this.t('MacOS.ContainerSetup.Issue.DockerIsNotAvailable');
     }
 
     const containerRunning = await this.isContainerRunning(containerName);
     if (!containerRunning) {
-      return `container '${containerName}' is not running`;
+      return this.t('MacOS.ContainerSetup.Issue.ContainerIsNotRunning', containerName);
     }
 
     const kbtAvailable = await this.isKbtAvailable(containerName, kbtBaseDirectory);
     if (!kbtAvailable) {
-      return `KBT was not found in container at '${kbtBaseDirectory}'`;
+      return this.t('MacOS.ContainerSetup.Issue.KbtIsNotFound', kbtBaseDirectory);
     }
 
     return undefined;
@@ -151,7 +161,7 @@ export class MacOSContainerSetup {
 
     // Контейнер не выбран в настройках — предлагаем настроить бэкенд с нуля.
     if (!containerName) {
-      return this.promptConfigure(config, 'No XP tools container is configured.');
+      return this.promptConfigure(config, this.t('MacOS.ContainerSetup.NoContainerConfigured'));
     }
 
     // Уже запущен — значит проблема в чём-то другом, отдаём общему обработчику.
@@ -167,7 +177,7 @@ export class MacOSContainerSetup {
     // Контейнер из настроек больше не существует — предлагаем создать новый.
     return this.promptConfigure(
       config,
-      `XP tools container '${containerName}' does not exist.`
+      this.t('MacOS.ContainerSetup.ContainerDoesNotExist', containerName)
     );
   }
 
@@ -175,11 +185,11 @@ export class MacOSContainerSetup {
     config: Configuration,
     containerName: string
   ): Promise<boolean> {
-    const startAction = 'Start container';
-    const outputAction = 'Show Output';
+    const startAction = this.t('MacOS.ContainerSetup.StartContainer');
+    const outputAction = this.t('MacOS.ContainerSetup.ShowOutput');
 
     const selection = await vscode.window.showErrorMessage(
-      `XP tools container '${containerName}' is not running. Start it and re-run the test?`,
+      this.t('MacOS.ContainerSetup.ContainerIsNotRunning', containerName),
       startAction,
       outputAction
     );
@@ -197,11 +207,11 @@ export class MacOSContainerSetup {
     const started = await this.startContainer(containerName, config.getOutputChannel());
     if (started) {
       vscode.window.showInformationMessage(
-        `XP tools container '${containerName}' is running now. Re-run the test.`
+        this.t('MacOS.ContainerSetup.ContainerIsStarted', containerName)
       );
     } else {
       this.showOutputLinkedNotification(
-        `Failed to start XP tools container '${containerName}'. See the extension output for details.`,
+        this.t('MacOS.ContainerSetup.FailedToStartContainer', containerName),
         config.getOutputChannel()
       );
     }
@@ -213,11 +223,11 @@ export class MacOSContainerSetup {
     config: Configuration,
     reason: string
   ): Promise<boolean> {
-    const configureAction = 'Create container';
-    const outputAction = 'Show Output';
+    const configureAction = this.t('MacOS.ContainerSetup.CreateContainer');
+    const outputAction = this.t('MacOS.ContainerSetup.ShowOutput');
 
     const selection = await vscode.window.showErrorMessage(
-      `${reason} Configure an XP tools container now?`,
+      this.t('MacOS.ContainerSetup.ConfigureContainerQuestion', reason),
       configureAction,
       outputAction
     );
@@ -255,7 +265,7 @@ export class MacOSContainerSetup {
       {
         location: vscode.ProgressLocation.Notification,
         cancellable: false,
-        title: `Starting XP tools container '${containerName}'`
+        title: this.t('MacOS.ContainerSetup.StartingContainer', containerName)
       },
       async () => {
         const result = await ProcessHelper.execute('docker', ['start', containerName], {
@@ -280,7 +290,7 @@ export class MacOSContainerSetup {
       canSelectFolders: true,
       canSelectFiles: false,
       canSelectMany: false,
-      title: 'Select local knowledgebase folder'
+      title: this.t('MacOS.ContainerSetup.SelectKnowledgeBaseFolder')
     });
 
     if (!knowledgebaseFolder?.[0]) {
@@ -301,7 +311,7 @@ export class MacOSContainerSetup {
       container.workspaceContainerPath ??
       (await this.detectContainerMountPath(containerName, knowledgebaseHostPath)) ??
       (await this.askContainerPath(
-        'Knowledgebase container path',
+        this.t('MacOS.ContainerSetup.KnowledgeBaseContainerPath'),
         this.DEFAULT_KNOWLEDGEBASE_CONTAINER_PATH
       ));
 
@@ -367,9 +377,7 @@ export class MacOSContainerSetup {
 
     await config.setMacOSShowContainerSetupPrompt(false);
 
-    vscode.window.showInformationMessage(
-      `XP container backend configured for '${containerName}'.`
-    );
+    vscode.window.showInformationMessage(this.t('MacOS.ContainerSetup.Configured', containerName));
   }
 
   private static async ensureDockerAvailable(): Promise<void> {
@@ -379,7 +387,7 @@ export class MacOSContainerSetup {
     });
 
     if (result.exitCode !== 0) {
-      throw new Error('Docker is not available. Install Docker Desktop and start it first.');
+      throw new Error(this.t('MacOS.ContainerSetup.DockerIsNotAvailable'));
     }
   }
 
@@ -398,23 +406,23 @@ export class MacOSContainerSetup {
       .map((line) => line.trim())
       .filter((line) => line);
 
-    const createContainerLabel = 'Create new XP tools container';
+    const createContainerLabel = this.t('MacOS.ContainerSetup.CreateNewContainer');
     const items = [
       {
         label: createContainerLabel,
-        description: 'Bind mount the selected knowledgebase and install xp-kbt'
+        description: this.t('MacOS.ContainerSetup.CreateNewContainerDescription')
       },
       ...containerNames.map((name) => ({
         label: name,
-        description: 'Use existing running container'
+        description: this.t('MacOS.ContainerSetup.UseRunningContainer')
       }))
     ];
 
     const selected = await vscode.window.showQuickPick(items, {
       placeHolder:
         containerNames.length === 0
-          ? 'No running XP backend containers found'
-          : 'Select or create XP backend container'
+          ? this.t('MacOS.ContainerSetup.NoRunningContainers')
+          : this.t('MacOS.ContainerSetup.SelectOrCreateContainer')
     });
 
     if (!selected) {
@@ -437,13 +445,13 @@ export class MacOSContainerSetup {
   ): Promise<ContainerSelection | undefined> {
     const defaultName = this.makeDefaultContainerName(knowledgebaseHostPath);
     const containerName = await vscode.window.showInputBox({
-      prompt: 'New Docker container name',
+      prompt: this.t('MacOS.ContainerSetup.NewContainerName'),
       value: defaultName,
       ignoreFocusOut: true,
       validateInput: (input) =>
         /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(input)
           ? undefined
-          : 'Use letters, numbers, dots, underscores and hyphens'
+          : this.t('MacOS.ContainerSetup.ContainerNameRule')
     });
 
     if (!containerName) {
@@ -452,12 +460,12 @@ export class MacOSContainerSetup {
 
     const workspaceContainerPath =
       (await this.askContainerPath(
-        'Knowledgebase container path',
+        this.t('MacOS.ContainerSetup.KnowledgeBaseContainerPath'),
         this.DEFAULT_KNOWLEDGEBASE_CONTAINER_PATH
       )) ?? this.DEFAULT_KNOWLEDGEBASE_CONTAINER_PATH;
 
     this.showOutputLinkedNotification(
-      `Creating XP tools container '${containerName}'. Details are available in the extension output.`,
+      this.t('MacOS.ContainerSetup.CreatingContainerNotice', containerName),
       outputChannel
     );
     Log.info(`XP container setup: creating container '${containerName}'`);
@@ -469,7 +477,7 @@ export class MacOSContainerSetup {
       {
         location: vscode.ProgressLocation.Notification,
         cancellable: false,
-        title: `Creating XP tools container '${containerName}'`
+        title: this.t('MacOS.ContainerSetup.CreatingContainer', containerName)
       },
       async (progress) => {
         Log.progress(progress, `Pulling/starting Docker image ${this.DEFAULT_TOOLS_IMAGE}`);
@@ -498,7 +506,10 @@ export class MacOSContainerSetup {
 
         if (result.exitCode !== 0) {
           throw new Error(
-            `Failed to create XP tools container. ${result.output || 'Check Docker Desktop and image pull permissions.'}`
+            this.t(
+              'MacOS.ContainerSetup.FailedToCreateContainer',
+              result.output || this.t('MacOS.ContainerSetup.FailedToCreateContainerHint')
+            )
           );
         }
 
@@ -524,8 +535,9 @@ export class MacOSContainerSetup {
     message: string,
     outputChannel: vscode.OutputChannel
   ): void {
-    void vscode.window.showInformationMessage(message, 'Show Output').then((answer) => {
-      if (answer === 'Show Output') {
+    const showOutputAction = this.t('MacOS.ContainerSetup.ShowOutput');
+    void vscode.window.showInformationMessage(message, showOutputAction).then((answer) => {
+      if (answer === showOutputAction) {
         outputChannel.show();
       }
     });
@@ -538,13 +550,14 @@ export class MacOSContainerSetup {
       return selectedPath;
     }
 
+    const useSelectedFolderAction = this.t('MacOS.ContainerSetup.UseSelectedFolder');
     const answer = await vscode.window.showInformationMessage(
-      `Knowledgebase root was detected at '${detectedPath}'. Use it for Docker bind mount?`,
-      'Use detected root',
-      'Use selected folder'
+      this.t('MacOS.ContainerSetup.KnowledgeBaseRootDetected', detectedPath),
+      this.t('MacOS.ContainerSetup.UseDetectedRoot'),
+      useSelectedFolderAction
     );
 
-    return answer === 'Use selected folder' ? selectedPath : detectedPath;
+    return answer === useSelectedFolderAction ? selectedPath : detectedPath;
   }
 
   private static findKnowledgebaseRoot(startPath: string): string | undefined {
@@ -699,38 +712,42 @@ export class MacOSContainerSetup {
     containerName: string,
     outputChannel: vscode.OutputChannel
   ): Promise<string | undefined> {
+    const downloadLatestLabel = this.t('MacOS.ContainerSetup.DownloadLatestKbt');
+    const chooseVersionLabel = this.t('MacOS.ContainerSetup.ChooseKbtVersion');
+    const enterPathLabel = this.t('MacOS.ContainerSetup.EnterKbtPath');
+
     const action = await vscode.window.showQuickPick(
       [
         {
-          label: 'Download latest xp-kbt',
-          description: 'Recommended'
+          label: downloadLatestLabel,
+          description: this.t('MacOS.ContainerSetup.Recommended')
         },
         {
-          label: 'Choose xp-kbt version',
-          description: 'Select one of the recent GitHub releases'
+          label: chooseVersionLabel,
+          description: this.t('MacOS.ContainerSetup.ChooseKbtVersionDescription')
         },
         {
-          label: 'Enter path manually',
-          description: 'Use already installed KBT in the container'
+          label: enterPathLabel,
+          description: this.t('MacOS.ContainerSetup.EnterKbtPathDescription')
         }
       ],
       {
-        placeHolder: `xp-kbt was not found in container '${containerName}'`
+        placeHolder: this.t('MacOS.ContainerSetup.KbtIsNotFound', containerName)
       }
     );
 
     switch (action?.label) {
-      case 'Download latest xp-kbt':
+      case downloadLatestLabel:
         return KbtInstaller.installLatestIntoContainer(
           containerName,
           DEFAULT_CONTAINER_KBT_BASE_DIRECTORY,
           outputChannel
         );
-      case 'Choose xp-kbt version':
+      case chooseVersionLabel:
         return this.chooseAndInstallKbtVersion(containerName, outputChannel);
-      case 'Enter path manually':
+      case enterPathLabel:
         return this.askContainerPath(
-          'KBT base directory in container',
+          this.t('MacOS.ContainerSetup.KbtContainerPath'),
           DEFAULT_CONTAINER_KBT_BASE_DIRECTORY
         );
       default:
@@ -750,7 +767,7 @@ export class MacOSContainerSetup {
         release
       })),
       {
-        placeHolder: 'Select xp-kbt release'
+        placeHolder: this.t('MacOS.ContainerSetup.SelectKbtRelease')
       }
     );
 
@@ -759,7 +776,7 @@ export class MacOSContainerSetup {
     }
 
     const targetDirectory = await this.askContainerPath(
-      'KBT install directory in container',
+      this.t('MacOS.ContainerSetup.KbtInstallPath'),
       `${DEFAULT_CONTAINER_KBT_BASE_DIRECTORY}-${selectedRelease.release.tag_name}`
     );
 
@@ -783,7 +800,8 @@ export class MacOSContainerSetup {
       prompt,
       value,
       ignoreFocusOut: true,
-      validateInput: (input) => (input.startsWith('/') ? undefined : 'Use an absolute Linux path')
+      validateInput: (input) =>
+        input.startsWith('/') ? undefined : this.t('MacOS.ContainerSetup.AbsoluteLinuxPathRule')
     });
 
     return result?.replace(/\/+$/, '');

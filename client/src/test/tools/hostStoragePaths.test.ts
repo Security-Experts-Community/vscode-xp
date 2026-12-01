@@ -24,11 +24,11 @@ suite('portable host storage paths', () => {
   test('stores native paths relative to extension storage and resolves them on another host', () => {
     const relative = ['kbt', 'kbt.1.2', 'xp-sdk', 'cli', 'evt-xp-language-server'];
     const stored = storeHostPath(path.join(storage, ...relative), storage);
-    assert.equal(stored, '${globalStorage}/' + relative.join('/'));
+    assert.equal(stored, '${xpGlobalStorage}/' + relative.join('/'));
     const newStorage = path.join(temporaryDirectory, 'another-profile');
     assert.equal(resolveHostPath(stored, newStorage), path.join(newStorage, ...relative));
-    assert.equal(storeHostPath(storage, storage), '${globalStorage}');
-    assert.equal(resolveHostPath('${globalStorage}', newStorage), newStorage);
+    assert.equal(storeHostPath(storage, storage), '${xpGlobalStorage}');
+    assert.equal(resolveHostPath('${xpGlobalStorage}', newStorage), newStorage);
   });
 
   test('leaves external paths untouched and keeps the token within extension storage', () => {
@@ -38,14 +38,14 @@ suite('portable host storage paths', () => {
     assert.equal(storeHostPath(undefined, storage), undefined);
     assert.equal(storeHostPath('kbt', storage), 'kbt');
     assert.equal(
-      resolveHostPath('${globalStorage}/../outside', storage),
-      '${globalStorage}/../outside'
+      resolveHostPath('${xpGlobalStorage}/../outside', storage),
+      '${xpGlobalStorage}/../outside'
     );
   });
 
   test('rejects an unresolvable storage token for a KBT path', () => {
-    assert.equal(resolveKbtHostPath('${globalStorage}/../outside', storage), undefined);
-    assert.equal(resolveKbtHostPath('${globalStorage}unsupported', storage), undefined);
+    assert.equal(resolveKbtHostPath('${xpGlobalStorage}/../outside', storage), undefined);
+    assert.equal(resolveKbtHostPath('${xpGlobalStorage}unsupported', storage), undefined);
   });
 
   test('recovers a missing legacy KBT path only when its corresponding target exists', () => {
@@ -69,7 +69,7 @@ suite('portable host storage paths', () => {
     assert.equal(resolveHostPath(oldPath, storage), oldPath);
     assert.equal(
       storeHostPath(resolveKbtHostPath(oldPath, storage), storage),
-      '${globalStorage}/' + relative.split(path.sep).join('/')
+      '${xpGlobalStorage}/' + relative.split(path.sep).join('/')
     );
 
     fs.mkdirSync(path.dirname(oldPath), { recursive: true });

@@ -91,11 +91,9 @@ export class SetKBTVersionCommand {
 
     Log.debug('-= Updating LSP configuration =-');
 
-    await config.updateLSPTaxonomyPath();
-    Log.debug(`New LSP taxonomy path: ${config.getLSPTaxonomyPath()}`);
-
-    await config.updateLSPi18nTaxonomyPath();
-    Log.debug(`New LSP i18n taxonomy path: ${config.getLSPi18nTaxonomyPath()}`);
+    const { taxonomyPath, taxonomyI18nPath } = await config.updateLspTaxonomyPaths();
+    Log.debug(`New LSP taxonomy path: ${taxonomyPath}`);
+    Log.debug(`New LSP i18n taxonomy path: ${taxonomyI18nPath}`);
 
     const propertiesFile = join(config.getKbtBaseDirectory(), 'properties');
 

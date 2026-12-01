@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 
 import { XpException } from '../models/xpException';
+import { ToolBackendUnavailableException } from '../models/toolBackendUnavailableException';
 import { Log } from '../extension';
 import { Configuration } from '../models/configuration';
 import { StringHelper } from './stringHelper';
@@ -8,21 +9,6 @@ import { CommonCommands } from '../models/command/commonCommands';
 import { MacOSContainerSetup } from '../tools/macosContainerSetup';
 
 export class ExceptionHelper {
-  private static readonly TOOL_BACKEND_UNAVAILABLE_MESSAGES = [
-    'Docker is not installed or is not available in PATH',
-    'Container not running.',
-    'is not running. Start a container with XP tools, then retry.',
-    'Path mapping failed.',
-    'Tool not found in container'
-  ];
-
-  // Сообщения, для которых имеет смысл предложить поднять/создать контейнер (в отличие от
-  // «Path mapping failed» или «Tool not found», где контейнер уже запущен).
-  private static readonly CONTAINER_UNAVAILABLE_MESSAGES = [
-    'Container not running.',
-    'is not running. Start a container with XP tools, then retry.'
-  ];
-
   public static async show(error: Error, defaultMessage?: string): Promise<void> {
     const errorType = error.constructor.name;
     const configuration = Configuration.get();
@@ -30,6 +16,7 @@ export class ExceptionHelper {
 
     switch (errorType) {
       case 'XpException':
+      case 'ToolBackendUnavailableException':
       case 'FileSystemException':
       case 'IncorrectFieldFillingException': {
         const typedError = error as XpException;
@@ -76,7 +63,7 @@ export class ExceptionHelper {
     error: unknown,
     configuration = Configuration.get()
   ): Promise<boolean> {
-    if (!(error instanceof XpException) || !this.isToolBackendUnavailableError(error)) {
+    if (!this.isToolBackendUnavailableError(error)) {
       return false;
     }
 
@@ -86,14 +73,14 @@ export class ExceptionHelper {
     // Специальный сценарий: контейнер с XP-инструментами не запущен. Предлагаем поднять
     // существующий контейнер или создать новый вместо обобщённого сообщения об ошибке.
     if (
-      this.isContainerUnavailableError(error) &&
+      error.isContainerUnavailable &&
       (await MacOSContainerSetup.offerContainerRecovery(configuration))
     ) {
       return true;
     }
 
-    const outputAction = 'Show Output';
-    const configureAction = 'Configure';
+    const outputAction = configuration.getMessage('MacOS.ContainerSetup.ShowOutput');
+    const configureAction = configuration.getMessage('MacOS.ContainerSetup.Configure');
     const actions = configuration.isLocalMacOS()
       ? [outputAction, configureAction]
       : [outputAction];
@@ -111,20 +98,10 @@ export class ExceptionHelper {
     return true;
   }
 
-  public static isToolBackendUnavailableError(error: unknown): error is XpException {
-    if (!(error instanceof XpException)) {
-      return false;
-    }
-
-    return this.TOOL_BACKEND_UNAVAILABLE_MESSAGES.some((part) => error.message.includes(part));
-  }
-
-  private static isContainerUnavailableError(error: unknown): error is XpException {
-    if (!(error instanceof XpException)) {
-      return false;
-    }
-
-    return this.CONTAINER_UNAVAILABLE_MESSAGES.some((part) => error.message.includes(part));
+  public static isToolBackendUnavailableError(
+    error: unknown
+  ): error is ToolBackendUnavailableException {
+    return error instanceof ToolBackendUnavailableException;
   }
 
   private static recursiveWriteXpExceptionToOutput(

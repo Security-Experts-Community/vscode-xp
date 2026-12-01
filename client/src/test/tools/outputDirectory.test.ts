@@ -9,7 +9,7 @@ suite('KBT output directory', () => {
   const outputSetting = 'outputDirectoryPath';
   const storageRoot = path.resolve('test-storage');
   const workspaceRoot = path.resolve('test-workspace');
-  const portableOutput = '${globalStorage}/output';
+  const portableOutput = '${xpGlobalStorage}/output';
 
   function createConfiguration(
     globalValue?: string,
@@ -93,7 +93,7 @@ suite('KBT output directory', () => {
 
     assert.deepStrictEqual(values, {
       globalValue: portableOutput,
-      workspaceValue: '${globalStorage}/custom'
+      workspaceValue: '${xpGlobalStorage}/custom'
     });
     assert.deepStrictEqual(writes, [
       vscode.ConfigurationTarget.Global,
@@ -118,6 +118,25 @@ suite('KBT output directory', () => {
 
     assert.strictEqual(config.getBaseOutputDirectoryPath(), customOutput);
     assert.strictEqual(config.getDockerOutputDirectoryPath(), '/mounted/kb/docker-builds');
+  });
+
+  test('migrates the old storage token in each scope in Docker mode', async () => {
+    const { config, values, writes } = createConfiguration(
+      '${globalStorage}/output',
+      '${globalStorage}/custom',
+      true
+    );
+    assert.strictEqual(config.getBaseOutputDirectoryPath(), path.join(storageRoot, 'custom'));
+    await config.initializeOutputDirectorySetting();
+    await config.initializeOutputDirectorySetting();
+    assert.deepStrictEqual(values, {
+      globalValue: portableOutput,
+      workspaceValue: '${xpGlobalStorage}/custom'
+    });
+    assert.deepStrictEqual(writes, [
+      vscode.ConfigurationTarget.Global,
+      vscode.ConfigurationTarget.Workspace
+    ]);
   });
 
   test('keeps the mounted host directory with a separately configured container path', () => {
@@ -188,12 +207,12 @@ suite('KBT output directory', () => {
       await fs.promises.mkdir(externalOutput);
       await fs.promises.symlink(externalOutput, path.join(storage, '..cache'), 'junction');
       for (const unsafe of [
-        '${globalStorage}',
+        '${xpGlobalStorage}',
         directory,
-        '${globalStorage}/kbt',
-        '${globalStorage}/kbt/test-version',
-        '${globalStorage}/..cache',
-        '${globalStorage}/../'
+        '${xpGlobalStorage}/kbt',
+        '${xpGlobalStorage}/kbt/test-version',
+        '${xpGlobalStorage}/..cache',
+        '${xpGlobalStorage}/../'
       ]) {
         values.globalValue = unsafe;
         assert.strictEqual(await config.getOutputDirectoryPathToClear(), undefined, unsafe);
@@ -207,7 +226,7 @@ suite('KBT output directory', () => {
       setDocker(true);
       assert.strictEqual(await config.getOutputDirectoryPathToClear(), undefined);
       setDocker(false);
-      values.globalValue = '${globalStorage}/../';
+      values.globalValue = '${xpGlobalStorage}/../';
       assert.throws(() => config.getBaseOutputDirectoryPath(), /IncorrectOutputDirectoryPath/);
     } finally {
       await fs.promises.rm(directory, { recursive: true, force: true });
