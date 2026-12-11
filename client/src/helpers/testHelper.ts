@@ -18,12 +18,15 @@ import { GetSIEMJVersion, SIEMJVersion } from '../models/siemj/siemjManager';
 import { parseSiemj2Events } from './siemj2EventsParser';
 import { Localization, LocalizationExample } from '../models/content/localization';
 
-export type EventMimeType =
-  | 'application/x-pt-eventlog'
-  | 'application/json'
-  | 'text/plain'
-  | 'text/csv'
-  | 'text/xml';
+export const EVENT_MIME_TYPES = [
+  'application/x-pt-eventlog',
+  'application/json',
+  'text/plain',
+  'text/csv',
+  'text/xml'
+] as const;
+
+export type EventMimeType = (typeof EVENT_MIME_TYPES)[number];
 
 export const EVENT_PRIORITY_FIELDS = ['subject', 'action', 'object', 'status'];
 

@@ -80,16 +80,55 @@ h3 {
 	min-height: 120px;
 }
 
-.text-toolbar {
+.input-toolbar,
+.input-tools {
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
 	gap: 12px;
 }
 
-.field-label {
+.input-toolbar {
+	flex-wrap: wrap;
+	margin-bottom: 8px;
+}
+
+.input-tools {
+	margin-inline-start: auto;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+}
+
+[hidden] {
+	display: none !important;
+}
+
+.envelope-picker {
+	position: relative;
+}
+
+#envelope-options {
+	position: absolute;
+	z-index: 1;
+	inset-inline-end: 0;
+	min-width: max-content;
+	padding: 2px;
+	border: 1px solid var(--vscode-menu-border, var(--vscode-panel-border));
+	background: var(--vscode-menu-background, var(--vscode-editor-background));
+}
+
+#envelope-options button {
 	display: block;
-	margin-bottom: 7px;
+	width: 100%;
+	border: 0;
+	background: transparent;
+	color: var(--vscode-menu-foreground, var(--vscode-foreground));
+	text-align: start;
+}
+
+#envelope-options button:hover,
+#envelope-options button:focus-visible {
+	color: var(--vscode-menu-selectionForeground);
+	background: var(--vscode-menu-selectionBackground);
 }
 
 .wrap-option {
@@ -103,25 +142,19 @@ h3 {
 	accent-color: var(--vscode-focusBorder);
 }
 
-.source-description,
-.file-toolbar p {
+.source-description {
 	margin: 2px 0 10px;
 	color: var(--vscode-descriptionForeground);
 }
 
-textarea,
-input[type="text"],
-select {
-	width: 100%;
+textarea {
 	padding: 7px 9px;
 	border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
 	border-radius: 2px;
 	color: var(--vscode-input-foreground);
 	background: var(--vscode-input-background);
 	font: inherit;
-}
-
-textarea {
+	width: 100%;
 	min-height: 150px;
 	resize: vertical;
 	white-space: pre-wrap;
@@ -135,17 +168,9 @@ textarea.no-wrap {
 }
 
 textarea:focus,
-input:focus,
-select:focus {
+input:focus {
 	outline: 1px solid var(--vscode-focusBorder);
 	outline-offset: -1px;
-}
-
-.file-toolbar {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
 }
 
 .file-list {
@@ -168,13 +193,16 @@ select:focus {
 	color: var(--vscode-descriptionForeground);
 }
 
-.format-section {
-	max-width: 420px;
-	margin-top: 18px;
+#file-preview {
+	margin: 16px 0 0;
 }
 
-.custom-mime-section {
-	margin-top: 12px;
+#file-preview figcaption {
+	margin-bottom: 6px;
+}
+
+#preview-text {
+	max-height: 12em;
 }
 
 .actions,
@@ -266,8 +294,4 @@ pre {
 		padding: 0 14px 20px;
 	}
 
-	.file-toolbar {
-		align-items: flex-start;
-		flex-direction: column;
-	}
 }

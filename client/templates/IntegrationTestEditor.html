@@ -67,11 +67,7 @@
 					<div class="dropdown">
 						<input class="dropbtn" type="button" value="{{Locale.WrapRawEvents}}">
 						<div class="dropdown-content">
-							<div name="add_envelope">application/x-pt-eventlog</div>
-							<div name="add_envelope">application/json</div>
-							<div name="add_envelope">text/plain</div>
-							<div name="add_envelope">text/csv</div>
-							<div name="add_envelope">text/xml</div>
+							{{#MimeTypes}}<div name="add_envelope">{{.}}</div>{{/MimeTypes}}
 						</div>
 					</div>
 					<input name="normalize_and_enrich" type="button" value="{{Locale.NormalizeAndEnrich}}">

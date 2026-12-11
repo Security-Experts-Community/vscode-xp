@@ -4,7 +4,7 @@ import * as path from 'path';
 
 import { DialogHelper } from '../../helpers/dialogHelper';
 import { MustacheFormatter } from '../mustacheFormatter';
-import { EventMimeType, EVENT_PRIORITY_FIELDS, TestHelper } from '../../helpers/testHelper';
+import { EVENT_MIME_TYPES, EventMimeType, EVENT_PRIORITY_FIELDS, TestHelper } from '../../helpers/testHelper';
 import { IntegrationTest } from '../../models/tests/integrationTest';
 import { Correlation } from '../../models/content/correlation';
 import { Enrichment } from '../../models/content/enrichment';
@@ -221,6 +221,7 @@ export class IntegrationTestEditorViewProvider {
 
     const plain = {
       IntegrationTests: [],
+      MimeTypes: EVENT_MIME_TYPES,
       ExtensionBaseUri: extensionBaseUri,
       RuleName: this.rule.getName(),
       ActiveTestNumber: resultFocusTestNumber,

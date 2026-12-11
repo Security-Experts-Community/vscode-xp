@@ -18,33 +18,31 @@
 				<label class="tab"><input type="radio" name="source" value="text" checked><span>{{Locale.TextTab}}</span></label>
 				<label class="tab"><input type="radio" name="source" value="files"><span>{{Locale.FileTab}}</span></label>
 			</div>
-			<div id="text-source" class="source-panel">
-				<div class="text-toolbar">
-					<label class="field-label" for="event-text">{{Locale.TextInputLabel}}</label>
-					<label class="wrap-option"><input id="word-wrap" type="checkbox" checked><span>{{Locale.WordWrapLabel}}</span></label>
+			<div class="input-toolbar">
+				<label id="text-label" for="event-text">{{Locale.TextInputLabel}}</label>
+				<button id="choose-files" class="secondary-button" type="button" hidden>{{Locale.ChooseFilesButton}}</button>
+				<div class="input-tools">
+					<label id="word-wrap-option" class="wrap-option"><input id="word-wrap" type="checkbox" checked><span>{{Locale.WordWrapLabel}}</span></label>
+					<div class="envelope-picker">
+						<button id="envelope" class="secondary-button" type="button" aria-expanded="false" aria-controls="envelope-options">{{WrapRawEvents}}</button>
+						<div id="envelope-options" hidden>
+							{{#MimeTypes}}<button type="button" data-mime="{{.}}">{{.}}</button>{{/MimeTypes}}
+						</div>
+					</div>
 				</div>
+			</div>
+			<div id="text-source" class="source-panel">
 				<p class="source-description">{{Locale.TextInputDescription}}</p>
 				<textarea id="event-text" spellcheck="false" wrap="soft" placeholder="{{Locale.TextPlaceholder}}"></textarea>
 			</div>
 			<div id="file-source" class="source-panel" hidden>
-				<div class="file-toolbar">
-					<p>{{Locale.FileInputDescription}}</p>
-					<button id="choose-files" class="secondary-button" type="button">{{Locale.ChooseFilesButton}}</button>
-				</div>
+				<p class="source-description">{{Locale.FileInputDescription}}</p>
 				<ul id="file-list" class="file-list" aria-label="{{Locale.SelectedFilesLabel}}"></ul>
 				<p id="empty-files" class="empty-state">{{Locale.NoFilesSelected}}</p>
-			</div>
-			<div id="format-section" class="format-section">
-				<label class="field-label" for="mime-type">{{Locale.FormatLabel}}</label>
-				<select id="mime-type">
-					<option value="" selected>{{Locale.FormatEnvelope}}</option>
-					{{#MimeTypes}}<option value="{{.}}">{{.}}</option>{{/MimeTypes}}
-					<option value="other">{{Locale.FormatOther}}</option>
-				</select>
-				<div id="custom-mime-section" class="custom-mime-section" hidden>
-					<label class="field-label" for="custom-mime">{{Locale.CustomMimeLabel}}</label>
-					<input id="custom-mime" type="text" autocomplete="off" placeholder="{{Locale.CustomMimePlaceholder}}">
-				</div>
+				<figure id="file-preview" hidden>
+					<figcaption>{{Locale.FilePreview}} <span id="partial-preview" hidden>{{Locale.PartialPreview}}</span></figcaption>
+					<pre id="preview-text" tabindex="0"></pre>
+				</figure>
 			</div>
 			<div class="actions">
 				<button id="normalize" class="secondary-button" type="button">{{Locale.NormalizeButton}}</button>
@@ -57,7 +55,6 @@
 				<h3>{{Locale.NormalizationResultHeading}}</h3>
 				<p id="summary"></p>
 				<div class="result-actions">
-					<button class="link-button" type="button" data-file="raw">{{Locale.OpenRawButton}}</button>
 					<button class="link-button" type="button" data-file="normalized">{{Locale.OpenNormalizedButton}}</button>
 					<button class="link-button" type="button" data-file="unmatched">{{Locale.OpenUnmatchedButton}}</button>
 				</div>

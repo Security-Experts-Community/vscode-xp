@@ -14,14 +14,6 @@ export type EventInput =
   | { kind: 'text'; text: string; mime?: string }
   | { kind: 'files'; paths: string[]; mime?: string };
 
-export const EVENT_MIME_TYPES = [
-  'application/x-pt-eventlog',
-  'application/json',
-  'text/plain',
-  'text/csv',
-  'text/xml'
-] as const;
-
 export async function prepareEventInput(
   config: Configuration,
   input: EventInput,
@@ -62,16 +54,8 @@ export async function prepareEventInput(
         continue;
       }
 
-      let envelope = event.line;
-      if (!Enveloper.isEnvelopedEvent(envelope)) {
-        if (!event.mime) {
-          throw new XpException(config.getMessage('View.EventInput.Message.MissingMime'));
-        }
-        envelope = Enveloper.wrapRawEvent(event.line, event.mime);
-      }
-
       eventsCount++;
-      yield envelope + '\n';
+      yield envelopeLine(config, event.line, event.mime) + '\n';
     }
 
     if (eventsCount === 0) {
@@ -126,6 +110,24 @@ export async function prepareEventInput(
       }
     }
   }
+}
+
+function envelopeLine(config: Configuration, line: string, mime?: string): string {
+  if (Enveloper.isEnvelopedEvent(line)) {
+    return line;
+  }
+  if (!mime) {
+    throw new XpException(config.getMessage('View.EventInput.Message.MissingMime'));
+  }
+  return Enveloper.wrapRawEvent(line, mime);
+}
+
+export function wrapPastedEvents(config: Configuration, text: string, mime: string): string {
+  const lines = splitPastedEvents(text, mime).filter((line) => line.trim());
+  if (!lines.length) {
+    throw new XpException(config.getMessage('View.EventInput.Message.NoEvents'));
+  }
+  return lines.map((line) => envelopeLine(config, line, mime)).join('\n');
 }
 
 function splitPastedEvents(text: string, mime: string | undefined): string[] {

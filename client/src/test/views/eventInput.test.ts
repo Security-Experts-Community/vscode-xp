@@ -8,7 +8,7 @@ import type { Configuration } from '../../models/configuration';
 import { EvtxConverter } from '../../models/content/evtxConverter';
 import { Enveloper } from '../../models/enveloper';
 import { OperationCanceledException } from '../../models/operationCanceledException';
-import { EventInput, prepareEventInput } from '../../views/correlationGraph/eventInput';
+import { EventInput, prepareEventInput, wrapPastedEvents } from '../../views/correlationGraph/eventInput';
 
 suite('Подготовка входных событий', () => {
   const config = {
@@ -39,6 +39,19 @@ suite('Подготовка входных событий', () => {
       .split('\n')
       .map((line) => JSON.parse(line));
   }
+
+  test('Запуск использует конверты из поля ввода и сохраняет правки пользователя', async () => {
+    const ready = JSON.stringify({ body: 'ready', mime: 'text/plain', tag: 'original' });
+    const text = wrapPastedEvents(config, ready + '\n{"body":"raw"}', 'application/json');
+    const [existing, wrapped] = text.split('\n');
+    assert.strictEqual(existing, ready);
+    const event = JSON.parse(wrapped);
+    assert.strictEqual(event.body, '{"body":"raw"}');
+    assert.strictEqual(event.mime, 'application/json');
+    assert.strictEqual(wrapPastedEvents(config, text, 'text/csv'), text);
+    event.tag = 'edited';
+    assert.deepStrictEqual(await prepare({ kind: 'text', text: JSON.stringify(event) }), [event]);
+  });
 
   test('Сохраняет готовый конверт с пустым телом и оборачивает обычный JSON с полем body', async () => {
     const envelope = { body: '', mime: 'text/plain', tag: 'import' };

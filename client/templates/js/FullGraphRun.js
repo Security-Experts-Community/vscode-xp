@@ -2,8 +2,8 @@
 	const vscode = acquireVsCodeApi();
 	const textInput = document.getElementById('event-text');
 	const fileList = document.getElementById('file-list');
-	const mimeSelect = document.getElementById('mime-type');
-	const customMimeInput = document.getElementById('custom-mime');
+	const envelope = document.getElementById('envelope');
+	const envelopeOptions = document.getElementById('envelope-options');
 	const sourcePanels = {
 		text: document.getElementById('text-source'),
 		files: document.getElementById('file-source')
@@ -16,32 +16,14 @@
 		return document.querySelector('input[name="source"]:checked').value;
 	}
 
-	function isFormatHidden(source) {
-		return source === 'files' && selectedPaths.length > 0 && evtxOnly;
-	}
-
-	function getMime(source) {
-		if (isFormatHidden(source) || mimeSelect.value === '') {
-			return undefined;
-		}
-		if (mimeSelect.value === 'other') {
-			return customMimeInput.value.trim() || undefined;
-		}
-		return mimeSelect.value;
-	}
-
 	function hasInput(source) {
 		return source === 'text' ? textInput.value.trim().length > 0 : selectedPaths.length > 0;
 	}
 
-	function canRun(source) {
-		const hasRequiredMime = isFormatHidden(source) || mimeSelect.value !== 'other' || Boolean(getMime(source));
-		return !busy && hasInput(source) && hasRequiredMime;
-	}
-
 	function updateControls() {
 		const source = getSource();
-		const formatHidden = isFormatHidden(source);
+		const isText = source === 'text';
+		const canRun = !busy && hasInput(source);
 
 		document.querySelectorAll('input[name="source"]').forEach((input) => {
 			input.disabled = busy;
@@ -49,15 +31,19 @@
 		Object.entries(sourcePanels).forEach(([name, panel]) => {
 			panel.hidden = source !== name;
 		});
+		document.getElementById('choose-files').hidden = isText;
 		document.getElementById('choose-files').disabled = busy;
-		textInput.disabled = busy;
+		document.getElementById('text-label').hidden = !isText;
+		document.getElementById('word-wrap-option').hidden = !isText;
+		textInput.readOnly = busy;
 		document.getElementById('word-wrap').disabled = busy;
-		mimeSelect.disabled = busy || formatHidden;
-		customMimeInput.disabled = busy || formatHidden;
-		document.getElementById('format-section').hidden = formatHidden;
-		document.getElementById('normalize').disabled = !canRun(source);
-		document.getElementById('correlate').disabled = !canRun(source);
-		document.getElementById('custom-mime-section').hidden = mimeSelect.value !== 'other' || formatHidden;
+		envelope.hidden = !isText && evtxOnly;
+		envelope.disabled = !canRun;
+		if (envelope.hidden || envelope.disabled) {
+			setEnvelopeMenu(false);
+		}
+		document.getElementById('normalize').disabled = !canRun;
+		document.getElementById('correlate').disabled = !canRun;
 		document.getElementById('empty-files').hidden = selectedPaths.length > 0;
 	}
 
@@ -81,8 +67,34 @@
 		input.addEventListener('change', updateControls);
 	});
 	textInput.addEventListener('input', updateControls);
-	mimeSelect.addEventListener('change', updateControls);
-	customMimeInput.addEventListener('input', updateControls);
+	function setEnvelopeMenu(open) {
+		envelopeOptions.hidden = !open;
+		envelope.setAttribute('aria-expanded', String(open));
+	}
+
+	envelope.addEventListener('click', () => setEnvelopeMenu(envelopeOptions.hidden));
+	document.addEventListener('click', (event) => {
+		if (!event.target.closest('.envelope-picker')) {
+			setEnvelopeMenu(false);
+		}
+	});
+	document.addEventListener('keydown', (event) => {
+		if (event.key === 'Escape' && !envelopeOptions.hidden) {
+			setEnvelopeMenu(false);
+			envelope.focus();
+		}
+	});
+	envelopeOptions.addEventListener('click', (event) => {
+		const option = event.target.closest('button[data-mime]');
+		if (!option || busy) return;
+		const source = getSource();
+		busy = true;
+		updateControls();
+		vscode.postMessage({
+			command: 'wrapEvents', source, mime: option.dataset.mime,
+			...(source === 'text' ? { text: textInput.value } : {})
+		});
+	});
 	document.getElementById('word-wrap').addEventListener('change', updateWordWrap);
 	document.getElementById('choose-files').addEventListener('click', () => {
 		vscode.postMessage({ command: 'chooseFiles' });
@@ -91,7 +103,7 @@
 	document.querySelectorAll('.actions button').forEach((button) => {
 		button.addEventListener('click', () => {
 			const source = getSource();
-			if (!canRun(source)) {
+			if (busy || !hasInput(source)) {
 				return;
 			}
 
@@ -110,10 +122,6 @@
 			if (source === 'text') {
 				message.text = textInput.value;
 			}
-			const mime = getMime(source);
-			if (mime !== undefined) {
-				message.mime = mime;
-			}
 			vscode.postMessage(message);
 		});
 	});
@@ -129,8 +137,18 @@
 			case 'selectedFiles':
 				selectedPaths = Array.isArray(data.paths) ? data.paths : [];
 				evtxOnly = Boolean(data.evtxOnly);
+				document.getElementById('file-preview').hidden = true;
+				document.getElementById('preview-text').textContent = '';
 				renderFiles();
 				updateControls();
+				break;
+			case 'wrappedText':
+				textInput.value = data.text;
+				break;
+			case 'wrappedFiles':
+				document.getElementById('preview-text').textContent = data.text;
+				document.getElementById('partial-preview').hidden = !data.truncated;
+				document.getElementById('file-preview').hidden = false;
 				break;
 			case 'normalizedEvents':
 				document.getElementById('summary').textContent = data.summary;

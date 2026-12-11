@@ -10,7 +10,8 @@ import { ViewCommand } from '../../../models/command/command';
 import { OperationCanceledException } from '../../../models/operationCanceledException';
 import { XpException } from '../../../models/xpException';
 import { DialogHelper } from '../../../helpers/dialogHelper';
-import { EVENT_MIME_TYPES, EventInput, prepareEventInput } from '../../correlationGraph/eventInput';
+import { EVENT_MIME_TYPES } from '../../../helpers/testHelper';
+import { EventInput, prepareEventInput } from '../../correlationGraph/eventInput';
 import { EvtxConverter } from '../../../models/content/evtxConverter';
 import { Log } from '../../../extension';
 

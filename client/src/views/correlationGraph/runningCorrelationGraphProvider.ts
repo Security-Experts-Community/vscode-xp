@@ -1,11 +1,12 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { StringDecoder } from 'string_decoder';
 
 import { CommandHelper } from '../../helpers/commandHelper';
 import { DialogHelper } from '../../helpers/dialogHelper';
 import { ExceptionHelper } from '../../helpers/exceptionHelper';
-import { TestHelper } from '../../helpers/testHelper';
+import { EVENT_MIME_TYPES, EventMimeType, TestHelper } from '../../helpers/testHelper';
 import { Configuration } from '../../models/configuration';
 import { EvtxConverter } from '../../models/content/evtxConverter';
 import { OperationCanceledException } from '../../models/operationCanceledException';
@@ -17,14 +18,20 @@ import {
 } from '../contentTree/commands/normalizeEventsFromFilesCommand';
 import { MustacheFormatter } from '../mustacheFormatter';
 import { CorrGraphRunner } from './corrGraphRunner';
-import { EVENT_MIME_TYPES, EventInput, prepareEventInput } from './eventInput';
+import { EventInput, prepareEventInput, wrapPastedEvents } from './eventInput';
 
-type ResultFile = 'raw' | 'normalized' | 'unmatched';
+type ResultFile = 'normalized' | 'unmatched';
 
 type PanelMessage =
   | { command: 'chooseFiles' }
+  | {
+      command: 'wrapEvents';
+      source: 'text' | 'files';
+      mime: EventMimeType;
+      text?: string;
+    }
   | { command: 'openResult'; file: ResultFile }
-  | { command: 'normalize' | 'correlate'; source: 'text' | 'files'; text?: string; mime?: string };
+  | { command: 'normalize' | 'correlate'; source: 'text' | 'files'; text?: string };
 
 const LABELS = [
   'Title',
@@ -38,15 +45,11 @@ const LABELS = [
   'ChooseFilesButton',
   'SelectedFilesLabel',
   'NoFilesSelected',
-  'FormatLabel',
-  'FormatEnvelope',
-  'FormatOther',
-  'CustomMimeLabel',
-  'CustomMimePlaceholder',
+  'FilePreview',
+  'PartialPreview',
   'NormalizeButton',
   'CorrelateButton',
   'NormalizationResultHeading',
-  'OpenRawButton',
   'OpenNormalizedButton',
   'OpenUnmatchedButton',
   'CorrelationResultHeading',
@@ -56,6 +59,7 @@ const LABELS = [
 export class RunningCorrelationGraphProvider {
   public static viewId = 'RunningEventsOnCorrelationGraphView';
   private selectedPaths: string[] = [];
+  private wrappedFile?: string;
   private result?: NormalizationResult;
 
   private constructor(
@@ -93,13 +97,22 @@ export class RunningCorrelationGraphProvider {
         );
         const webview = panel.webview;
         const provider = new RunningCorrelationGraphProvider(config, webview);
-        webview.onDidReceiveMessage((message: PanelMessage) =>
-          provider.handleMessage(message).catch((error) => ExceptionHelper.show(error))
+        let pending = Promise.resolve();
+        webview.onDidReceiveMessage((message: PanelMessage) => {
+          pending = pending
+            .then(() => provider.handleMessage(message))
+            .catch((error) => ExceptionHelper.show(error));
+        });
+        panel.onDidDispose(() =>
+          pending
+            .then(() => provider.clearWrappedFile())
+            .catch((error) => ExceptionHelper.show(error))
         );
         webview.html = formatter.format({
           ExtensionBaseUri: webview.asWebviewUri(config.getExtensionUri()),
           CspSource: webview.cspSource,
           Language: vscode.env.language,
+          WrapRawEvents: config.getMessage('View.IntegrationTests.WrapRawEventsInAnEnvelope'),
           MimeTypes: EVENT_MIME_TYPES,
           Locale: Object.fromEntries(
             LABELS.map((key) => [key, config.getMessage('View.ProcessEvents.' + key)])
@@ -119,6 +132,7 @@ export class RunningCorrelationGraphProvider {
           title: this.config.getMessage('View.NormalizeEventsFromFiles.SelectFiles')
         });
         if (files?.length) {
+          await this.clearWrappedFile();
           this.selectedPaths = files.map((uri) => uri.fsPath);
           await this.webview.postMessage({
             command: 'selectedFiles',
@@ -128,8 +142,23 @@ export class RunningCorrelationGraphProvider {
         }
         break;
       }
+      case 'wrapEvents':
+        try {
+          if (!EVENT_MIME_TYPES.includes(message.mime)) {
+            return;
+          }
+          if (message.source === 'files') {
+            await this.wrapFiles(message.mime);
+          } else {
+            const text = wrapPastedEvents(this.config, message.text ?? '', message.mime);
+            await this.webview.postMessage({ command: 'wrappedText', text });
+          }
+        } finally {
+          await this.webview.postMessage({ command: 'finished' });
+        }
+        break;
       case 'openResult':
-        if (this.result && ['raw', 'normalized', 'unmatched'].includes(message.file)) {
+        if (this.result && ['normalized', 'unmatched'].includes(message.file)) {
           await vscode.commands.executeCommand(
             'vscode.open',
             vscode.Uri.file(this.result[message.file]),
@@ -143,8 +172,8 @@ export class RunningCorrelationGraphProvider {
       case 'correlate': {
         const input: EventInput =
           message.source === 'files'
-            ? { kind: 'files', paths: this.selectedPaths, mime: message.mime }
-            : { kind: 'text', text: message.text ?? '', mime: message.mime };
+            ? { kind: 'files', paths: this.wrappedFile ? [this.wrappedFile] : this.selectedPaths }
+            : { kind: 'text', text: message.text ?? '' };
         this.result = undefined;
         try {
           await CommandHelper.singleExecutionCommand(
@@ -160,6 +189,44 @@ export class RunningCorrelationGraphProvider {
         break;
       }
     }
+  }
+
+  private async clearWrappedFile(): Promise<void> {
+    if (this.wrappedFile) {
+      await fs.promises.rm(path.dirname(this.wrappedFile), { recursive: true, force: true });
+      this.wrappedFile = undefined;
+    }
+  }
+
+  private async wrapFiles(mime: string): Promise<void> {
+    await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        cancellable: true,
+        title: this.config.getMessage('View.IntegrationTests.Progress.AddingEnvelope')
+      },
+      async (_progress, token) => {
+        const dir = this.config.getRandTmpSubDirectoryPath();
+        await fs.promises.mkdir(dir, { recursive: true });
+        const file = path.join(dir, 'enveloped.jsonl');
+        try {
+          await prepareEventInput(
+            this.config,
+            { kind: 'files', paths: this.selectedPaths, mime },
+            file,
+            token
+          );
+          const preview = await readFilePreview(file);
+          await this.clearWrappedFile();
+          this.wrappedFile = file;
+          await this.webview.postMessage({ command: 'wrappedFiles', ...preview });
+        } finally {
+          if (this.wrappedFile !== file) {
+            await fs.promises.rm(dir, { recursive: true, force: true });
+          }
+        }
+      }
+    );
   }
 
   private async normalize(input: EventInput): Promise<void> {
@@ -235,4 +302,18 @@ export class RunningCorrelationGraphProvider {
       }
     );
   }
+}
+
+async function readFilePreview(file: string): Promise<{ text: string; truncated: boolean }> {
+  const limit = 16 * 1024;
+  const stream = fs.createReadStream(file, { start: 0, end: limit });
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) {
+    chunks.push(chunk as Buffer);
+  }
+  const bytes = Buffer.concat(chunks);
+  return {
+    text: new StringDecoder('utf8').write(bytes.subarray(0, limit)),
+    truncated: bytes.length > limit
+  };
 }
