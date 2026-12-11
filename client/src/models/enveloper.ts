@@ -8,7 +8,6 @@ import { EventMimeType, TestHelper } from '../helpers/testHelper';
 import { XpException } from './xpException';
 import { StringHelper } from '../helpers/stringHelper';
 import { Configuration } from './configuration';
-import { Log } from '../extension';
 
 export class Enveloper {
   constructor(private config: Configuration) {}
@@ -19,8 +18,7 @@ export class Enveloper {
    * @returns события без конверта обернуты в конверт и разложены в одну строку каждое
    */
   public addEnvelope(rawEvents: string, mimeType: EventMimeType): string[] {
-    let rawEventsTrimmed = rawEvents.trim();
-    if (!rawEventsTrimmed) {
+    if (!rawEvents.trim()) {
       throw new XpException(
         this.config.getMessage('View.IntegrationTests.Message.NoRawEventsEnveloping')
       );
@@ -30,16 +28,12 @@ export class Enveloper {
       throw new XpException('The MIME type of the event is not set. Add it and repeat the action');
     }
 
-    // Проверяем, если исходное событие в формате xml (EventViewer)
-    if (Enveloper.isRawEventXml(rawEventsTrimmed) && mimeType == 'application/x-pt-eventlog') {
-      rawEventsTrimmed = Enveloper.convertEventLogXmlRawEventsToJson(rawEventsTrimmed);
-    } else {
-      // Сжимаем json-события.
-      rawEventsTrimmed = TestHelper.compressJsonRawEvents(rawEventsTrimmed);
-    }
-
-    const compressedRawEvents = rawEventsTrimmed.split(Enveloper.END_OF_LINE).filter((e) => e);
-
+    const trimmed = rawEvents.trim();
+    const prepared =
+      mimeType === 'application/x-pt-eventlog' && Enveloper.isRawEventXml(trimmed)
+        ? Enveloper.convertEventLogXmlRawEventsToJson(trimmed)
+        : TestHelper.compressJsonRawEvents(trimmed);
+    const compressedRawEvents = prepared.split(Enveloper.END_OF_LINE).filter((line) => line);
     if (!Enveloper.thereAreUnEnvelopedEvents(compressedRawEvents)) {
       throw new XpException(
         this.config.getMessage('View.IntegrationTests.Message.EnvelopeHasAlreadyAdded')
@@ -70,60 +64,29 @@ export class Enveloper {
     return xmlCheckRegExp.test(rawEvent);
   }
 
+  public static isMimeType(value: string): boolean {
+    return /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/i.test(value);
+  }
+
   public static isEnvelopedEvent(rawEvents: string): boolean {
-    rawEvents = rawEvents.trim();
+    return rawEvents.trim().split(Enveloper.END_OF_LINE).some(Enveloper.isEnvelopedLine);
+  }
 
-    // Одно событие.
-    if (!rawEvents.includes(Enveloper.END_OF_LINE)) {
-      try {
-        const newRawEvent = JSON.parse(rawEvents);
-        if (newRawEvent.body) {
-          return true;
-        }
-        return false;
-      } catch (error) {
-        return false;
-      }
+  private static isEnvelopedLine(line: string): boolean {
+    try {
+      const event = JSON.parse(line);
+      return (
+        typeof event?.body === 'string' &&
+        typeof event.mime === 'string' &&
+        event.mime.trim().length > 0
+      );
+    } catch {
+      return false;
     }
-
-    // Несколько событий.
-    const isEnvelopedEvent = rawEvents.split(Enveloper.END_OF_LINE).some((rawEventLine, index) => {
-      if (rawEventLine === '') {
-        return;
-      }
-
-      try {
-        const newRawEvent = JSON.parse(rawEventLine);
-        if (newRawEvent.body) {
-          return true;
-        }
-        return false;
-      } catch (error) {
-        return false;
-      }
-    });
-
-    return isEnvelopedEvent;
   }
 
   public static thereAreUnEnvelopedEvents(rawEvents: string[]): boolean {
-    let envelopedEvents = 0;
-    for (const rawEvent of rawEvents) {
-      try {
-        const newRawEvent = JSON.parse(rawEvent);
-        if (newRawEvent['body']) {
-          envelopedEvents++;
-        }
-      } catch (error) {
-        Log.debug(error);
-      }
-    }
-
-    if (envelopedEvents != 0 && rawEvents.length === envelopedEvents) {
-      return false;
-    }
-
-    return true;
+    return rawEvents.length === 0 || !rawEvents.every(Enveloper.isEnvelopedLine);
   }
 
   /**
@@ -132,14 +95,10 @@ export class Enveloper {
    * @param mimeType тип событий
    * @returns массив сырых событий, в котором каждое событие обернуто в конверт заданного типа и начинается с новой строки
    */
-  public static addEventsToEnvelope(
-    compressedRawEvents: string[],
-    mimeType: EventMimeType
-  ): string[] {
+  public static addEventsToEnvelope(compressedRawEvents: string[], mimeType: string): string[] {
     const envelopedEvents = [];
 
-    for (let index = 0; index < compressedRawEvents.length; index++) {
-      let rawEvent = compressedRawEvents[index];
+    for (let rawEvent of compressedRawEvents) {
       if (rawEvent === '') {
         continue;
       }
@@ -158,49 +117,42 @@ export class Enveloper {
         rawEvent = regExResult[1];
       }
 
-      // Попытка забрать прокинуть SystemTime  в recv_time из события windows, если оно есть
-      try {
-        var raw_system_time = '';
-        const possible_win = JSON.parse(rawEvent);
-        if (possible_win.Event.System.TimeCreated.SystemTime) {
-          raw_system_time = possible_win.Event.System.TimeCreated.SystemTime;
-        }
-      }
-      catch (error) {
-        // Попадаем сюда если не удалось прочитать json и игнорируем
-      }
-      finally {}
-
-      // Приводим к ISO с миллисекундами: '2012-11-04T14:51:06.157Z'.
-      // Если SystemTime нет или его не удалось разобрать, берём текущее время.
-      const systemTime = new Date(raw_system_time);
-      const date = isNaN(systemTime.getTime()) ? new Date() : systemTime;
-      const uuidSeed = index + 1;
-
-      const envelopedRawEvents = {
-        body: rawEvent,
-        recv_ipv4: '127.0.0.1',
-        recv_time: date.toISOString(),
-        task_id: '00000000-0000-0000-0000-000000000000',
-        tag: 'vscode_xp',
-        mime: mimeType,
-        normalized: false,
-        input_id: '00000000-0000-0000-0000-000000000000',
-        type: 'raw',
-        scope_id: '00000000-0000-0000-0000-000000000000',
-        siem_id: '00000000-0000-0000-0000-000000000000',
-        site_id: '00000000-0000-0000-0000-000000000000',
-        tenant_id: '00000000-0000-0000-0000-000000000000',
-        primary_siem_app_id: '00000000-0000-0000-0000-000000000000',
-        origin_app_id: '00000000-0000-0000-0000-000000000000',
-        uuid: uuidv4(uuidSeed)
-      };
-
-      const newRawEvent = JSON.stringify(envelopedRawEvents);
-      envelopedEvents.push(newRawEvent);
+      envelopedEvents.push(this.wrapRawEvent(rawEvent, mimeType));
     }
 
     return envelopedEvents;
+  }
+
+  public static wrapRawEvent(rawEvent: string, mimeType: string): string {
+    let time = new Date();
+    try {
+      const event = JSON.parse(rawEvent);
+      const systemTime = new Date(event?.Event?.System?.TimeCreated?.SystemTime || '');
+      if (!Number.isNaN(systemTime.getTime())) {
+        time = systemTime;
+      }
+    } catch {
+      // Для событий других форматов используем текущее время.
+    }
+
+    return JSON.stringify({
+      body: rawEvent,
+      recv_ipv4: '127.0.0.1',
+      recv_time: time.toISOString(),
+      task_id: '00000000-0000-0000-0000-000000000000',
+      tag: 'vscode_xp',
+      mime: mimeType,
+      normalized: false,
+      input_id: '00000000-0000-0000-0000-000000000000',
+      type: 'raw',
+      scope_id: '00000000-0000-0000-0000-000000000000',
+      siem_id: '00000000-0000-0000-0000-000000000000',
+      site_id: '00000000-0000-0000-0000-000000000000',
+      tenant_id: '00000000-0000-0000-0000-000000000000',
+      primary_siem_app_id: '00000000-0000-0000-0000-000000000000',
+      origin_app_id: '00000000-0000-0000-0000-000000000000',
+      uuid: uuidv4()
+    });
   }
 
   public static convertEventLogXmlRawEventsToJson(xmlRawEvent: string): string {

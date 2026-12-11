@@ -1,165 +1,72 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{Language}}">
 <head>
 	<meta charset="UTF-8">
-
-	<!--
-		Use a content security policy to only allow loading images from https or from our extension directory,
-		and only allow scripts that have a specific nonce.
-	-->
-	
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
-	<title>Тесты</title>
-
-	<link rel="stylesheet" href="{{{ExtensionBaseUri}}}/client/templates/styles/main.css">
-	<link rel="stylesheet" href="{{{ExtensionBaseUri}}}/client/templates/styles/tests.css">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{CspSource}}; script-src {{CspSource}};">
+	<title>{{Locale.Title}}</title>
+	<link rel="stylesheet" href="{{{ExtensionBaseUri}}}/client/templates/styles/FullGraphRun.css">
 	<link rel="stylesheet" href="{{{ExtensionBaseUri}}}/client/templates/styles/hljs.css">
-
-	<!-- Для отладки в браузере добавляю прямую ссылку на JQuery. -->
-	<script	src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
-	<script src="{{{ExtensionBaseUri}}}/client/templates/js/jquery-3.6.0.min.js"></script>
-	<script src="{{{ExtensionBaseUri}}}/client/templates/js/highlight-10.0.1.min.js"></script>
-
+	<script src="{{{ExtensionBaseUri}}}/client/templates/js/highlight-10.0.1.min.js" defer></script>
+	<script src="{{{ExtensionBaseUri}}}/client/templates/js/FullGraphRun.js" defer></script>
 </head>
-	<body>
-		<!-- Common Panel -->
-		<div id="header">
-			<div id="navigation">
-				<input id="runFullGraph" class="run" name="full_test" type="button" value="{{Locale.CorrelateEventsButton}}">
+<body>
+	<main class="panel" aria-labelledby="page-title">
+		<h1 id="page-title">{{Locale.Title}}</h1>
+		<section class="input-section" aria-labelledby="page-title">
+			<div class="tabs" role="radiogroup" aria-label="{{Locale.InputModeLabel}}">
+				<label class="tab"><input type="radio" name="source" value="text" checked><span>{{Locale.TextTab}}</span></label>
+				<label class="tab"><input type="radio" name="source" value="files"><span>{{Locale.FileTab}}</span></label>
 			</div>
-	    </div>
-
-		<div id="main-body">
-			<!-- Raw Events -->
-			<div class="test_block">			
-				<div class="block_header">
-					<div class="scrolldown" onclick="toggleTextarea(this)">ᐯ</div>
-					<label for="raw_event" class="label">{{Locale.RawEventsLabel}}:</label>
+			<div id="text-source" class="source-panel">
+				<div class="text-toolbar">
+					<label class="field-label" for="event-text">{{Locale.TextInputLabel}}</label>
+					<label class="wrap-option"><input id="word-wrap" type="checkbox" checked><span>{{Locale.WordWrapLabel}}</span></label>
 				</div>
-				
-				<div class="manage_buttons">
-					<input type="checkbox" name="word-wrap" onclick="wrap(this);" checked>
-					<label for="word-wrap">{{Locale.WordWrapCheckBox}}</label>
-					<div class="dropdown">
-						<input class="dropbtn" type="button" value="{{Locale.WrapRawEventsInAnEnvelope}}">
-						<div class="dropdown-content">
-							<div name="add_envelope">application/x-pt-eventlog</div>
-							<div name="add_envelope">application/json</div>
-							<div name="add_envelope">text/plain</div>
-							<div name="add_envelope">text/csv</div>
-							<div name="add_envelope">text/xml</div>
-						</div>
-					</div>
-					<!-- <input name="normalize" type="button" value="Нормализовать"> -->
-				</div>
-				<div class="text">
-					<textarea id="raw_events">{{RawEvents}}</textarea>
-				</div>	
+				<p class="source-description">{{Locale.TextInputDescription}}</p>
+				<textarea id="event-text" spellcheck="false" wrap="soft" placeholder="{{Locale.TextPlaceholder}}"></textarea>
 			</div>
-
-			<!-- Raw Events -->
-			<div class="test_block">
-				<div class="block_header">
-					<div class="scrolldown" onclick="toggleTextarea(this)">ᐯ</div>
-					<label for="norm_event" class="label">{{Locale.CorrelateEventsLabel}}:</label>
+			<div id="file-source" class="source-panel" hidden>
+				<div class="file-toolbar">
+					<p>{{Locale.FileInputDescription}}</p>
+					<button id="choose-files" class="secondary-button" type="button">{{Locale.ChooseFilesButton}}</button>
 				</div>
-				<div class="text">
-					<div contenteditable="true" id="correlated_events" name="correlated_events">
-					</div>
+				<ul id="file-list" class="file-list" aria-label="{{Locale.SelectedFilesLabel}}"></ul>
+				<p id="empty-files" class="empty-state">{{Locale.NoFilesSelected}}</p>
+			</div>
+			<div id="format-section" class="format-section">
+				<label class="field-label" for="mime-type">{{Locale.FormatLabel}}</label>
+				<select id="mime-type">
+					<option value="" selected>{{Locale.FormatEnvelope}}</option>
+					{{#MimeTypes}}<option value="{{.}}">{{.}}</option>{{/MimeTypes}}
+					<option value="other">{{Locale.FormatOther}}</option>
+				</select>
+				<div id="custom-mime-section" class="custom-mime-section" hidden>
+					<label class="field-label" for="custom-mime">{{Locale.CustomMimeLabel}}</label>
+					<input id="custom-mime" type="text" autocomplete="off" placeholder="{{Locale.CustomMimePlaceholder}}">
 				</div>
 			</div>
-		</div>
-		
-		<script>
+			<div class="actions">
+				<button id="normalize" class="secondary-button" type="button">{{Locale.NormalizeButton}}</button>
+				<button id="correlate" class="primary-button" type="button">{{Locale.CorrelateButton}}</button>
+			</div>
+		</section>
 
-			function toggleTextarea(arrow) {
-				labels = arrow.parentNode.parentNode.children[1];
-				txt = arrow.parentNode.parentNode.children[2];
-				if (txt.hidden == true) {
-					txt.hidden = false;
-					labels.hidden = false;
-					arrow.innerHTML = "ᐯ";
-				} else {
-					txt.hidden = true;
-					labels.hidden = true;
-					arrow.innerHTML = "❯";
-				}
-			}
-
-			// word wrap/unwrap with button
-			function wrap(check) {
-				const textField = check.parentNode.parentNode.children[2].children[0];
-				if (textField.wrap == "off") {
-					check.checked = true;
-					textField.wrap = "on";
-					textField.style.height = textField.scrollHeight + "px";
-				} else {
-					check.checked = false;
-					textField.wrap = "off";
-				}
-			}
-
-			var vscode = acquireVsCodeApi();
-
-			// Получение команд от расширения.
-			window.addEventListener(
-				'message', 
-				(event) => {
-					const message = event.data; 
-					switch (message.command) {
-						case 'correlatedEvents': {
-							
-							// Очищаем предыдущий вывод событий.
-							$('#correlated_events').html('');
-
-							// Подсвечиваем события.
-							const events = message.events;
-							const highlightedEvents = hljs.highlightAuto(events).value;
-							$('#correlated_events').html(highlightedEvents);
-
-							break;
-						}
-						case 'updateRawEvents': {
-							const rawEvents = message.rawEvents;
-							if(!rawEvents) {
-								alert("Ошибка обновления сырых событий.");
-								return;
-							}
-
-							$("#raw_events").val(rawEvents);
-							break;
-						}
-					}
-			});
-
-			$(document).ready(function() {
-				raws = $('[name=word-wrap]');
-				for (i = 0; i < raws.length; i++) {
-					wrap(raws[i]);
-				}
-
-				// Полный тест
-				$(document).on("click",'#runFullGraph', function () {
-					$('#correlated_events').html('');
-
-					const rawEvents = $('#raw_events').val();
-					vscode.postMessage({
-						command: 'runFullGraph',
-						rawEvents : rawEvents
-					});
-				});
-
-				// Добавить конверт
-				$(document).on("click",'[name="add_envelope"]', function () {
-
-					const rawEvents = $('#raw_events').val();
-					vscode.postMessage({
-						command: 'addEnvelope',
-						rawEvents : rawEvents,
-						mimeType : $(this).text()
-					});
-				});
-			});
-		</script>
-	</body>
+		<section id="results" class="results-section" hidden>
+			<div id="normalized-result" class="result-block" hidden>
+				<h3>{{Locale.NormalizationResultHeading}}</h3>
+				<p id="summary"></p>
+				<div class="result-actions">
+					<button class="link-button" type="button" data-file="raw">{{Locale.OpenRawButton}}</button>
+					<button class="link-button" type="button" data-file="normalized">{{Locale.OpenNormalizedButton}}</button>
+					<button class="link-button" type="button" data-file="unmatched">{{Locale.OpenUnmatchedButton}}</button>
+				</div>
+			</div>
+			<div id="correlated-result" class="result-block" hidden>
+				<h3>{{Locale.CorrelationResultHeading}}</h3>
+				<div id="correlated-groups" class="correlated-groups"></div>
+			</div>
+		</section>
+	</main>
+</body>
 </html>

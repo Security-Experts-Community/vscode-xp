@@ -2,7 +2,6 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as readline from 'readline';
 import * as vscode from 'vscode';
-import { once } from 'events';
 
 import { Configuration } from '../../../models/configuration';
 import { SiemJOutputParser } from '../../../models/siemj/siemJOutputParser';
@@ -11,13 +10,20 @@ import { ViewCommand } from '../../../models/command/command';
 import { OperationCanceledException } from '../../../models/operationCanceledException';
 import { XpException } from '../../../models/xpException';
 import { DialogHelper } from '../../../helpers/dialogHelper';
-import { EventMimeType } from '../../../helpers/testHelper';
+import { EVENT_MIME_TYPES, EventInput, prepareEventInput } from '../../correlationGraph/eventInput';
 import { EvtxConverter } from '../../../models/content/evtxConverter';
-import { Enveloper } from '../../../models/enveloper';
 import { Log } from '../../../extension';
 
 interface EventsFormatItem extends vscode.QuickPickItem {
-  mime?: EventMimeType;
+  mime?: string;
+}
+
+export interface NormalizationResult {
+  raw: string;
+  normalized: string;
+  unmatched: string;
+  normalizedCount: number;
+  unmatchedCount: number;
 }
 
 /**
@@ -52,23 +58,30 @@ export class NormalizeEventsFromFilesCommand extends ViewCommand {
     }
 
     const eventsFilePaths = eventsFileUris.map((u) => u.fsPath);
-    const evtxFilePaths = eventsFilePaths.filter((p) => EvtxConverter.isEvtxFile(p));
-    const otherFilePaths = eventsFilePaths.filter((p) => !EvtxConverter.isEvtxFile(p));
-
-    const evtxConverter = new EvtxConverter(this.config);
-    if (evtxFilePaths.length !== 0) {
-      await evtxConverter.ensureAvailable();
-    }
-
-    // Формат событий известен только для EVTX-файлов, для остальных его выбирает пользователь.
-    let eventsFormat: EventsFormatItem;
-    if (otherFilePaths.length !== 0) {
-      eventsFormat = await this.selectEventsFormat();
-      if (!eventsFormat) {
+    let format: EventsFormatItem | undefined;
+    if (eventsFilePaths.some((file) => !EvtxConverter.isEvtxFile(file))) {
+      format = await this.selectEventsFormat();
+      if (!format) {
         return;
       }
     }
 
+    const result = await this.normalize({
+      kind: 'files',
+      paths: eventsFilePaths,
+      mime: format?.mime
+    });
+    if (result) {
+      for (const file of [result.raw, result.unmatched, result.normalized]) {
+        await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file), {
+          preview: false
+        });
+      }
+      this.showResult(result.normalizedCount, result.unmatchedCount);
+    }
+  }
+
+  public async normalize(input: EventInput): Promise<NormalizationResult | undefined> {
     const contentRootPath = await this.selectContentRoot();
     if (!contentRootPath) {
       return;
@@ -84,49 +97,22 @@ export class NormalizeEventsFromFilesCommand extends ViewCommand {
       {
         location: vscode.ProgressLocation.Notification,
         cancellable: true,
-        title: this.config.getMessage('View.NormalizeEventsFromFiles.Title')
+        title: this.config.getMessage('View.ProcessEvents.Normalization')
       },
       async (progress, cancellationToken: vscode.CancellationToken) => {
         // Каталог запуска лежит в выходной директории, которую видит и siemj в контейнере.
         const runDirPath = this.config.getRandTmpSubDirectoryPath(rootFolder);
         await fs.promises.mkdir(runDirPath, { recursive: true });
 
-        const rawEventsFilePath = path.join(
-          runDirPath,
-          NormalizeEventsFromFilesCommand.RAW_EVENTS_FILENAME
-        );
-        const evtxJsonDirPath = path.join(runDirPath, NormalizeEventsFromFilesCommand.EVTX_DIRNAME);
-
-        // Сырые события сохраняются вместе с результатом только при успешной нормализации.
-        let keepRawEvents = false;
+        const rawEventsFilePath = path.join(runDirPath, 'raw_events.jsonl');
+        let keepResults = false;
         try {
-          let evtxJsonFilePaths: string[] = [];
-          if (evtxFilePaths.length !== 0) {
-            progress.report({
-              message: this.config.getMessage(
-                'View.NormalizeEventsFromFiles.Progress.ConvertingEvtx',
-                evtxFilePaths.length
-              )
-            });
-            await fs.promises.mkdir(evtxJsonDirPath, { recursive: true });
-            evtxJsonFilePaths = await evtxConverter.convert(
-              evtxFilePaths,
-              evtxJsonDirPath,
-              cancellationToken
-            );
-          }
-
           progress.report({
             message: this.config.getMessage(
               'View.NormalizeEventsFromFiles.Progress.PreparingEvents'
             )
           });
-          const rawEventsMime = await NormalizeEventsFromFilesCommand.prepareEvents(
-            evtxJsonFilePaths,
-            otherFilePaths,
-            eventsFormat?.mime,
-            rawEventsFilePath
-          );
+          await prepareEventInput(this.config, input, rawEventsFilePath, cancellationToken);
 
           if (cancellationToken.isCancellationRequested) {
             throw new OperationCanceledException(
@@ -145,10 +131,7 @@ export class NormalizeEventsFromFilesCommand extends ViewCommand {
           const siemjManager = new SiemjManager(this.config, cancellationToken);
           const configBuilder = siemjManager.getConfigBuilder(contentRootPath);
           configBuilder.addNormalizationsGraphBuilding(forceGraphBuilding);
-          configBuilder.addEventsNormalization({
-            rawEventsFilePath: rawEventsFilePath,
-            mime: rawEventsMime
-          });
+          configBuilder.addEventsNormalization({ rawEventsFilePath });
           const siemjConfContent = configBuilder.build();
 
           progress.report({
@@ -202,7 +185,6 @@ export class NormalizeEventsFromFilesCommand extends ViewCommand {
           } else {
             await fs.promises.writeFile(resultNotNormEventsFilePath, '');
           }
-          keepRawEvents = true;
 
           const normEventsCount =
             await NormalizeEventsFromFilesCommand.countEvents(resultNormEventsFilePath);
@@ -213,23 +195,18 @@ export class NormalizeEventsFromFilesCommand extends ViewCommand {
             `Normalized events: ${normEventsCount}, not normalized events: ${notNormEventsCount}. Results are saved to '${runDirPath}'`
           );
 
-          // Нормализованные события открываем последними, чтобы их вкладка была активной.
-          for (const eventsFilePath of [
-            rawEventsFilePath,
-            resultNotNormEventsFilePath,
-            resultNormEventsFilePath
-          ]) {
-            await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(eventsFilePath), {
-              preview: false
-            });
-          }
-
-          this.showResult(normEventsCount, notNormEventsCount);
+          keepResults = true;
+          return {
+            raw: rawEventsFilePath,
+            normalized: resultNormEventsFilePath,
+            unmatched: resultNotNormEventsFilePath,
+            normalizedCount: normEventsCount,
+            unmatchedCount: notNormEventsCount
+          };
         } finally {
-          if (!keepRawEvents) {
-            await fs.promises.rm(rawEventsFilePath, { force: true });
+          if (!keepResults) {
+            await fs.promises.rm(runDirPath, { recursive: true, force: true });
           }
-          await fs.promises.rm(evtxJsonDirPath, { recursive: true, force: true });
         }
       }
     );
@@ -257,7 +234,7 @@ export class NormalizeEventsFromFilesCommand extends ViewCommand {
         label: this.config.getMessage('View.NormalizeEventsFromFiles.EnvelopedEvents'),
         description: 'JSON Lines'
       },
-      ...NormalizeEventsFromFilesCommand.RAW_EVENTS_MIME_TYPES.map((mime) => ({
+      ...EVENT_MIME_TYPES.map((mime) => ({
         label: mime,
         description: rawEventsDescription,
         mime: mime
@@ -315,129 +292,6 @@ export class NormalizeEventsFromFilesCommand extends ViewCommand {
     }
   }
 
-  /**
-   * Готовит единый поток событий для нормализатора в файле `resultFilePath`.
-   * @returns MIME-тип событий без конверта или `undefined`, если события в конверте.
-   */
-  private static async prepareEvents(
-    evtxJsonFilePaths: string[],
-    otherFilePaths: string[],
-    otherFilesMime: EventMimeType | undefined,
-    resultFilePath: string
-  ): Promise<EventMimeType | undefined> {
-    if (evtxJsonFilePaths.length === 0) {
-      await NormalizeEventsFromFilesCommand.writeEvents(resultFilePath, (output) =>
-        NormalizeEventsFromFilesCommand.appendEventsFiles(otherFilePaths, output)
-      );
-      return otherFilesMime;
-    }
-
-    // События из EVTX-файлов сохраняем в конверте. Нормализатор принимает сырые события
-    // только одного MIME-типа, поэтому события остальных файлов тоже оборачиваем в конверт.
-    await NormalizeEventsFromFilesCommand.writeEvents(resultFilePath, async (output) => {
-      await NormalizeEventsFromFilesCommand.appendEnvelopedEvents(
-        evtxJsonFilePaths,
-        EvtxConverter.EVENTS_MIME,
-        output
-      );
-      if (otherFilesMime) {
-        await NormalizeEventsFromFilesCommand.appendEnvelopedEvents(
-          otherFilePaths,
-          otherFilesMime,
-          output
-        );
-      } else {
-        await NormalizeEventsFromFilesCommand.appendEventsFiles(otherFilePaths, output);
-      }
-    });
-    return undefined;
-  }
-
-  private static async writeEvents(
-    resultFilePath: string,
-    write: (output: fs.WriteStream) => Promise<void>
-  ): Promise<void> {
-    const output = fs.createWriteStream(resultFilePath);
-    try {
-      await write(output);
-    } finally {
-      output.end();
-      await once(output, 'close');
-    }
-  }
-
-  /**
-   * Дописывает файлы в поток событий: нормализатор читает по событию на строку,
-   * поэтому BOM в начале файлов убирается, а между файлами гарантируется перевод строки.
-   */
-  private static async appendEventsFiles(
-    eventsFilePaths: string[],
-    output: fs.WriteStream
-  ): Promise<void> {
-    for (const eventsFilePath of eventsFilePaths) {
-      let isFirstChunk = true;
-      let lastByte = NormalizeEventsFromFilesCommand.LF;
-      for await (const chunk of fs.createReadStream(eventsFilePath)) {
-        let buffer = chunk as Buffer;
-        if (
-          isFirstChunk &&
-          buffer.subarray(0, 3).equals(NormalizeEventsFromFilesCommand.UTF8_BOM)
-        ) {
-          buffer = buffer.subarray(3);
-        }
-        isFirstChunk = false;
-
-        if (buffer.length === 0) {
-          continue;
-        }
-
-        lastByte = buffer[buffer.length - 1];
-        await NormalizeEventsFromFilesCommand.write(output, buffer);
-      }
-
-      if (lastByte !== NormalizeEventsFromFilesCommand.LF) {
-        await NormalizeEventsFromFilesCommand.write(output, '\n');
-      }
-    }
-  }
-
-  /**
-   * Дописывает в поток события из файлов, обернув каждую строку в конверт заданного MIME-типа.
-   */
-  private static async appendEnvelopedEvents(
-    eventsFilePaths: string[],
-    mime: EventMimeType,
-    output: fs.WriteStream
-  ): Promise<void> {
-    for (const eventsFilePath of eventsFilePaths) {
-      const rl = readline.createInterface({
-        input: fs.createReadStream(eventsFilePath),
-        crlfDelay: Infinity
-      });
-
-      let isFirstLine = true;
-      for await (let line of rl) {
-        if (isFirstLine) {
-          line = line.replace(/^\uFEFF/, '');
-          isFirstLine = false;
-        }
-
-        if (!line.trim()) {
-          continue;
-        }
-
-        const [envelopedEvent] = Enveloper.addEventsToEnvelope([line], mime);
-        await NormalizeEventsFromFilesCommand.write(output, envelopedEvent + '\n');
-      }
-    }
-  }
-
-  private static async write(output: fs.WriteStream, data: Buffer | string): Promise<void> {
-    if (!output.write(data)) {
-      await once(output, 'drain');
-    }
-  }
-
   private static async countEvents(eventsFilePath: string): Promise<number> {
     const rl = readline.createInterface({
       input: fs.createReadStream(eventsFilePath),
@@ -452,16 +306,4 @@ export class NormalizeEventsFromFilesCommand extends ViewCommand {
     }
     return eventsCount;
   }
-
-  private static readonly RAW_EVENTS_FILENAME = 'raw_events.jsonl';
-  private static readonly EVTX_DIRNAME = 'evtx';
-  private static readonly RAW_EVENTS_MIME_TYPES: EventMimeType[] = [
-    'application/x-pt-eventlog',
-    'application/json',
-    'text/plain',
-    'text/csv',
-    'text/xml'
-  ];
-  private static readonly UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
-  private static readonly LF = 0x0a;
 }

@@ -1,15 +1,21 @@
 import * as fs from 'fs';
+import type { CancellationToken } from 'vscode';
 import * as path from 'path';
 
 import { FileSystemHelper } from '../../helpers/fileSystemHelper';
 import { Configuration } from '../../models/configuration';
+import { OperationCanceledException } from '../../models/operationCanceledException';
 import { XpException } from '../../models/xpException';
 import { SiemjManager } from '../../models/siemj/siemjManager';
 
 export class CorrGraphRunner {
   constructor(private config: Configuration) {}
 
-  public async run(correlationsFullPath: string, rawEventsFilePath: string): Promise<string> {
+  public async run(
+    correlationsFullPath: string,
+    rawEventsFilePath: string,
+    token?: CancellationToken
+  ): Promise<string> {
     if (!fs.existsSync(rawEventsFilePath)) {
       throw new XpException(`Файл сырых событий '${rawEventsFilePath}' не доступен`);
     }
@@ -28,7 +34,7 @@ export class CorrGraphRunner {
       await fs.promises.mkdir(outputFolder, { recursive: true });
     }
 
-    const siemjManager = new SiemjManager(this.config);
+    const siemjManager = new SiemjManager(this.config, token);
     const configBuilder = siemjManager.getConfigBuilder(rootPath);
     configBuilder.addNormalizationsGraphBuilding(false);
     configBuilder.addTablesSchemaBuilding();
@@ -59,7 +65,15 @@ export class CorrGraphRunner {
       await fs.promises.unlink(corrEventFilePath);
     }
 
-    await siemjManager.executeSiemjConfig(correlationsFullPath, siemjConfContent);
+    const execution = await siemjManager.executeSiemjConfig(correlationsFullPath, siemjConfContent);
+    if (execution.isInterrupted) {
+      throw new OperationCanceledException(this.config.getMessage('OperationWasAbortedByUser'));
+    }
+    if (execution.exitCode !== 0) {
+      throw new XpException(
+        this.config.getMessage('View.ProcessEvents.CorrelationFailed', rootFolder)
+      );
+    }
 
     const corrEventsFilePath = this.config.getCorrelatedEventsFilePath(rootFolder);
     if (!fs.existsSync(corrEventsFilePath)) {
