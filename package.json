@@ -248,16 +248,6 @@
           "group": "dots@3"
         },
         {
-          "command": "xp.retroCorrelationShow",
-          "when": "view == KnowledgebaseTree",
-          "group": "dots_a@4"
-        },
-        {
-          "command": "xp.contentTree.normalizeEventsFromFiles",
-          "when": "view == KnowledgebaseTree",
-          "group": "dots_a@5"
-        },
-        {
           "command": "xp.commonCommands.showOutputChannel",
           "when": "view == KnowledgebaseTree",
           "group": "dots_b@5"
