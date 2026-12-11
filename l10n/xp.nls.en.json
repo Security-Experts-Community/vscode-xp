@@ -257,6 +257,7 @@
     "View.ProcessEvents.NormalizationResultHeading": "Normalization result",
     "View.ProcessEvents.OpenNormalizedButton": "Normalized events",
     "View.ProcessEvents.OpenUnmatchedButton": "Not normalized events",
+    "View.ProcessEvents.OpenCorrelatedButton": "Correlated events",
     "View.ProcessEvents.CorrelationResultHeading": "Correlation result",
     "View.ProcessEvents.Normalization": "Normalizing events",
     "View.ProcessEvents.Correlation": "Correlating events",

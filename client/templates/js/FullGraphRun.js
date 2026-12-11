@@ -126,10 +126,11 @@
 		});
 	});
 
-	document.querySelectorAll('[data-file]').forEach((button) => {
-		button.addEventListener('click', () => {
+	document.getElementById('results').addEventListener('click', (event) => {
+		const button = event.target.closest('button[data-file]');
+		if (button) {
 			vscode.postMessage({ command: 'openResult', file: button.dataset.file });
-		});
+		}
 	});
 
 	window.addEventListener('message', ({ data }) => {
@@ -170,7 +171,14 @@
 
 				const group = document.createElement('article');
 				group.className = 'correlated-group';
-				group.append(root, pre);
+				const header = document.createElement('header');
+				header.append(root);
+				if (data.resultId) {
+					const button = document.getElementById('open-correlated').content.firstElementChild.cloneNode(true);
+					button.dataset.file = data.resultId;
+					header.append(button);
+				}
+				group.append(header, pre);
 				document.getElementById('correlated-groups').append(group);
 				document.getElementById('correlated-result').hidden = false;
 				document.getElementById('results').hidden = false;

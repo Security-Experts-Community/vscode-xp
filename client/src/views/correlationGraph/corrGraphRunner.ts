@@ -75,15 +75,15 @@ export class CorrGraphRunner {
       );
     }
 
-    const corrEventsFilePath = this.config.getCorrelatedEventsFilePath(rootFolder);
-    if (!fs.existsSync(corrEventsFilePath)) {
+    if (!fs.existsSync(corrEventFilePath)) {
       throw new XpException(
         'Корреляционные события не получены. [Смотри Output](command:xp.commonCommands.showOutputChannel)'
       );
     }
 
-    const normEventsContent = await FileSystemHelper.readContentFile(corrEventsFilePath);
+    const resultFile = path.join(randTmpDir, this.config.getCorrelatedEventsFileName());
+    await fs.promises.copyFile(corrEventFilePath, resultFile);
     await fs.promises.unlink(siemjConfigPath);
-    return normEventsContent;
+    return resultFile;
   }
 }

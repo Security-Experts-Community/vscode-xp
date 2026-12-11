@@ -12,15 +12,10 @@ import { EvtxConverter } from '../../models/content/evtxConverter';
 import { OperationCanceledException } from '../../models/operationCanceledException';
 import { SiemJOutputParser } from '../../models/siemj/siemJOutputParser';
 import { GetSIEMJVersion } from '../../models/siemj/siemjManager';
-import {
-  NormalizationResult,
-  NormalizeEventsFromFilesCommand
-} from '../contentTree/commands/normalizeEventsFromFilesCommand';
+import { NormalizeEventsFromFilesCommand } from '../contentTree/commands/normalizeEventsFromFilesCommand';
 import { MustacheFormatter } from '../mustacheFormatter';
 import { CorrGraphRunner } from './corrGraphRunner';
 import { EventInput, prepareEventInput, wrapPastedEvents } from './eventInput';
-
-type ResultFile = 'normalized' | 'unmatched';
 
 type PanelMessage =
   | { command: 'chooseFiles' }
@@ -30,7 +25,7 @@ type PanelMessage =
       mime: EventMimeType;
       text?: string;
     }
-  | { command: 'openResult'; file: ResultFile }
+  | { command: 'openResult'; file: string }
   | { command: 'normalize' | 'correlate'; source: 'text' | 'files'; text?: string };
 
 const LABELS = [
@@ -53,6 +48,7 @@ const LABELS = [
   'OpenNormalizedButton',
   'OpenUnmatchedButton',
   'CorrelationResultHeading',
+  'OpenCorrelatedButton',
   'WordWrapLabel'
 ];
 
@@ -60,7 +56,7 @@ export class RunningCorrelationGraphProvider {
   public static viewId = 'RunningEventsOnCorrelationGraphView';
   private selectedPaths: string[] = [];
   private wrappedFile?: string;
-  private result?: NormalizationResult;
+  private readonly resultFiles = new Map<string, string>();
 
   private constructor(
     private readonly config: Configuration,
@@ -157,24 +153,22 @@ export class RunningCorrelationGraphProvider {
           await this.webview.postMessage({ command: 'finished' });
         }
         break;
-      case 'openResult':
-        if (this.result && ['normalized', 'unmatched'].includes(message.file)) {
-          await vscode.commands.executeCommand(
-            'vscode.open',
-            vscode.Uri.file(this.result[message.file]),
-            {
-              preview: false
-            }
-          );
+      case 'openResult': {
+        const file = this.resultFiles.get(message.file);
+        if (file) {
+          await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(file), {
+            preview: false
+          });
         }
         break;
+      }
       case 'normalize':
       case 'correlate': {
         const input: EventInput =
           message.source === 'files'
             ? { kind: 'files', paths: this.wrappedFile ? [this.wrappedFile] : this.selectedPaths }
             : { kind: 'text', text: message.text ?? '' };
-        this.result = undefined;
+        this.resultFiles.clear();
         try {
           await CommandHelper.singleExecutionCommand(
             {
@@ -231,14 +225,16 @@ export class RunningCorrelationGraphProvider {
 
   private async normalize(input: EventInput): Promise<void> {
     const parser = new SiemJOutputParser(this.config, GetSIEMJVersion(this.config));
-    this.result = await new NormalizeEventsFromFilesCommand(this.config, parser).normalize(input);
-    if (this.result) {
+    const result = await new NormalizeEventsFromFilesCommand(this.config, parser).normalize(input);
+    if (result) {
+      this.resultFiles.set('normalized', result.normalized);
+      this.resultFiles.set('unmatched', result.unmatched);
       await this.webview.postMessage({
         command: 'normalizedEvents',
         summary: this.config.getMessage(
           'View.NormalizeEventsFromFiles.Message.Result',
-          this.result.normalizedCount,
-          this.result.unmatchedCount
+          result.normalizedCount,
+          result.unmatchedCount
         )
       });
     }
@@ -267,7 +263,8 @@ export class RunningCorrelationGraphProvider {
             const root = path.basename(rootPath);
             progress.report({ message: root });
             try {
-              const correlated = await runner.run(rootPath, rawFile, token);
+              const resultFile = await runner.run(rootPath, rawFile, token);
+              const correlated = await fs.promises.readFile(resultFile, 'utf8');
               const events = correlated.trim()
                 ? TestHelper.formatTestCodeAndEvents(
                     TestHelper.removeFieldsFromJsonl(
@@ -284,7 +281,12 @@ export class RunningCorrelationGraphProvider {
                   )
                 : this.config.getMessage('View.ProcessEvents.NoMatches');
               const count = correlated.split(/\r?\n/).filter((line) => line.trim()).length;
+              const resultId = path.basename(path.dirname(resultFile));
+              if (count > 0) {
+                this.resultFiles.set(resultId, resultFile);
+              }
               await this.webview.postMessage({
+                resultId: count > 0 ? resultId : undefined,
                 command: 'correlatedEvents',
                 root: this.config.getMessage('View.ProcessEvents.CorrelatedCount', root, count),
                 events

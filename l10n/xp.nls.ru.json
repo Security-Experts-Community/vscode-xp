@@ -257,6 +257,7 @@
     "View.ProcessEvents.NormalizationResultHeading": "Результат нормализации",
     "View.ProcessEvents.OpenNormalizedButton": "Нормализованные события",
     "View.ProcessEvents.OpenUnmatchedButton": "Ненормализованные события",
+    "View.ProcessEvents.OpenCorrelatedButton": "Коррелированные события",
     "View.ProcessEvents.CorrelationResultHeading": "Результат корреляции",
     "View.ProcessEvents.Normalization": "Нормализация событий",
     "View.ProcessEvents.Correlation": "Корреляция событий",

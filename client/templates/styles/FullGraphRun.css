@@ -273,8 +273,17 @@ button:disabled {
 	border-radius: 3px;
 }
 
+.correlated-group header {
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	gap: 4px 12px;
+	margin-bottom: 8px;
+}
+
 .correlated-group h4 {
-	margin: 0 0 8px;
+	margin: 0;
 	font-size: 13px;
 	font-weight: 500;
 	overflow-wrap: anywhere;
