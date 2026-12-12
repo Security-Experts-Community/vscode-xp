@@ -2,6 +2,8 @@
 	const vscode = acquireVsCodeApi();
 	const textInput = document.getElementById('event-text');
 	const fileList = document.getElementById('file-list');
+	const chooseFiles = document.getElementById('choose-files');
+	const wordWrap = document.getElementById('word-wrap');
 	const envelope = document.getElementById('envelope');
 	const envelopeOptions = document.getElementById('envelope-options');
 	const sourcePanels = {
@@ -31,12 +33,12 @@
 		Object.entries(sourcePanels).forEach(([name, panel]) => {
 			panel.hidden = source !== name;
 		});
-		document.getElementById('choose-files').hidden = isText;
-		document.getElementById('choose-files').disabled = busy;
+		chooseFiles.hidden = isText;
+		chooseFiles.disabled = busy;
 		document.getElementById('text-label').hidden = !isText;
 		document.getElementById('word-wrap-option').hidden = !isText;
 		textInput.readOnly = busy;
-		document.getElementById('word-wrap').disabled = busy;
+		wordWrap.disabled = busy;
 		envelope.hidden = !isText && evtxOnly;
 		envelope.disabled = !canRun;
 		if (envelope.hidden || envelope.disabled) {
@@ -58,7 +60,7 @@
 	}
 
 	function updateWordWrap() {
-		const enabled = document.getElementById('word-wrap').checked;
+		const enabled = wordWrap.checked;
 		textInput.wrap = enabled ? 'soft' : 'off';
 		textInput.classList.toggle('no-wrap', !enabled);
 	}
@@ -95,8 +97,8 @@
 			...(source === 'text' ? { text: textInput.value } : {})
 		});
 	});
-	document.getElementById('word-wrap').addEventListener('change', updateWordWrap);
-	document.getElementById('choose-files').addEventListener('click', () => {
+	wordWrap.addEventListener('change', updateWordWrap);
+	chooseFiles.addEventListener('click', () => {
 		vscode.postMessage({ command: 'chooseFiles' });
 	});
 
@@ -115,14 +117,11 @@
 			document.getElementById('summary').textContent = '';
 			updateControls();
 
-			const message = {
-				command: button.id === 'normalize' ? 'normalize' : 'correlate',
-				source
-			};
-			if (source === 'text') {
-				message.text = textInput.value;
-			}
-			vscode.postMessage(message);
+			vscode.postMessage({
+				command: button.id,
+				source,
+				...(source === 'text' ? { text: textInput.value } : {})
+			});
 		});
 	});
 

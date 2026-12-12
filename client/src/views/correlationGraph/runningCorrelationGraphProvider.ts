@@ -49,7 +49,8 @@ const LABELS = [
   'OpenUnmatchedButton',
   'CorrelationResultHeading',
   'OpenCorrelatedButton',
-  'WordWrapLabel'
+  'WordWrapLabel',
+  'WrapRawEvents'
 ];
 
 export class RunningCorrelationGraphProvider {
@@ -108,7 +109,6 @@ export class RunningCorrelationGraphProvider {
           ExtensionBaseUri: webview.asWebviewUri(config.getExtensionUri()),
           CspSource: webview.cspSource,
           Language: vscode.env.language,
-          WrapRawEvents: config.getMessage('View.IntegrationTests.WrapRawEventsInAnEnvelope'),
           MimeTypes: EVENT_MIME_TYPES,
           Locale: Object.fromEntries(
             LABELS.map((key) => [key, config.getMessage('View.ProcessEvents.' + key)])
@@ -265,7 +265,8 @@ export class RunningCorrelationGraphProvider {
             try {
               const resultFile = await runner.run(rootPath, rawFile, token);
               const correlated = await fs.promises.readFile(resultFile, 'utf8');
-              const events = correlated.trim()
+              const count = correlated.split(/\r?\n/).filter((line) => line.trim()).length;
+              const events = count
                 ? TestHelper.formatTestCodeAndEvents(
                     TestHelper.removeFieldsFromJsonl(
                       correlated,
@@ -280,13 +281,13 @@ export class RunningCorrelationGraphProvider {
                     )
                   )
                 : this.config.getMessage('View.ProcessEvents.NoMatches');
-              const count = correlated.split(/\r?\n/).filter((line) => line.trim()).length;
-              const resultId = path.basename(path.dirname(resultFile));
+              let resultId: string | undefined;
               if (count > 0) {
+                resultId = path.basename(path.dirname(resultFile));
                 this.resultFiles.set(resultId, resultFile);
               }
               await this.webview.postMessage({
-                resultId: count > 0 ? resultId : undefined,
+                resultId,
                 command: 'correlatedEvents',
                 root: this.config.getMessage('View.ProcessEvents.CorrelatedCount', root, count),
                 events

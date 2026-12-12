@@ -98,7 +98,7 @@ To verify local KBT setup after creating a container, follow these steps.
 1. Unpack a Linux amd64 KBT distribution on your Mac.
 2. Run the Docker setup wizard for XP tools.
 3. Choose to create a container.
-4. At the KBT selection step, select **Set the path in Settings later**. The wizard saves the Docker configuration.
+4. At the KBT selection step, select **Set the Path Later**. The wizard saves the Docker configuration.
 5. Set `xpConfig.docker.localKbtDirectory` to the unpacked distribution directory.
 6. Reload the VS Code window.
 7. Run a rule build or test. The `eXtraction and Processing` output channel shows image preparation and the operation running in Docker.
