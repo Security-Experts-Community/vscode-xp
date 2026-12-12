@@ -98,7 +98,7 @@ export class Enveloper {
   public static addEventsToEnvelope(compressedRawEvents: string[], mimeType: string): string[] {
     const envelopedEvents = [];
 
-    for (let rawEvent of compressedRawEvents) {
+    for (const rawEvent of compressedRawEvents) {
       if (rawEvent === '') {
         continue;
       }
@@ -108,16 +108,9 @@ export class Enveloper {
         continue;
       }
 
-      // Убираем пустое поле в начале при копирование из SIEM-а группы (одного) события
-      // importance = low и info добавляет пустое поле
-      // importance = medium добавляет поле medium
-      const regCorrection = /^"(?:medium)?","(.*?)"$/;
-      const regExResult = rawEvent.match(regCorrection);
-      if (regExResult && regExResult.length == 2) {
-        rawEvent = regExResult[1];
-      }
-
-      envelopedEvents.push(this.wrapRawEvent(rawEvent, mimeType));
+      // При копировании группы событий из SIEM первой колонкой идет важность.
+      const copiedEvent = rawEvent.match(/^"(?:medium)?","(.*?)"$/);
+      envelopedEvents.push(this.wrapRawEvent(copiedEvent?.[1] ?? rawEvent, mimeType));
     }
 
     return envelopedEvents;

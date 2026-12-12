@@ -6,9 +6,6 @@ import { join } from 'path';
 import { FileSystemHelper } from '../../helpers/fileSystemHelper';
 import { Log } from '../../extension';
 
-/**
- * Создаем элемент в строке состояния, который позволяет выбрать тип контента в открытой базе знаний, и позволяет его менять.
- */
 export class SetKBTVersionCommand {
   static Name = 'xpContentEditor.setKBTVersion';
 
@@ -20,7 +17,6 @@ export class SetKBTVersionCommand {
     const context = config.getContext();
     const setKBTVersionCommand = new SetKBTVersionCommand();
 
-    // Значок на статус баре для смены типа контента.
     const kbtVersionStatusBarItem = vscode.window.createStatusBarItem(
       vscode.StatusBarAlignment.Left,
       11
@@ -28,7 +24,6 @@ export class SetKBTVersionCommand {
     kbtVersionStatusBarItem.command = this.Name;
     context.subscriptions.push(kbtVersionStatusBarItem);
 
-    // Команда по смене.
     const command = vscode.commands.registerCommand(this.Name, async (kbtVersion?: string) => {
       if (kbtVersion) {
         return await setKBTVersionCommand.updateKBTVersionStatusBarItem(
@@ -86,7 +81,6 @@ export class SetKBTVersionCommand {
     await config.setKBTVersion(kbtVersion);
     Log.info(`Current KBT version: ${kbtVersion}`);
 
-    // Версия, выбранная из списка, заменяет и отдельно подложенную в kbtBaseDirectory поставку.
     await config.persistKbtPaths(kbtVersion, isExplicitlySelected);
 
     Log.debug('-= Updating LSP configuration =-');
@@ -100,7 +94,7 @@ export class SetKBTVersionCommand {
     if (fs.existsSync(propertiesFile)) {
       const kbtProperties = await FileSystemHelper.readContentFile(propertiesFile);
       if (kbtProperties) {
-        Log.info(`Choosed KBT utilities versions:\n${kbtProperties.trim()}`);
+        Log.info(`Selected KBT tool versions:\n${kbtProperties.trim()}`);
       }
     }
 

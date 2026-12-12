@@ -2,7 +2,6 @@ import { strict as assert } from 'assert';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import type { OutputChannel } from 'vscode';
 
 import { ProcessHelper } from '../../helpers/processHelper';
 import { Configuration } from '../../models/configuration';
@@ -13,7 +12,7 @@ const IMAGE_ID = 'sha256:' + 'a'.repeat(64);
 const BASE_IMAGE = 'mcr.microsoft.com/dotnet/sdk:8.0';
 const NORMALIZE = 'build-tools/normalize';
 const SIEMJ = 'extra-tools/siemj/siemj';
-const outputChannel = { append() {}, appendLine() {} } as unknown as OutputChannel;
+const outputChannel = { append() {}, appendLine() {} };
 
 suite('buildLocalKbtImage', () => {
   let directory: string;

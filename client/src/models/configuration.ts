@@ -220,17 +220,10 @@ export class Configuration {
     );
   }
 
-  /**
-   * Гибридный режим: LSP-сервер на хосте + Docker-бэкенд с инструментами XP.
-   * Выгружаем из запущенного контейнера на хост taxonomy из KBT.
-   */
   public isHostLspWithDockerBackend(): boolean {
     return this.shouldUseDockerToolRunner() && !!this.getResolvedLSPServerExecutablePath();
   }
 
-  /**
-   * Хостовый staging-каталог, куда выгружается taxonomy из контейнера для LSP на хосте.
-   */
   public getContainerLspInputsDirectory(): string {
     return path.join(this.getBaseOutputDirectoryPath(), 'lsp-inputs');
   }
@@ -691,14 +684,7 @@ export class Configuration {
     }
   }
 
-  /**
-   * Прописывает в настройках директорию с версиями KBT и директорию выбранной версии, а также
-   * найденные в ней LSP-сервер и форматтер.
-   *
-   * Если xpConfig.kbtBaseDirectory указывает на поставку вне директории с версиями, она остаётся
-   * как есть: это осознанная подмена версии, и выбор версии из списка её не затирает, пока
-   * пользователь не выберет версию явно (`selectFromVersions`).
-   */
+  // Только явный выбор версии заменяет KBT, заданный вне каталога версий.
   public async persistKbtPaths(kbtVersion: string, selectFromVersions = false): Promise<void> {
     this.isPersistingKbtPaths = true;
     try {
@@ -806,10 +792,6 @@ export class Configuration {
     }
   }
 
-  /**
-   * Прописывает в настройках найденные в KBT LSP-сервер и форматтер. На macOS в KBT нет нативных
-   * сборок, а в Docker-режиме утилиты лежат в контейнере, поэтому там пути не ищутся.
-   */
   private async persistDetectedKbtToolPaths(): Promise<void> {
     if (this.isLocalMacOS() || this.shouldUseDockerToolRunner()) {
       return;
@@ -871,18 +853,11 @@ export class Configuration {
     return normalize(first) === normalize(second);
   }
 
-  /**
-   * Запоминает текущие значения путей к KBT, чтобы отличать записи расширения от правок
-   * пользователя (см. {@link haveKbtPathSettingsChanged}).
-   */
   public rememberKbtPathSettings(): void {
     this.kbtPathSettingsSnapshot = this.getKbtPathSettingsSnapshot();
   }
 
-  /**
-   * Изменились ли пути к KBT с момента последнего {@link rememberKbtPathSettings}. События смены
-   * настроек от собственных записей расширения так отсеиваются и не предлагают перезагрузку.
-   */
+  // Запись путей самим расширением не должна вызывать предложение перезагрузить окно.
   public haveKbtPathSettingsChanged(): boolean {
     if (this.isPersistingKbtPaths) {
       return false;
@@ -924,10 +899,6 @@ export class Configuration {
     return this.CONFIGURATION_PREFIX;
   }
 
-  /**
-   * Возвращает полный идентификатор расширения вида publisher.name.
-   * @returns идентификатор расширения.
-   */
   public getExtensionId(): string {
     return this.context.extension.id;
   }

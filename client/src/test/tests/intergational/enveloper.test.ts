@@ -144,7 +144,7 @@ suite('Enveloper', () => {
 
     assert.strictEqual(actualObject.recv_ipv4, '127.0.0.1');
     assert.strictEqual(actualObject.task_id, '00000000-0000-0000-0000-000000000000');
-    assert.strictEqual(actualObject.tag, 'some_tag');
+    assert.strictEqual(actualObject.tag, 'vscode_xp');
     assert.strictEqual(actualObject.mime, 'application/x-pt-eventlog');
     assert.strictEqual(actualObject.normalized, false);
     assert.strictEqual(actualObject.input_id, '00000000-0000-0000-0000-000000000000');
@@ -167,7 +167,7 @@ suite('Enveloper', () => {
 
     assert.strictEqual(firstEvent.recv_ipv4, '127.0.0.1');
     assert.strictEqual(firstEvent.task_id, '00000000-0000-0000-0000-000000000000');
-    assert.strictEqual(firstEvent.tag, 'some_tag');
+    assert.strictEqual(firstEvent.tag, 'vscode_xp');
     assert.strictEqual(firstEvent.mime, 'application/x-pt-eventlog');
     assert.strictEqual(firstEvent.normalized, false);
     assert.strictEqual(firstEvent.input_id, '00000000-0000-0000-0000-000000000000');
@@ -181,7 +181,7 @@ suite('Enveloper', () => {
 
     assert.strictEqual(secondEvent.recv_ipv4, '127.0.0.1');
     assert.strictEqual(secondEvent.task_id, '00000000-0000-0000-0000-000000000000');
-    assert.strictEqual(secondEvent.tag, 'some_tag');
+    assert.strictEqual(secondEvent.tag, 'vscode_xp');
     assert.strictEqual(secondEvent.mime, 'application/x-pt-eventlog');
     assert.strictEqual(secondEvent.normalized, false);
     assert.strictEqual(secondEvent.input_id, '00000000-0000-0000-0000-000000000000');
@@ -202,7 +202,7 @@ suite('Enveloper', () => {
 
     assert.strictEqual(firstEvent.recv_ipv4, '127.0.0.1');
     assert.strictEqual(firstEvent.task_id, '00000000-0000-0000-0000-000000000000');
-    assert.strictEqual(firstEvent.tag, 'some_tag');
+    assert.strictEqual(firstEvent.tag, 'vscode_xp');
     assert.strictEqual(firstEvent.mime, 'text/plain');
     assert.strictEqual(firstEvent.normalized, false);
     assert.strictEqual(firstEvent.input_id, '00000000-0000-0000-0000-000000000000');
@@ -250,7 +250,7 @@ suite('Enveloper', () => {
 
     assert.strictEqual(firstEventJson.recv_ipv4, '127.0.0.1');
     assert.strictEqual(firstEventJson.task_id, '00000000-0000-0000-0000-000000000000');
-    assert.strictEqual(firstEventJson.tag, 'some_tag');
+    assert.strictEqual(firstEventJson.tag, 'vscode_xp');
     assert.strictEqual(firstEventJson.mime, 'application/x-pt-eventlog');
     assert.strictEqual(firstEventJson.normalized, false);
     assert.strictEqual(firstEventJson.input_id, '00000000-0000-0000-0000-000000000000');
@@ -262,7 +262,7 @@ suite('Enveloper', () => {
 
     assert.strictEqual(secondEventJson.recv_ipv4, '127.0.0.1');
     assert.strictEqual(secondEventJson.task_id, '00000000-0000-0000-0000-000000000000');
-    assert.strictEqual(secondEventJson.tag, 'some_tag');
+    assert.strictEqual(secondEventJson.tag, 'vscode_xp');
     assert.strictEqual(secondEventJson.mime, 'application/x-pt-eventlog');
     assert.strictEqual(secondEventJson.normalized, false);
     assert.strictEqual(secondEventJson.input_id, '00000000-0000-0000-0000-000000000000');
@@ -285,7 +285,7 @@ suite('Enveloper', () => {
 
     assert.strictEqual(actualObject.recv_ipv4, '127.0.0.1');
     assert.strictEqual(actualObject.task_id, '00000000-0000-0000-0000-000000000000');
-    assert.strictEqual(actualObject.tag, 'some_tag');
+    assert.strictEqual(actualObject.tag, 'vscode_xp');
     assert.strictEqual(actualObject.mime, 'application/x-pt-eventlog');
     assert.strictEqual(actualObject.normalized, false);
     assert.strictEqual(actualObject.input_id, '00000000-0000-0000-0000-000000000000');
@@ -312,7 +312,7 @@ suite('Enveloper', () => {
 
     assert.strictEqual(actualObject.recv_ipv4, '127.0.0.1');
     assert.strictEqual(actualObject.task_id, '00000000-0000-0000-0000-000000000000');
-    assert.strictEqual(actualObject.tag, 'some_tag');
+    assert.strictEqual(actualObject.tag, 'vscode_xp');
     assert.strictEqual(actualObject.mime, 'application/x-pt-eventlog');
     assert.strictEqual(actualObject.normalized, false);
     assert.strictEqual(actualObject.input_id, '00000000-0000-0000-0000-000000000000');
@@ -332,7 +332,7 @@ suite('Enveloper', () => {
 
     assert.strictEqual(actualObject.recv_ipv4, '127.0.0.1');
     assert.strictEqual(actualObject.task_id, '00000000-0000-0000-0000-000000000000');
-    assert.strictEqual(actualObject.tag, 'some_tag');
+    assert.strictEqual(actualObject.tag, 'vscode_xp');
     assert.strictEqual(actualObject.mime, 'application/x-pt-eventlog');
     assert.strictEqual(actualObject.normalized, false);
     assert.strictEqual(actualObject.input_id, '00000000-0000-0000-0000-000000000000');

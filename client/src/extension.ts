@@ -52,8 +52,6 @@ let siemCustomPackingTaskProvider: vscode.Disposable | undefined;
 interface LspStartupResult {
   client?: LanguageClient;
   usesKbtFormatter: boolean;
-  // Внешний LSP-сервер найден: встроенный LSP (legacy-сервер и языковые провайдеры расширения)
-  // не запускается, так как дублирует внешний и конфликтует с ним.
   builtInLspDisabled: boolean;
 }
 
@@ -170,10 +168,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
     MetainfoViewProvider.init(config);
     RunningCorrelationGraphProvider.init(config);
     TableListsEditorViewProvider.init(config);
-    const kbtVersionsDirectory = config.shouldUseDockerToolRunner()
-      ? undefined
-      : config.getKbtVersionsDirectory();
-    if (kbtVersionsDirectory && !config.shouldUseDockerToolRunner()) {
+    if (!config.shouldUseDockerToolRunner() && config.getKbtVersionsDirectory()) {
       try {
         await SetKBTVersionCommand.init(config);
       } catch (error) {
@@ -207,12 +202,9 @@ export async function activate(context: ExtensionContext): Promise<void> {
     }
 
     if (lspStartupResult.builtInLspDisabled) {
-      Log.info('Skipping built-in XP language providers because an external XPLang LSP is used.');
+      Log.info('Built-in XP language providers are disabled.');
     } else {
-      // Подпись функций.
       await XpSignatureHelpProvider.init(context);
-
-      // Автодополнение функций.
       await XpCompletionItemProvider.init(config);
       await XpEnumValuesCompletionItemProvider.init(config);
 
@@ -226,7 +218,6 @@ export async function activate(context: ExtensionContext): Promise<void> {
         )
       );
 
-      // Не очень понятно как тут сделать разумно.
       const tokenModifiers = ['declaration', 'documentation'];
       const tokenTypes = ['function', 'variable'];
       const legend = new vscode.SemanticTokensLegend(tokenTypes, tokenModifiers);
@@ -388,9 +379,6 @@ async function configureLSPClient(
             builtInLspDisabled: true
           };
         } catch (error) {
-          // Падение KBT LSP не должно ронять активацию расширения целиком: без него остаётся
-          // рабочим весь остальной функционал. Legacy LSP при этом не запускается, чтобы не
-          // подменять выбранный внешний сервер.
           vscode.window.showErrorMessage(
             config.getMessage('LSPServer.FailedToStart', error.message)
           );
@@ -400,7 +388,6 @@ async function configureLSPClient(
       }
     }
   } catch (e) {
-    // if error just use legacy server
     Log.warn(`Exception while searching XPLang LSP server: ${e.message}`);
   }
 

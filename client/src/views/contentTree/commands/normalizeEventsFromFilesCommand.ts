@@ -238,7 +238,7 @@ export class NormalizeEventsFromFilesCommand extends ViewCommand {
       ...EVENT_MIME_TYPES.map((mime) => ({
         label: mime,
         description: rawEventsDescription,
-        mime: mime
+        mime
       }))
     ];
 

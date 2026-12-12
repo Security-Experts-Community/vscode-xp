@@ -6,6 +6,7 @@ import type { OutputChannel } from 'vscode';
 
 import { ProcessHelper } from '../helpers/processHelper';
 import { Configuration } from '../models/configuration';
+import { isWithinHostPath } from './hostStoragePaths';
 import {
   DEFAULT_CONTAINER_KBT_BASE_DIRECTORY,
   getContainerToolRelativePath,
@@ -20,7 +21,7 @@ const KBT_ENTRY_POINTS = [
 export async function buildLocalKbtImage(
   sourceDirectory: string,
   baseImage: string,
-  outputChannel: OutputChannel
+  outputChannel: Pick<OutputChannel, 'append' | 'appendLine'>
 ): Promise<string> {
   if (!path.isAbsolute(sourceDirectory)) {
     throw localImageError('InvalidDirectory', sourceDirectory);
@@ -37,7 +38,7 @@ export async function buildLocalKbtImage(
   const validEntryPoints: string[] = [];
   for (const tool of KBT_ENTRY_POINTS) {
     const file = await fs.realpath(path.join(root, tool)).catch(() => undefined);
-    if (file && isWithinDirectory(root, file) && (await isLinuxExecutable(file))) {
+    if (file && isWithinHostPath(file, root) && (await isLinuxExecutable(file))) {
       validEntryPoints.push(tool);
     }
   }
@@ -67,10 +68,10 @@ export async function buildLocalKbtImage(
             const link = await fs.readlink(entry);
             if (
               !path.isAbsolute(link) &&
-              isWithinDirectory(root, path.resolve(path.dirname(entry), link))
+              isWithinHostPath(path.resolve(path.dirname(entry), link), root)
             ) {
               const target = await fs.realpath(entry).catch(() => undefined);
-              if (target && isWithinDirectory(root, target)) {
+              if (target && isWithinHostPath(target, root)) {
                 return true;
               }
             }
@@ -142,7 +143,10 @@ export async function buildLocalKbtImage(
   }
 }
 
-async function runDocker(args: string[], outputChannel: OutputChannel): Promise<string> {
+async function runDocker(
+  args: string[],
+  outputChannel: Pick<OutputChannel, 'append'>
+): Promise<string> {
   const result = await ProcessHelper.execute('docker', args, {
     checkCommandBeforeExecution: true,
     outputChannel
@@ -154,11 +158,6 @@ async function runDocker(args: string[], outputChannel: OutputChannel): Promise<
     throw localImageError('BuildFailed', output);
   }
   return output;
-}
-
-function isWithinDirectory(directory: string, entry: string): boolean {
-  const relative = path.relative(directory, entry);
-  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
 async function isLinuxExecutable(file: string): Promise<boolean> {

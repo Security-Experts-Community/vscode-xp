@@ -60,27 +60,15 @@ export class TestHelper {
     return /expect\s*(not|0)\s*{/gm.test(testCode);
   }
 
-  public static removeKeys(object: any, removedKeys: string[]): any {
-    const objectCopy = Object.assign({}, object);
-    const objectKeys = Object.keys(object);
-    for (const objectKey of objectKeys) {
-      if (removedKeys.includes(objectKey)) {
-        delete objectCopy[objectKey];
-      }
-    }
-
-    return objectCopy;
-  }
-
-  /**
-   * Удаляет поля, имя которых оканчивается на один из суффиксов, например `.process.system_id`
-   * у `subject.process.system_id` и `object.process.system_id`.
-   */
-  public static removeKeysBySuffix(object: any, removedSuffixes: string[]): any {
-    const objectCopy = Object.assign({}, object);
-    for (const objectKey of Object.keys(object)) {
-      if (removedSuffixes.some((suffix) => objectKey.endsWith(suffix))) {
-        delete objectCopy[objectKey];
+  public static removeKeys(
+    object: Record<string, unknown>,
+    removedKeys: string[],
+    suffix?: string
+  ): Record<string, unknown> {
+    const objectCopy = { ...object };
+    for (const key of Object.keys(object)) {
+      if (removedKeys.includes(key) || (suffix && key.endsWith(suffix))) {
+        delete objectCopy[key];
       }
     }
 
@@ -324,37 +312,40 @@ export class TestHelper {
   public static cleanSortFormatExpectedEventTestCode(expectedEvent: string): string {
     try {
       let object = JSON.parse(expectedEvent);
-      object = TestHelper.removeKeys(object, [
-        'body', // Встречается в нормализованных (обогащенных) событиях
+      object = TestHelper.removeKeys(
+        object,
+        [
+          'body', // Встречается в нормализованных (обогащенных) событиях
 
-        '_subjects',
-        '_objects',
-        '_rule',
+          '_subjects',
+          '_objects',
+          '_rule',
 
-        'time',
+          'time',
 
-        'taxonomy_version',
-        'generator.version',
-        'generator.type',
+          'taxonomy_version',
+          'generator.version',
+          'generator.type',
 
-        'count', // Количество агрегированных инцидентов
+          'count', // Количество агрегированных инцидентов
 
-        'uuid',
-        'incident.name',
+          'uuid',
+          'incident.name',
 
-        'primary_siem_app_id',
-        'siem_id',
-        'origin_app_id',
+          'primary_siem_app_id',
+          'siem_id',
+          'origin_app_id',
 
-        'normalized',
-        'labels',
+          'normalized',
+          'labels',
 
-        'subevents',
-        'subevents.time',
+          'subevents',
+          'subevents.time',
 
-        TestHelper.APPLIED_ENRICHMENT_RULES_FIELD
-      ]);
-      object = TestHelper.removeKeysBySuffix(object, TestHelper.TECHNICAL_FIELD_SUFFIXES);
+          TestHelper.APPLIED_ENRICHMENT_RULES_FIELD
+        ],
+        TestHelper.PROCESS_SYSTEM_ID_SUFFIX
+      );
       object = JsHelper.sortObjectKeys(object);
       return JsHelper.formatJsonObject(object);
     } catch (error) {
@@ -510,20 +501,23 @@ export class TestHelper {
     }
 
     let object = JSON.parse(formattedTestCode);
-    object = TestHelper.removeKeys(object, [
-      'generator.version',
-      'uuid',
-      'siem_id',
-      'labels',
+    object = TestHelper.removeKeys(
+      object,
+      [
+        'generator.version',
+        'uuid',
+        'siem_id',
+        'labels',
 
-      '_rule',
-      '_subjects',
-      '_objects',
+        '_rule',
+        '_subjects',
+        '_objects',
 
-      'subevents',
-      'subevents.time'
-    ]);
-    object = TestHelper.removeKeysBySuffix(object, TestHelper.TECHNICAL_FIELD_SUFFIXES);
+        'subevents',
+        'subevents.time'
+      ],
+      TestHelper.PROCESS_SYSTEM_ID_SUFFIX
+    );
     object = JsHelper.sortObjectKeys(object);
     return JsHelper.formatJsonObject(object);
   }
@@ -1120,7 +1114,7 @@ export class TestHelper {
 
   public static APPLIED_ENRICHMENT_RULES_FIELD = '_applied_enrichment_rules';
   // Идентификатор процесса в системе-источнике меняется от прогона к прогону.
-  public static TECHNICAL_FIELD_SUFFIXES = ['.process.system_id'];
+  private static readonly PROCESS_SYSTEM_ID_SUFFIX = '.process.system_id';
 
   private static CORRELATION_NAME_COMPARE_REGEX = /correlation_name\s*==\s*"(\w+)"/gm;
   private static LOWER_CORRELATION_NAME_COMPARE_REGEX =
