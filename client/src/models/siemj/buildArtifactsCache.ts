@@ -110,13 +110,15 @@ export class BuildArtifactsCache {
     return this.staleTypes.size > 0;
   }
 
-  /**
-   * Удаляет устаревшие артефакты перед сборкой, чтобы после запуска siemj по наличию файла
-   * можно было понять, что компонент собрался.
-   */
   public async removeStaleArtifacts(): Promise<void> {
+    const schema = this.config.getSchemaFullPath(path.basename(this.contentRootPath));
     for (const type of this.staleTypes) {
       for (const artifactPath of this.getArtifactPaths(type)) {
+        // LSP читает схему во время сборки. mktables перезапишет её сам.
+        // Без нового correlation_defaults.json схема не попадёт в кеш.
+        if (artifactPath === schema) {
+          continue;
+        }
         await fs.promises.rm(artifactPath, { recursive: true, force: true });
       }
       delete this.manifest.entries[type];

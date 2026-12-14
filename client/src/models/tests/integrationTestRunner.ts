@@ -6,13 +6,14 @@ import { SiemjConfigHelper } from '../siemj/siemjConfigHelper';
 import { SiemjExecutionResult } from '../siemj/siemJOutputParser';
 
 import { Configuration } from '../configuration';
+import { Aggregation } from '../content/aggregation';
 import { RuleBaseItem } from '../content/ruleBaseItem';
 import { TestStatus } from './testStatus';
 import { AbstractSiemjConfBuilder } from '../siemj/siemjConfigBuilder';
 import { XpException } from '../xpException';
-import { SiemjManager } from '../siemj/siemjManager';
+import { GetSIEMJVersion, SIEMJVersion, SiemjManager } from '../siemj/siemjManager';
 import { OperationCanceledException } from '../operationCanceledException';
-import { FileSystemHelper } from '../../helpers/fileSystemHelper';
+import { isWithinHostPath } from '../../tools/hostStoragePaths';
 import { RegExpHelper } from '../../helpers/regExpHelper';
 import { BuildArtifactsCache, BuildArtifactType } from '../siemj/buildArtifactsCache';
 import { Log } from '../../extension';
@@ -29,19 +30,61 @@ export class IntegrationTestRunnerOptions {
   tmpFilesPath?: string;
   currPackagePath?: string;
   dependentCorrelations: string[] = [];
-  correlationCompilation: CompilationType = CompilationType.Auto;
+  correlationCompilation: CompilationType = CompilationType.DontCompile;
   cancellationToken?: vscode.CancellationToken;
+
   public union(right: IntegrationTestRunnerOptions): IntegrationTestRunnerOptions {
-    for (const rdc of right.dependentCorrelations) {
-      if (!this.dependentCorrelations.includes(rdc)) {
-        this.dependentCorrelations.push(rdc);
-      }
+    if (
+      this.correlationCompilation === CompilationType.AllPackages ||
+      right.correlationCompilation === CompilationType.DontCompile
+    ) {
+      return this;
+    }
+    if (right.correlationCompilation === CompilationType.AllPackages) {
+      this.correlationCompilation = CompilationType.AllPackages;
+      return this;
     }
 
-    this.currPackagePath = right.currPackagePath;
-    this.correlationCompilation = right.correlationCompilation;
-
+    // В одной проверке могут быть и отдельные корреляции, и несколько целых пакетов.
+    for (const options of [this, right]) {
+      if (options.correlationCompilation === CompilationType.CurrentPackage) {
+        this.dependentCorrelations.push(options.currPackagePath);
+      }
+    }
+    this.dependentCorrelations.push(...right.dependentCorrelations);
+    this.correlationCompilation = CompilationType.Auto;
     return this;
+  }
+
+  public getCorrelationSources(root: string, rule?: RuleBaseItem): string[] | undefined {
+    switch (this.correlationCompilation) {
+      case CompilationType.DontCompile:
+        return undefined;
+      case CompilationType.AllPackages:
+        return [root];
+      case CompilationType.CurrentRule:
+        if (rule) {
+          return [rule.getDirectoryPath()];
+        }
+        break;
+      case CompilationType.CurrentPackage:
+      case CompilationType.Auto: {
+        const sources = new Set(this.dependentCorrelations);
+        if (this.correlationCompilation === CompilationType.CurrentPackage) {
+          sources.add(this.currPackagePath);
+        }
+        const directories = [...sources];
+        if (!directories.length || directories.some((dir) => !dir)) {
+          break;
+        }
+        // Правила из выбранного целиком пакета уже войдут в его граф.
+        const packages = directories.filter((dir) => path.dirname(dir) === root);
+        return directories.filter(
+          (dir) => !packages.some((pkg) => dir !== pkg && isWithinHostPath(dir, pkg))
+        );
+      }
+    }
+    throw new XpException('Опции запуска интеграционных тестов неконсистентны');
   }
 }
 
@@ -53,12 +96,19 @@ export class IntegrationTestRunner {
     private configBuilder: AbstractSiemjConfBuilder
   ) {}
 
+  private checkTestTool(): void {
+    if (GetSIEMJVersion(this.config) === SIEMJVersion.Second) {
+      this.config.getEvtTestsFullPath();
+    } else {
+      this.config.getSiemkbTestsPath();
+    }
+  }
+
   public async compileArtifacts(
     options: IntegrationTestRunnerOptions
   ): Promise<SiemjExecutionResult> {
     this.options = options;
-    // Проверяем наличие нужных утилит.
-    this.config.getSiemkbTestsPath();
+    this.checkTestTool();
 
     await SiemjConfigHelper.clearArtifacts(this.config, { keepTablesDb: true });
 
@@ -72,43 +122,10 @@ export class IntegrationTestRunner {
     const siemjManager = new SiemjManager(this.config, this.options.cancellationToken);
     this.configBuilder = siemjManager.getConfigBuilder(contentRoot);
 
-    // Параметры сборки графа корреляций в зависимости от опций.
-    let correlationsSrc: string[] | undefined;
-    switch (options.correlationCompilation) {
-      case CompilationType.CurrentPackage: {
-        // Надо собрать весь пакет, но у нас могут быть внешние зависимости.
-        // Исключаем точечные зависимости из пакета, оставляя внешние.
-        correlationsSrc = options.dependentCorrelations.filter(
-          (depCorrPath) => !depCorrPath.startsWith(options.currPackagePath)
-        );
-        correlationsSrc.push(options.currPackagePath);
-        break;
-      }
-      case CompilationType.AllPackages: {
-        correlationsSrc = [contentRoot];
-        break;
-      }
-      case CompilationType.Auto: {
-        const dependentCorrelations = options.dependentCorrelations;
-        if (dependentCorrelations.length === 0) {
-          throw new XpException('Опции запуска интеграционных тестов неконсистентны');
-        }
-
-        correlationsSrc = options.dependentCorrelations;
-        break;
-      }
-      case CompilationType.DontCompile: {
-        // Если мы не собираем граф корреляции, то нужно создать пустой json-файл, чтобы siemj не ругался.
-        const corrGraphFilePath = this.config.getCorrelationsGraphFilePath(rootFolder);
-        await FileSystemHelper.writeContentFile(corrGraphFilePath, '{}');
-        break;
-      }
-      default: {
-        throw new XpException('Опции запуска интеграционных тестов неконсистентны');
-      }
-    }
-
-    const buildCache = await this.addArtifactsBuilding(contentRoot, correlationsSrc);
+    const buildCache = await this.addArtifactsBuilding(
+      contentRoot,
+      options.getCorrelationSources(contentRoot)
+    );
     if (!buildCache.hasArtifactsToBuild()) {
       Log.info('All graphs and table lists are up to date, building is skipped');
       const upToDateResult = new SiemjExecutionResult();
@@ -128,13 +145,18 @@ export class IntegrationTestRunner {
     const outputParser = this.configBuilder.getOutputParser();
 
     const siemjResult = await outputParser.parse(siemjExecutionResult.output);
+    if (siemjResult.statusMessage || siemjExecutionResult.exitCode) {
+      this.config.resetDiagnostics(siemjResult.fileDiagnostics);
+      throw new XpException(
+        siemjResult.statusMessage || this.config.getMessage('Error.CommonBuilding')
+      );
+    }
     await buildCache.commit(siemjResult);
     return siemjResult;
   }
 
   public async run(rule: RuleBaseItem): Promise<SiemjExecutionResult> {
-    // Проверяем наличие нужных утилит.
-    this.config.getSiemkbTestsPath();
+    this.checkTestTool();
 
     const integrationTests = rule.getIntegrationTests();
     integrationTests.forEach((it) => it.setStatus(TestStatus.Unknown));
@@ -169,7 +191,12 @@ export class IntegrationTestRunner {
 
     const siemjManager = new SiemjManager(this.config, this.options.cancellationToken);
     this.configBuilder = siemjManager.getConfigBuilder(rootPath);
-    this.configBuilder.addTestsRun(rule.getDirectoryPath(), this.options.tmpFilesPath);
+    this.configBuilder.addTestsRun(rule.getDirectoryPath(), {
+      tmpFilesPath: this.options.tmpFilesPath,
+      includeCorrelation:
+        !(rule instanceof Aggregation) &&
+        this.options.correlationCompilation !== CompilationType.DontCompile
+    });
 
     const siemjConfContent = this.configBuilder.build();
     if (!siemjConfContent) {
@@ -222,10 +249,9 @@ export class IntegrationTestRunner {
 
   public async runOnce(
     rule: RuleBaseItem,
-    options?: IntegrationTestRunnerOptions
+    options: IntegrationTestRunnerOptions
   ): Promise<SiemjExecutionResult> {
-    // Проверяем наличие нужных утилит.
-    this.config.getSiemkbTestsPath();
+    this.checkTestTool();
 
     const integrationTests = rule.getIntegrationTests();
     integrationTests.forEach((it) => it.setStatus(TestStatus.Unknown));
@@ -262,45 +288,13 @@ export class IntegrationTestRunner {
       await fs.promises.mkdir(outputDirPath, { recursive: true });
     }
 
-    // Параметры сборки графа корреляций в зависимости от опций.
-    let correlationsSrc: string[] | undefined;
-    switch (options.correlationCompilation) {
-      case CompilationType.CurrentRule: {
-        correlationsSrc = [rule.getDirectoryPath()];
-        break;
-      }
-      case CompilationType.CurrentPackage: {
-        correlationsSrc = [rule.getPackagePath(this.config)];
-        break;
-      }
-      case CompilationType.AllPackages: {
-        correlationsSrc = [rootPath];
-        break;
-      }
-      case CompilationType.Auto: {
-        const dependentCorrelations = options.dependentCorrelations;
-        if (dependentCorrelations.length === 0) {
-          throw new XpException('Опции запуска интеграционных тестов неконсистентны');
-        }
-
-        correlationsSrc = options.dependentCorrelations;
-        break;
-      }
-      case CompilationType.DontCompile: {
-        // Если мы не собираем граф корреляции, то нужно создать пустой json-файл, чтобы siemj не ругался.
-        const corrGraphFilePath = this.config.getCorrelationsGraphFilePath(rootFolder);
-        await FileSystemHelper.writeContentFile(corrGraphFilePath, '{}');
-        break;
-      }
-      default: {
-        throw new XpException('Опции запуска интеграционных тестов неконсистентны');
-      }
-    }
-
+    const correlationsSrc = options.getCorrelationSources(rootPath, rule);
     const buildCache = await this.addArtifactsBuilding(rootPath, correlationsSrc);
 
-    // Получаем путь к директории с результатами теста.
-    this.configBuilder.addTestsRun(rule.getDirectoryPath(), options.tmpFilesPath);
+    this.configBuilder.addTestsRun(rule.getDirectoryPath(), {
+      tmpFilesPath: options.tmpFilesPath,
+      includeCorrelation: !!correlationsSrc
+    });
     const siemjConfContent = this.configBuilder.build();
     if (!siemjConfContent) {
       throw new XpException(this.config.getMessage('CouldNotGenerateSiemjConf'));

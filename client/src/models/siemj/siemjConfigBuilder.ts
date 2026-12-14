@@ -3,6 +3,7 @@ import * as path from 'path';
 
 import { Configuration } from '../configuration';
 import { FileSystemHelper } from '../../helpers/fileSystemHelper';
+import { isWithinHostPath } from '../../tools/hostStoragePaths';
 import { Log } from '../../extension';
 import { XpException } from '../xpException';
 import { EventMimeType } from '../../helpers/testHelper';
@@ -12,6 +13,11 @@ import { GetNormalizedSIEMJVersion, SIEMJVersion } from './siemjManager';
 export class LocalizationsBuildingOptions {
   rulesSrcPath?: string;
   force = true;
+}
+
+interface TestsRunOptions {
+  tmpFilesPath?: string;
+  includeCorrelation: boolean;
 }
 
 export abstract class AbstractSiemjConfBuilder {
@@ -268,15 +274,15 @@ out=${output}`;
     this.scenarios.push('run-enrich');
   }
 
-  // will have it's own implementation for different SIEMJ versions
+  abstract addTestsRun(testsRuleFullPath: string, options: TestsRunOptions): void;
 
-  /**
-   * Добавляет выполнение всех тестов из заданной директории.
-   * @param testsRuleFullPath директория из которой запускаются тесты.
-   * @param keepTmpFiles флаг сохранения временных файлов
-   * @returns путь к директории с временными файлами.
-   */
-  abstract addTestsRun(testsRuleFullPath: string, tmpFilesPath?: string): void;
+  protected getTestsTempDirectory(tmpFilesPath?: string): string {
+    // Утилита очищает temp перед запуском. Там не должно быть графов и схемы для LSP.
+    if (!tmpFilesPath || isWithinHostPath(this.outputFolder, tmpFilesPath)) {
+      return this.config.getRandTmpSubDirectoryPath(this.contentRootFolder);
+    }
+    return tmpFilesPath;
+  }
 
   public addCorrelateEnrichedEvents(): void {
     const corrules = path.join('${output_folder}', this.config.getCorrelationsGraphFileName());
@@ -449,14 +455,13 @@ out=${output}`;
     this.scenarios.push('make-tables-db');
   }
 
-  public addTestsRun(testsRuleFullPath: string, tmpFilesPath?: string): void {
+  public addTestsRun(testsRuleFullPath: string, options: TestsRunOptions): void {
     if (!FileSystemHelper.isValidPath(testsRuleFullPath)) {
       throw new XpException(this.config.getMessage('Error.InvalidPath', testsRuleFullPath));
     }
 
     const formulas = path.join('${output_folder}', this.config.getNormalizationsGraphFileName());
     const enrules = path.join('${output_folder}', this.config.getEnrichmentsGraphFileName());
-    const corrules = path.join('${output_folder}', this.config.getCorrelationsGraphFileName());
     const argrules = path.join('${output_folder}', this.config.getAggregationGraphFileName());
 
     const table_list_defaults = path.join(
@@ -471,16 +476,17 @@ type=TEST_RULES
 cr_timeout=${crTimeout}
 formulas=${formulas}
 enrules=${enrules}
-corrules=${corrules}
 aggrules=${argrules}
 table_list_defaults=${table_list_defaults}
-rules_src=${testsRuleFullPath}`;
+rules_src=${testsRuleFullPath}
+temp=${this.getTestsTempDirectory(options.tmpFilesPath)}`;
 
-    // Добавляем директорию для получения временных файлов, после тестов.
-    if (tmpFilesPath) {
-      rulesTestsSection += `
-temp=${tmpFilesPath}
-keep_temp_files=yes`;
+    if (options.includeCorrelation) {
+      rulesTestsSection += `\ncorrules=${path.join('${output_folder}', this.config.getCorrelationsGraphFileName())}`;
+    }
+
+    if (options.tmpFilesPath) {
+      rulesTestsSection += '\nkeep_temp_files=yes';
     }
 
     this.siemjConfigSection += rulesTestsSection;
@@ -579,76 +585,49 @@ out=${output}
     this.scenarios.push('make-tables-db-fill');
   }
 
-  public addTestsRun(testsRuleFullPath: string, tmpFilesPath?: string): void {
+  public addTestsRun(testsRuleFullPath: string, options: TestsRunOptions): void {
     if (!FileSystemHelper.isValidPath(testsRuleFullPath)) {
       throw new XpException(this.config.getMessage('Error.InvalidPath', testsRuleFullPath));
     }
 
-    const formulas = path.join(this.outputFolder, this.config.getNormalizationsGraphFileName());
-    const enrules = path.join(this.outputFolder, this.config.getEnrichmentsGraphFileName());
-    const corrules = path.join(this.outputFolder, this.config.getCorrelationsGraphFileName());
-    const argrules = path.join(this.outputFolder, this.config.getAggregationGraphFileName());
-    const table_list_defaults = path.join(
-      this.outputFolder,
-      this.config.getCorrelationDefaultsFileName()
-    );
-    const table_list_schema = path.join(this.outputFolder, this.config.getSchemaFileName());
+    const config = this.config;
+    const outputPath = (name: string) =>
+      config.mapPathForExecution(path.join(this.outputFolder, name));
+    const pipeline = {
+      graphs: {
+        normalization: outputPath(config.getNormalizationsGraphFileName()),
+        correlation: options.includeCorrelation
+          ? outputPath(config.getCorrelationsGraphFileName())
+          : undefined,
+        aggregation: outputPath(config.getAggregationGraphFileName()),
+        enrichment: outputPath(config.getEnrichmentsGraphFileName())
+      },
+      fields: {
+        'exclude-non-taxonomy-fields': true,
+        exclude: ['body'],
+        include: ['_dropped', '_applied_enrichment_rules'],
+        'filter-expect-events': ['correlation_name', 'aggregation_name']
+      },
+      root: config.mapPathForExecution(testsRuleFullPath),
+      'rules-filters': config.mapPathForExecution(
+        config.getRulesDirFiltersByContentRoot(this.contentRootPath)
+      ),
+      'fpta-defaults': outputPath(config.getCorrelationDefaultsFileName()),
+      taxonomy: config.mapPathForExecution(config.getTaxonomyFullPath()),
+      schema: outputPath(config.getSchemaFileName()),
+      appendix: config.mapPathForExecution(config.getAppendixFullPath())
+    };
 
-    const test_pipeline_config_path = path.join(
-      '${output_folder}',
-      this.config.getTestPipelineConfigName()
-    );
-    const test_pipeline_config = `{
-  "graphs": {
-    "normalization": ${JSON.stringify(this.config.mapPathForExecution(formulas))},
-    "correlation": ${JSON.stringify(this.config.mapPathForExecution(corrules))},
-    "aggregation": ${JSON.stringify(this.config.mapPathForExecution(argrules))},
-    "enrichment": ${JSON.stringify(this.config.mapPathForExecution(enrules))}
-  },
-  "fields": {
-    "exclude-non-taxonomy-fields": true,
-    "exclude": [
-      "body"
-    ],
-    "include": [
-      "_dropped",
-      "_applied_enrichment_rules"
-    ],
-    "filter-expect-events": [
-      "correlation_name",
-      "aggregation_name"
-    ]
-  },
-  "root": ${JSON.stringify(this.config.mapPathForExecution(testsRuleFullPath))},
-  "rules-filters": ${JSON.stringify(this.config.mapPathForExecution(this.config.getRulesDirFiltersByContentRoot(this.contentRootPath)))},
-  "fpta-defaults": ${JSON.stringify(this.config.mapPathForExecution(table_list_defaults))},
-  "taxonomy": ${JSON.stringify(this.config.mapPathForExecution(this.config.getTaxonomyFullPath()))},
-  "schema": ${JSON.stringify(this.config.mapPathForExecution(table_list_schema))},
-  "appendix": ${JSON.stringify(this.config.mapPathForExecution(this.config.getAppendixFullPath()))}
-} 
-    `;
+    const configName = config.getTestPipelineConfigName();
+    fs.mkdirSync(this.outputFolder, { recursive: true });
+    fs.writeFileSync(path.join(this.outputFolder, configName), JSON.stringify(pipeline, null, 2));
 
-    // Проверяем, что директория для записи файла существует
-    const testConfigPath = path.join(this.outputFolder, this.config.getTestPipelineConfigName());
-    if (!fs.existsSync(this.outputFolder)) {
-      fs.mkdirSync(this.outputFolder, { recursive: true });
-    }
-    // Сохраняем конфигурационный файл для siemj.
-    fs.writeFileSync(testConfigPath, test_pipeline_config);
-
-    let rulesTestsSection = `
+    this.siemjConfigSection += `
 [evt-tests-local]
 type=TEST_PIPELINE
-test_pipeline_config=${test_pipeline_config_path}
-test_pipeline_local = yes`;
-
-    // Добавляем директорию для получения временных файлов, после тестов.
-    if (tmpFilesPath) {
-      rulesTestsSection += `
-temp=${tmpFilesPath}`;
-    }
-
-    this.siemjConfigSection += rulesTestsSection;
+test_pipeline_config=${path.join('${output_folder}', configName)}
+test_pipeline_local = yes
+temp=${this.getTestsTempDirectory(options.tmpFilesPath)}`;
     this.scenarios.push('evt-tests-local');
   }
 }
