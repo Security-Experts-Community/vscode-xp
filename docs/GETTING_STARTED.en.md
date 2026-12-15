@@ -24,7 +24,8 @@ If you collect events from Windows logs, you can convert them to the desired for
 Validation of displayed rules (testing of code and localizations, correctness of the rule structure):
 ![Validation of rules](./en_gif/content_validation.gif)
 
-If you want to correlate EVTX files using selected content:
+Use [Event Processing](../README.en.md#event-processing) to normalize or correlate EVTX logs on the **Files** tab. The example below shows the separate **Correlate Events from Files** command available in the Command Palette.
+
 ![Correlation of EVTX files](./ru_gif/evtx_correlator.gif)
 
 You can create a table list in a very simple way:
