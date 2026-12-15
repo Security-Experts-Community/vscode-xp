@@ -43,6 +43,7 @@ import { Log } from '../../extension';
 import { GetSIEMJVersion } from '../../models/siemj/siemjManager';
 import { ContentTreeFileOperations } from './contentTreeFileOperations';
 import { ContentTreeDragAndDropController } from './contentTreeDragAndDropController';
+import { ContentTreeGitDecorations } from './contentTreeGitDecorations';
 
 export class ContentTreeProvider implements vscode.TreeDataProvider<ContentTreeBaseItem> {
   static async init(config: Configuration, knowledgebaseDirectoryPath: string): Promise<void> {
@@ -61,6 +62,9 @@ export class ContentTreeProvider implements vscode.TreeDataProvider<ContentTreeB
       dragAndDropController: new ContentTreeDragAndDropController(config, onItemsChanged)
     });
     context.subscriptions.push(contentTree);
+    if (knowledgebaseDirectoryPath) {
+      ContentTreeGitDecorations.register(context, knowledgebaseDirectoryPath);
+    }
 
     // Отслеживание изменений в базе знаний для обновления дерева и сброса кеша правил.
     contentTreeProvider.watchKnowledgebase(context);
@@ -563,11 +567,12 @@ export class ContentTreeProvider implements vscode.TreeDataProvider<ContentTreeB
   }
 
   getTreeItem(element: ContentTreeBaseItem): vscode.TreeItem {
-    // Идентификатор сохраняет раскрытые узлы и выделение при обновлении дерева,
-    // а путь позволяет теме иконок и git-у оформлять элементы как в стандартном проводнике.
-    const directoryPath = element.getDirectoryPath();
+    // Идентификатор сохраняет раскрытые узлы и выделение при обновлении дерева.
+    const directoryPath = this.itemDirectories.get(element) ?? element.getDirectoryPath();
     element.id = directoryPath;
-    element.resourceUri = vscode.Uri.file(directoryPath);
+    element.resourceUri = element.isFolder()
+      ? vscode.Uri.file(directoryPath)
+      : ContentTreeGitDecorations.ruleUri(directoryPath);
     return element;
   }
 
@@ -630,7 +635,11 @@ export class ContentTreeProvider implements vscode.TreeDataProvider<ContentTreeB
       return cachedItem;
     }
 
-    const item = this.createItem(directoryPath);
+    const item = this.createItem(directoryPath).then((element) => {
+      // The rule name can come from its source and differ from its directory name.
+      this.itemDirectories.set(element, directoryPath);
+      return element;
+    });
     this.itemsCache.set(directoryPath, item);
     item.catch(() => {
       if (this.itemsCache.get(directoryPath) === item) {
@@ -872,6 +881,7 @@ export class ContentTreeProvider implements vscode.TreeDataProvider<ContentTreeB
   }
 
   private itemsCache = new Map<string, Promise<ContentTreeBaseItem>>();
+  private itemDirectories = new WeakMap<ContentTreeBaseItem, string>();
   private pendingChangedPaths = new Set<string>();
   private pendingStructureChange = false;
   private pendingChangesTimer: NodeJS.Timeout;
