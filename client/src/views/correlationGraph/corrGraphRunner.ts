@@ -2,9 +2,7 @@ import * as fs from 'fs';
 import type { CancellationToken } from 'vscode';
 import * as path from 'path';
 
-import { FileSystemHelper } from '../../helpers/fileSystemHelper';
 import { Configuration } from '../../models/configuration';
-import { OperationCanceledException } from '../../models/operationCanceledException';
 import { XpException } from '../../models/xpException';
 import { SiemjManager } from '../../models/siemj/siemjManager';
 
@@ -26,64 +24,46 @@ export class CorrGraphRunner {
 
     const rootPath = this.config.getRootByPath(correlationsFullPath);
 
-    // В зависимости от типа контента получаем нужную выходную директорию.
-    const rootFolder = path.basename(rootPath);
-    const outputFolder = this.config.getOutputDirectoryPath(rootFolder);
-
-    if (!fs.existsSync(outputFolder)) {
-      await fs.promises.mkdir(outputFolder, { recursive: true });
-    }
-
     const siemjManager = new SiemjManager(this.config, token);
     const configBuilder = siemjManager.getConfigBuilder(rootPath);
-    configBuilder.addNormalizationsGraphBuilding(false);
-    configBuilder.addTablesSchemaBuilding();
-    configBuilder.addTablesDbBuilding();
-    configBuilder.addCorrelationsGraphBuilding();
-    configBuilder.addEnrichmentsGraphBuilding();
+    const resultDirPath = this.config.getResultDirectoryPath('correlation');
+    let keepResults = false;
+    try {
+      await fs.promises.mkdir(resultDirPath, { recursive: true });
+      const cache = await siemjManager.prepareNormalization(configBuilder);
+      configBuilder.addTablesSchemaBuilding();
+      configBuilder.addTablesDbBuilding();
+      configBuilder.addCorrelationsGraphBuilding();
+      configBuilder.addEnrichmentsGraphBuilding();
 
-    configBuilder.addEventsNormalization({ rawEventsFilePath: rawEventsFilePath });
-    configBuilder.addEventsEnrichment();
-    configBuilder.addCorrelateEnrichedEvents();
+      configBuilder.addEventsNormalization({ rawEventsFilePath: rawEventsFilePath });
+      configBuilder.addEventsEnrichment();
+      configBuilder.addCorrelateEnrichedEvents();
 
-    const siemjConfContent = configBuilder.build();
+      const execution = await siemjManager.executeSiemjConfig(configBuilder, cache);
+      if (execution.exitCode !== 0) {
+        throw new XpException(
+          this.config.getMessage('View.ProcessEvents.CorrelationFailed', path.basename(rootPath))
+        );
+      }
 
-    const randTmpDir = this.config.getRandTmpSubDirectoryPath(rootFolder);
-    await fs.promises.mkdir(randTmpDir, { recursive: true });
-
-    // Сохраняем конфигурационный файл для siemj.
-    const siemjConfigPath = path.join(randTmpDir, Configuration.SIEMJ_CONFIG_FILENAME);
-    await FileSystemHelper.writeContentFile(siemjConfigPath, siemjConfContent);
-
-    // Без удаления базы возникали странные ошибки filler-а, но это не точно.
-    const ftpaDbPath = this.config.getFptaDbFilePath(rootFolder);
-    await fs.promises.rm(ftpaDbPath, { recursive: true, force: true });
-
-    // Удаляем коррелированные события, если такие были.
-    const corrEventFilePath = this.config.getCorrelatedEventsFilePath(rootFolder);
-    if (fs.existsSync(corrEventFilePath)) {
-      await fs.promises.unlink(corrEventFilePath);
-    }
-
-    const execution = await siemjManager.executeSiemjConfig(correlationsFullPath, siemjConfContent);
-    if (execution.isInterrupted) {
-      throw new OperationCanceledException(this.config.getMessage('OperationWasAbortedByUser'));
-    }
-    if (execution.exitCode !== 0) {
-      throw new XpException(
-        this.config.getMessage('View.ProcessEvents.CorrelationFailed', rootFolder)
+      const corrEventFilePath = path.join(
+        configBuilder.outputFolder,
+        this.config.getCorrelatedEventsFileName()
       );
-    }
+      if (!fs.existsSync(corrEventFilePath)) {
+        throw new XpException(
+          'Корреляционные события не получены. [Смотри Output](command:xp.commonCommands.showOutputChannel)'
+        );
+      }
 
-    if (!fs.existsSync(corrEventFilePath)) {
-      throw new XpException(
-        'Корреляционные события не получены. [Смотри Output](command:xp.commonCommands.showOutputChannel)'
-      );
+      const resultFile = path.join(resultDirPath, this.config.getCorrelatedEventsFileName());
+      await fs.promises.rename(corrEventFilePath, resultFile);
+      keepResults = true;
+      return resultFile;
+    } finally {
+      if (!keepResults) await fs.promises.rm(resultDirPath, { recursive: true, force: true });
+      await configBuilder.dispose();
     }
-
-    const resultFile = path.join(randTmpDir, this.config.getCorrelatedEventsFileName());
-    await fs.promises.copyFile(corrEventFilePath, resultFile);
-    await fs.promises.unlink(siemjConfigPath);
-    return resultFile;
   }
 }

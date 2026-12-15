@@ -1,6 +1,5 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
-import * as fs from 'fs';
 import * as os from 'os';
 import { spawn } from 'child_process';
 
@@ -39,6 +38,7 @@ import { XpHoverProvider } from './providers/xpHoverProvider';
 import { UserSettingsManager as UserSettingsManager } from './models/content/userSettingsManager';
 import { LocalizationEditorViewProvider } from './views/localization/localizationEditorViewProvider';
 import { showActiveToolPaths } from './models/command/showActiveToolPaths';
+import { ClearRuntimeFilesCommand } from './models/command/clearRuntimeFilesCommand';
 import { CommonCommands } from './models/command/commonCommands';
 import { ToolsManager } from './models/content/toolsManager';
 import { SetKBTVersionCommand } from './models/siemj/setKBTVersionCommand';
@@ -139,7 +139,13 @@ export async function activate(context: ExtensionContext): Promise<void> {
 
     await MacOSContainerSetup.maybePrompt(config);
 
-    await clearRuntimeDirectories(config);
+    ClearRuntimeFilesCommand.init(config);
+    try {
+      await config.clearRuntimeFiles('runs', true);
+      await config.clearRuntimeFiles('results', true);
+    } catch (error) {
+      Log.warn('Failed to clean up previous XP sessions', error);
+    }
 
     // Конфигурирование LSP.
     const lspStartupResult = await configureLSPClient(context, config);
@@ -243,28 +249,6 @@ export async function deactivate(): Promise<void> | undefined {
   }
 
   return client.stop();
-}
-
-async function clearRuntimeDirectories(config: Configuration): Promise<void> {
-  const tmpDirectory = config.getTmpDirectoryPath();
-  if (fs.existsSync(tmpDirectory)) {
-    try {
-      await FileSystemHelper.deleteAllSubDirectoriesAndFiles(tmpDirectory);
-      Log.info(`The temporary files directory '${tmpDirectory}' was successfully cleared`);
-    } catch (error) {
-      Log.warn(`Error clearing files from temporary directory '${tmpDirectory}'`, error);
-    }
-  }
-
-  const outputDirectoryPath = await config.getOutputDirectoryPathToClear();
-  if (outputDirectoryPath) {
-    try {
-      await FileSystemHelper.deleteAllSubDirectoriesAndFiles(outputDirectoryPath);
-      Log.info(`The output directory '${outputDirectoryPath}' was successfully cleared`);
-    } catch (error) {
-      Log.warn(`Error clearing files from output directory '${outputDirectoryPath}'`, error);
-    }
-  }
 }
 
 async function configureLSPClient(

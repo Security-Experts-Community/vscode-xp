@@ -1,5 +1,4 @@
 import * as vscode from 'vscode';
-import * as fs from 'fs';
 import * as path from 'path';
 
 import { TestHelper } from '../../helpers/testHelper';
@@ -11,7 +10,6 @@ import { BaseUnitTest } from './baseUnitTest';
 import { UnitTestOptions, UnitTestRunner } from './unitTestsRunner';
 import { UnitTestOutputParser } from './unitTestOutputParser';
 import { SiemjManager } from '../siemj/siemjManager';
-import { Log } from '../../extension';
 import { XpException } from '../xpException';
 import { RegExpHelper } from '../../helpers/regExpHelper';
 
@@ -22,82 +20,49 @@ export class CorrelationUnitTestsRunnerViaEvtTests implements UnitTestRunner {
   ) {}
 
   public async run(test: BaseUnitTest, options?: UnitTestOptions): Promise<BaseUnitTest> {
-    const root = this.config.getRootByPath(test.getRule().getDirectoryPath());
-    const rootFolder = path.basename(root);
-    const outputFolder = this.config.getOutputDirectoryPath(rootFolder);
-    if (!fs.existsSync(outputFolder)) {
-      fs.mkdirSync(outputFolder, { recursive: true });
-    }
-
-    const tmpDirPath = this.config.getTmpDirectoryPath(rootFolder);
-    if (!fs.existsSync(tmpDirPath)) {
-      fs.mkdirSync(tmpDirPath, { recursive: true });
-    }
-
     if (!this.config.isKbOpened()) {
       DialogHelper.showError('Не выбрана база знаний');
       return;
     }
 
     const rule = test.getRule();
-    const schemaFullPath = this.config.getSchemaFullPath(rootFolder);
-
-    // Схема БД необходима для запуска юнит-тестов.
-    if (!fs.existsSync(schemaFullPath)) {
-      Log.info('Сборка схемы базы данных табличных списков, которая необходима для запуска тестов');
-
-      const siemjManager = new SiemjManager(this.config);
-      await siemjManager.buildSchema(rule);
-    }
-
-    // evt-tests run correlate <path_to_rule_file>
-    // -c <path_to_test_scenario_file>
-    // -t <path_to_taxonomy_file>
-    // --schema <path_to_tables_schema_file>
-    // -f <path_to_fpta_defaults_files>
-    // -r <path_to_rules_filters_dir>
-
-    // Очищаем и показываем окно Output
     const ruleFilePath = test.getRuleFullPath();
     const taxonomyFilePath = this.config.getTaxonomyFullPath();
     const testFilepath = test.getTestExpectationPath();
-    const fptDefaults = this.config.getCorrelationDefaultsFilePath(rootFolder);
-    const schemaFilePath = this.config.getSchemaFullPath(rootFolder);
     const ruleFiltersDirPath = this.config.getRulesDirFiltersByContentRoot(
       rule.getContentRootPath(this.config)
     );
 
-    // Утилиты KBT пишут служебные файлы (например, кеш Hyperscan) относительно рабочей директории,
-    // поэтому запускаем их из временной директории, а не из директории базы знаний.
-    const workingDirPath = this.config.getRandTmpSubDirectoryPath(rootFolder);
-    await fs.promises.mkdir(workingDirPath, { recursive: true });
-
-    const output = await this.config
-      .getToolRunner()
-      .runTool(
-        this.config.getEvtTestsFullPath(),
-        [
-          'run',
-          'correlate',
-          ruleFilePath,
-          '-c',
-          testFilepath,
-          '-t',
-          taxonomyFilePath,
-          '--schema',
-          schemaFilePath,
-          '-f',
-          fptDefaults,
-          '-r',
-          ruleFiltersDirPath
-        ],
-        {
-          encoding: 'utf-8',
-          outputChannel: this.config.getOutputChannel(),
-          cwd: workingDirPath
-        }
-      )
-      .finally(() => fs.promises.rm(workingDirPath, { recursive: true, force: true }));
+    const manager = new SiemjManager(this.config);
+    const output = await manager.withTablesSchema(rule, async (workingDirPath) => {
+      const fptDefaults = path.join(workingDirPath, this.config.getCorrelationDefaultsFileName());
+      const schemaFilePath = path.join(workingDirPath, this.config.getSchemaFileName());
+      return this.config
+        .getToolRunner()
+        .runTool(
+          this.config.getEvtTestsFullPath(),
+          [
+            'run',
+            'correlate',
+            ruleFilePath,
+            '-c',
+            testFilepath,
+            '-t',
+            taxonomyFilePath,
+            '--schema',
+            schemaFilePath,
+            '-f',
+            fptDefaults,
+            '-r',
+            ruleFiltersDirPath
+          ],
+          {
+            encoding: 'utf-8',
+            outputChannel: this.config.getOutputChannel(),
+            cwd: workingDirPath
+          }
+        );
+    });
 
     if (!output.output) {
       DialogHelper.showError(

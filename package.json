@@ -585,6 +585,11 @@
         "category": "%xp.commonCommandCategory%"
       },
       {
+        "command": "xp.commonCommands.clearRuntimeFiles",
+        "title": "%xp.commonCommands.clearRuntimeFiles%",
+        "category": "%xp.commonCommandCategory%"
+      },
+      {
         "command": "xp.retroCorrelationShow",
         "title": "%xp.views.knowledgebaseTree.showRetroCorrelationCommand%",
         "category": "%xp.commonCommandCategory%"

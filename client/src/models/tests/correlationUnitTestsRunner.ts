@@ -22,82 +22,57 @@ export class CorrelationUnitTestsRunner implements UnitTestRunner {
   ) {}
 
   public async run(test: BaseUnitTest, options?: UnitTestOptions): Promise<BaseUnitTest> {
-    const root = this.config.getRootByPath(test.getRule().getDirectoryPath());
-    const rootFolder = path.basename(root);
-    const outputFolder = this.config.getOutputDirectoryPath(rootFolder);
-    if (!fs.existsSync(outputFolder)) {
-      fs.mkdirSync(outputFolder, { recursive: true });
-    }
-
-    const tmpDirPath = this.config.getTmpDirectoryPath(rootFolder);
-    if (!fs.existsSync(tmpDirPath)) {
-      fs.mkdirSync(tmpDirPath, { recursive: true });
-    }
-
     if (!this.config.isKbOpened()) {
       DialogHelper.showError('Не выбрана база знаний');
       return;
     }
 
     const rule = test.getRule();
-    const schemaFullPath = this.config.getSchemaFullPath(rootFolder);
-
-    // Схема БД необходима для запуска юнит-тестов.
-    if (!fs.existsSync(schemaFullPath)) {
-      Log.info('Сборка схемы базы данных табличных списков, которая необходима для запуска тестов');
-
-      const siemjManager = new SiemjManager(this.config);
-      await siemjManager.buildSchema(rule);
-    }
-
-    // "C:\\Tools\\0.22.774\\any\\any\\win\\ecatest.exe"
-    // 	--sdk "C:\Work\-=SIEM=-\Tools\25.0.9349\vc150\x86_64\win"
-    // 	--taxonomy "C:\Work\-=SIEM=-\PTSIEMSDK_GUI.4.0.0.738\packages\taxonomy\develop\25.0.579\taxonomy.json"
-    // 	--temp "C:\Work\Coding\PTSIEMSDK_GUI\PTSIEMSDK_GUI\bin\Debug\temp"
-    // 	-s "c:\Work\-=SIEM=-\Content\knowledgebase\packages\esc_profiling\correlation_rules\devops\ESC_Anomaly_Logon_to_UsWeb\rule.co"
-    // 	-c "c:\Work\-=SIEM=-\Content\knowledgebase\packages\esc_profiling\correlation_rules\devops\ESC_Anomaly_Logon_to_UsWeb\tests\test_1.sc"
-    // 	--schema "C:\Work\-=SIEM=-\Output\schema.json"
-    // 	--fpta-defaults "C:\Work\-=SIEM=-\Output\correlation_defaults.json"
-    // 	--rules-filters "C:\Work\-=SIEM=-\Content\knowledgebase\common\rules_filters"
-
-    // Очищаем и показываем окно Output
     const ruleFilePath = test.getRuleFullPath();
 
     // const ecaTestParam = `C:\\Tools\\0.22.774\\any\\any\\win\\ecatest.exe`;
     const sdkDirPath = this.config.getSiemSdkDirectoryPath();
     const taxonomyFilePath = this.config.getTaxonomyFullPath();
     const testFilepath = test.getTestExpectationPath();
-    const fptDefaults = this.config.getCorrelationDefaultsFilePath(rootFolder);
-    const schemaFilePath = this.config.getSchemaFullPath(rootFolder);
     const ruleFiltersDirPath = this.config.getRulesDirFiltersByContentRoot(
       rule.getContentRootPath(this.config)
     );
 
-    const output = await this.config.getToolRunner().runTool(
-      this.config.getEcatestFullPath(),
-      [
-        '--sdk',
-        sdkDirPath,
-        '--taxonomy',
-        taxonomyFilePath,
-        '--temp',
-        tmpDirPath,
-        '-s',
-        ruleFilePath,
-        '-c',
-        testFilepath,
-        '--schema',
-        schemaFilePath,
-        '--fpta-defaults',
-        fptDefaults,
-        '--rules-filters',
-        ruleFiltersDirPath
-      ],
-      {
-        encoding: 'utf-8',
-        outputChannel: this.config.getOutputChannel()
-      }
-    );
+    const manager = new SiemjManager(this.config);
+    const output = await manager.withTablesSchema(rule, async (workingDirPath) => {
+      const fptDefaults = path.join(workingDirPath, this.config.getCorrelationDefaultsFileName());
+      const schemaFilePath = path.join(workingDirPath, this.config.getSchemaFileName());
+      const tmpDirPath = path.join(workingDirPath, 'temp');
+      await fs.promises.mkdir(tmpDirPath, { recursive: true });
+      return this.config
+        .getToolRunner()
+        .runTool(
+          this.config.getEcatestFullPath(),
+          [
+            '--sdk',
+            sdkDirPath,
+            '--taxonomy',
+            taxonomyFilePath,
+            '--temp',
+            tmpDirPath,
+            '-s',
+            ruleFilePath,
+            '-c',
+            testFilepath,
+            '--schema',
+            schemaFilePath,
+            '--fpta-defaults',
+            fptDefaults,
+            '--rules-filters',
+            ruleFiltersDirPath
+          ],
+          {
+            encoding: 'utf-8',
+            outputChannel: this.config.getOutputChannel(),
+            cwd: workingDirPath
+          }
+        );
+    });
 
     if (!output.output) {
       DialogHelper.showError(

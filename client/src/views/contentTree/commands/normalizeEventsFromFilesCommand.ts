@@ -89,11 +89,6 @@ export class NormalizeEventsFromFilesCommand extends ViewCommand {
     }
 
     const rootFolder = path.basename(contentRootPath);
-    const forceGraphBuilding = await this.askForceGraphBuilding(rootFolder);
-    if (forceGraphBuilding === undefined) {
-      return;
-    }
-
     return vscode.window.withProgress(
       {
         location: vscode.ProgressLocation.Notification,
@@ -101,13 +96,22 @@ export class NormalizeEventsFromFilesCommand extends ViewCommand {
         title: this.config.getMessage('View.ProcessEvents.Normalization')
       },
       async (progress, cancellationToken: vscode.CancellationToken) => {
-        // Каталог запуска лежит в выходной директории, которую видит и siemj в контейнере.
-        const runDirPath = this.config.getRandTmpSubDirectoryPath(rootFolder);
-        await fs.promises.mkdir(runDirPath, { recursive: true });
-
-        const rawEventsFilePath = path.join(runDirPath, 'raw_events.jsonl');
+        const siemjManager = new SiemjManager(this.config, cancellationToken, this.outputParser);
+        const configBuilder = siemjManager.getConfigBuilder(contentRootPath);
+        const resultDirPath = this.config.getResultDirectoryPath('normalization');
         let keepResults = false;
         try {
+          const cache = await siemjManager.prepareNormalization(configBuilder);
+          if (!cache.hasArtifactsToBuild()) {
+            const rebuild = await this.askForceGraphBuilding(rootFolder);
+            if (rebuild === undefined) return;
+            if (rebuild) {
+              await cache.rebuildNormalizations();
+              configBuilder.addNormalizationsGraphBuilding();
+            }
+          }
+          await fs.promises.mkdir(resultDirPath, { recursive: true });
+          const rawEventsFilePath = path.join(resultDirPath, 'raw_events.jsonl');
           progress.report({
             message: this.config.getMessage(
               'View.NormalizeEventsFromFiles.Progress.PreparingEvents'
@@ -121,46 +125,35 @@ export class NormalizeEventsFromFilesCommand extends ViewCommand {
             );
           }
 
-          const normEventsFilePath = this.config.getNormalizedEventsFilePath(rootFolder);
-          const notNormEventsFilePath = path.join(
-            this.config.getOutputDirectoryPath(rootFolder),
-            this.config.getNotNormalizedEventsFileName()
-          );
-          await fs.promises.rm(normEventsFilePath, { force: true });
-          await fs.promises.rm(notNormEventsFilePath, { force: true });
-
-          const siemjManager = new SiemjManager(this.config, cancellationToken);
-          const configBuilder = siemjManager.getConfigBuilder(contentRootPath);
-          configBuilder.addNormalizationsGraphBuilding(forceGraphBuilding);
           configBuilder.addEventsNormalization({ rawEventsFilePath });
-          const siemjConfContent = configBuilder.build();
 
           progress.report({
             message: this.config.getMessage('View.NormalizeEventsFromFiles.Progress.Normalization')
           });
           this.config.getDiagnosticCollection().clear();
-          const siemjExecutionResult = await siemjManager.executeSiemjConfig(
-            contentRootPath,
-            siemjConfContent
-          );
-
-          if (siemjExecutionResult.isInterrupted) {
-            throw new OperationCanceledException(
-              this.config.getMessage('OperationWasAbortedByUser')
-            );
-          }
+          const siemjExecutionResult = await siemjManager.executeSiemjConfig(configBuilder, cache);
 
           // Выводим ошибки компиляции формул нормализации.
-          const result = await this.outputParser.parse(siemjExecutionResult.output);
+          const result = siemjExecutionResult.parsed;
           for (const rfd of result.fileDiagnostics) {
             this.config.getDiagnosticCollection().set(rfd.uri, rfd.diagnostics);
           }
 
-          if (result.statusMessage) {
-            DialogHelper.showError(result.statusMessage);
+          if (result.statusMessage || siemjExecutionResult.exitCode) {
+            DialogHelper.showError(
+              result.statusMessage || this.config.getMessage('Error.CommonBuilding')
+            );
             return;
           }
 
+          const normEventsFilePath = path.join(
+            configBuilder.outputFolder,
+            this.config.getNormalizedEventsFileName()
+          );
+          const notNormEventsFilePath = path.join(
+            configBuilder.outputFolder,
+            this.config.getNotNormalizedEventsFileName()
+          );
           if (!fs.existsSync(normEventsFilePath)) {
             this.config.getOutputChannel().show();
             throw new XpException(
@@ -171,18 +164,18 @@ export class NormalizeEventsFromFilesCommand extends ViewCommand {
           // Сохраняем результат рядом с исходными событиями, чтобы его не перезаписали
           // следующие запуски нормализации.
           const resultNormEventsFilePath = path.join(
-            runDirPath,
+            resultDirPath,
             this.config.getNormalizedEventsFileName()
           );
-          await fs.promises.copyFile(normEventsFilePath, resultNormEventsFilePath);
+          await fs.promises.rename(normEventsFilePath, resultNormEventsFilePath);
 
           // siemj не создает файл, если все события нормализованы.
           const resultNotNormEventsFilePath = path.join(
-            runDirPath,
+            resultDirPath,
             this.config.getNotNormalizedEventsFileName()
           );
           if (fs.existsSync(notNormEventsFilePath)) {
-            await fs.promises.copyFile(notNormEventsFilePath, resultNotNormEventsFilePath);
+            await fs.promises.rename(notNormEventsFilePath, resultNotNormEventsFilePath);
           } else {
             await fs.promises.writeFile(resultNotNormEventsFilePath, '');
           }
@@ -193,7 +186,7 @@ export class NormalizeEventsFromFilesCommand extends ViewCommand {
             resultNotNormEventsFilePath
           );
           Log.info(
-            `Normalized events: ${normEventsCount}, not normalized events: ${notNormEventsCount}. Results are saved to '${runDirPath}'`
+            `Normalized events: ${normEventsCount}, not normalized events: ${notNormEventsCount}. Results are saved to '${resultDirPath}'`
           );
 
           keepResults = true;
@@ -206,8 +199,9 @@ export class NormalizeEventsFromFilesCommand extends ViewCommand {
           };
         } finally {
           if (!keepResults) {
-            await fs.promises.rm(runDirPath, { recursive: true, force: true });
+            await fs.promises.rm(resultDirPath, { recursive: true, force: true });
           }
+          await configBuilder.dispose();
         }
       }
     );
@@ -269,11 +263,6 @@ export class NormalizeEventsFromFilesCommand extends ViewCommand {
    * @returns `undefined`, если пользователь отказался от выбора.
    */
   private async askForceGraphBuilding(rootFolder: string): Promise<boolean | undefined> {
-    const normGraphFilePath = this.config.getNormalizationsGraphFilePath(rootFolder);
-    if (!fs.existsSync(normGraphFilePath)) {
-      return true;
-    }
-
     const rebuild = this.config.getMessage('View.NormalizeEventsFromFiles.RebuildGraph');
     const useExisting = this.config.getMessage('View.NormalizeEventsFromFiles.UseExistingGraph');
     const userDecision = await vscode.window.showInformationMessage(

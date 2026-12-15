@@ -3,7 +3,8 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 
-import { Guid } from 'guid-typescript';
+import { CleanupTarget, ResultKind, RuntimeDirectories } from '../tools/runtimeDirectories';
+import { ensureSchema, publishSchema } from '../tools/lspSchema';
 import { XpException as XpException } from './xpException';
 import { ContentType } from '../contentType/contentType';
 import { Localization } from './content/localization';
@@ -172,40 +173,53 @@ export class Configuration {
     return { taxonomyPath, taxonomyI18nPath };
   }
 
-  public async updateLSPSchemaTaxonomyPath(schemaPath: string): Promise<void> {
-    await this.updateKbtLspSetting('schema_path', schemaPath);
-  }
-
-  public async clearLSPSchemaPath(): Promise<void> {
-    await this.updateKbtLspSetting('schema_path', '');
+  public getLspSchemaPath(): string {
+    return path.join(this.getRuntimeDirectories().lsp, this.getSchemaFileName());
   }
 
   public async ensureLspSchemaPath(): Promise<string | undefined> {
-    const configuredSchemaPath = this.getKBTLSPConfiguration().get<string>('schema_path')?.trim();
-    if (configuredSchemaPath && fs.existsSync(configuredSchemaPath)) {
-      return configuredSchemaPath;
+    const configuration = this.getKBTLSPConfiguration();
+    const configured = configuration.get<string>('schema_path')?.trim();
+    if (!this.getKbFullPath()) {
+      return configured && fs.existsSync(configured) ? configured : undefined;
+    }
+    const target = this.getLspSchemaPath();
+    const output = this.getBaseOutputDirectoryPath();
+    const legacy = this.getContentRoots().map((root) =>
+      path.join(output, path.basename(root), this.getSchemaFileName())
+    );
+    // Старые версии записывали путь в том числе глобально для всех баз знаний.
+    const managed =
+      configured &&
+      (legacy.some((file) => this.isSamePath(file, configured)) ||
+        /[\\/]xp-[a-f0-9]{12}[\\/]lsp[\\/]schema\.json$/i.test(configured) ||
+        /[\\/]tmp[\\/]xp-output[\\/][^\\/]+[\\/]schema\.json$/i.test(configured));
+    if (configured && !managed && fs.existsSync(configured)) {
+      return configured;
     }
 
-    const contentRoots = this.getContentRoots();
-    for (const contentRoot of contentRoots) {
-      const contentRootFolder = path.basename(contentRoot);
-      const schemaPath = this.getSchemaFullPath(contentRootFolder);
-      if (fs.existsSync(schemaPath)) {
-        await this.updateKbtLspSetting('schema_path', schemaPath);
-        return schemaPath;
-      }
+    const setting = configuration.inspect<string>('schema_path');
+    const workspaceValue = setting?.workspaceFolderValue ?? setting?.workspaceValue;
+    const selected = workspaceValue && legacy.find((file) => this.isSamePath(file, workspaceValue));
+    const candidates = isWithinHostPath(output, this.getKbFullPath()) ? legacy : [];
+    await ensureSchema(
+      target,
+      selected ? [selected, ...candidates.filter((file) => file !== selected)] : candidates
+    );
+    if (workspaceValue !== target) {
+      await configuration.update(
+        'schema_path',
+        target,
+        setting?.workspaceFolderValue !== undefined
+          ? vscode.ConfigurationTarget.WorkspaceFolder
+          : vscode.ConfigurationTarget.Workspace
+      );
     }
+    return target;
+  }
 
-    const placeholderRootFolder =
-      contentRoots.length > 0 ? path.basename(contentRoots[0]) : 'packages';
-    const placeholderSchemaPath = this.getSchemaFullPath(placeholderRootFolder);
-    await fs.promises.mkdir(path.dirname(placeholderSchemaPath), { recursive: true });
-    if (!fs.existsSync(placeholderSchemaPath)) {
-      await fs.promises.writeFile(placeholderSchemaPath, '{}', 'utf-8');
-    }
-
-    await this.updateKbtLspSetting('schema_path', placeholderSchemaPath);
-    return placeholderSchemaPath;
+  public async publishLspSchema(file: string, restoreOnly = false): Promise<boolean> {
+    return publishSchema(file, this.getLspSchemaPath(), restoreOnly);
   }
 
   /**
@@ -225,7 +239,7 @@ export class Configuration {
   }
 
   public getContainerLspInputsDirectory(): string {
-    return path.join(this.getBaseOutputDirectoryPath(), 'lsp-inputs');
+    return this.getRuntimeDirectories().lsp;
   }
 
   /**
@@ -254,45 +268,35 @@ export class Configuration {
       Configuration.TAXONOMY_DIR_NAME
     );
 
+    const run = this.getRuntimeDirectories().newRun();
+    const staged = path.join(run, 'taxonomy');
+    const taxonomyPath = path.join(hostTaxonomyDir, 'taxonomy.json');
     try {
-      // `docker cp <container>:<dir> <dest>` создаёт <dest> как копию исходного каталога только
-      // если <dest> ещё не существует; иначе копирует внутрь (получается вложенный taxonomy/).
-      // Поэтому каждый раз пересоздаём целевой каталог с нуля и заодно получаем свежую taxonomy.
-      await fs.promises.rm(hostTaxonomyDir, { recursive: true, force: true });
-      await fs.promises.mkdir(path.dirname(hostTaxonomyDir), { recursive: true });
-
+      // docker cp должен завершиться до замены файлов, которые читает LSP.
+      await fs.promises.mkdir(run, { recursive: true });
       const result = await ProcessHelper.execute(
         'docker',
-        ['cp', `${containerName}:${containerTaxonomyDir}`, hostTaxonomyDir],
+        ['cp', `${containerName}:${containerTaxonomyDir}`, staged],
         { encoding: 'utf-8', outputChannel: this.getOutputChannel() }
       );
-
-      if (result.exitCode !== 0) {
-        Log.warn(
-          `Failed to copy KBT taxonomy from container '${containerName}' ` +
-            `('${containerTaxonomyDir}'): ${result.output}`
-        );
-        return undefined;
+      if (result.exitCode !== 0 || !fs.existsSync(path.join(staged, 'taxonomy.json'))) {
+        Log.warn(`Failed to copy KBT taxonomy from '${containerName}': ${result.output}`);
+        return;
       }
+
+      await fs.promises.mkdir(hostTaxonomyDir, { recursive: true });
+      const translations = path.join(staged, 'i18n');
+      if (fs.existsSync(translations)) {
+        await fs.promises.cp(translations, path.join(hostTaxonomyDir, 'i18n'), { recursive: true });
+      }
+      await fs.promises.rename(path.join(staged, 'taxonomy.json'), taxonomyPath);
+      return taxonomyPath;
     } catch (error) {
       Log.warn(`Failed to stage KBT taxonomy from container '${containerName}': ${error.message}`);
-      return undefined;
+      return;
+    } finally {
+      await fs.promises.rm(run, { recursive: true, force: true });
     }
-
-    const taxonomyPath = path.join(hostTaxonomyDir, 'taxonomy.json');
-
-    if (!fs.existsSync(taxonomyPath)) {
-      Log.warn(
-        `KBT taxonomy was copied from container '${containerName}', but '${taxonomyPath}' is missing.`
-      );
-      return undefined;
-    }
-
-    Log.info(
-      `Staged KBT taxonomy from container '${containerName}' to host path '${hostTaxonomyDir}'.`
-    );
-
-    return taxonomyPath;
   }
 
   private getNativeMacKbtBaseDirectory(): string {
@@ -1269,12 +1273,17 @@ export class Configuration {
     return fullPath;
   }
 
+  public getRuntimeDirectories(): RuntimeDirectories {
+    return new RuntimeDirectories(this.getBaseOutputDirectoryPath(), this.getKbFullPath());
+  }
+
+  public getResultDirectoryPath(kind: ResultKind): string {
+    return this.getRuntimeDirectories().newResult(kind);
+  }
+
+  // Выходные файлы явной сборки нужны и после завершения SIEMJ, например упаковщику EDR.
   public getOutputDirectoryPath(rootFolder?: string): string {
-    if (rootFolder) {
-      return path.join(this.getBaseOutputDirectoryPath(), rootFolder);
-    } else {
-      return this.getBaseOutputDirectoryPath();
-    }
+    return path.join(this.getRuntimeDirectories().runs, 'build', rootFolder ?? '');
   }
 
   public getCorrelationDefaultsFileName(): string {
@@ -1441,28 +1450,11 @@ export class Configuration {
   }
 
   public getTmpDirectoryPath(rootFolder?: string): string {
-    const tmpDirName = 'tmp';
-    if (rootFolder) {
-      return path.join(
-        os.tmpdir(),
-        Configuration.getExtensionDirectoryName(),
-        tmpDirName,
-        rootFolder
-      );
-    } else {
-      return path.join(os.tmpdir(), Configuration.getExtensionDirectoryName(), tmpDirName);
-    }
-  }
-
-  public getTmpSiemjConfigPath(rootFolder: string): string {
-    return path.join(
-      this.getRandTmpSubDirectoryPath(rootFolder),
-      Configuration.SIEMJ_CONFIG_FILENAME
-    );
+    return path.join(this.getRuntimeDirectories().runs, 'tmp', rootFolder ?? '');
   }
 
   public getRandTmpSubDirectoryPath(rootFolder?: string): string {
-    return path.join(this.getOutputDirectoryPath(rootFolder), Guid.create().toString());
+    return this.getRuntimeDirectories().newRun(rootFolder);
   }
 
   public getSiemSdkDirectoryPath(): string {
@@ -1581,7 +1573,7 @@ export class Configuration {
   }
 
   private async updateKbtLspSetting(
-    section: 'taxonomy_path' | 'taxonomy_i18n_path' | 'schema_path',
+    section: 'taxonomy_path' | 'taxonomy_i18n_path',
     value: string
   ): Promise<void> {
     const configuration = this.getKBTLSPConfiguration();
@@ -1830,14 +1822,15 @@ export class Configuration {
     }
   }
 
+  public async clearRuntimeFiles(target: CleanupTarget, automatic = false): Promise<number> {
+    if (!(await this.getOutputDirectoryPathToClear())) return 0;
+    return this.getRuntimeDirectories().clean(target, automatic);
+  }
+
   public async getOutputDirectoryPathToClear(): Promise<string | undefined> {
-    const outputPath = this.getConfiguredOutputDirectoryPath();
-    if (
-      !path.isAbsolute(outputPath) ||
-      !this.isSamePath(outputPath, this.getBaseOutputDirectoryPath())
-    ) {
-      return;
-    }
+    if (getHostStorageToken(this.getConfiguredOutputDirectoryPath())) return;
+    const outputPath = this.getBaseOutputDirectoryPath();
+    if (!path.isAbsolute(outputPath)) return;
 
     const realOutputPath = await fs.promises.realpath(outputPath).catch(() => undefined);
     if (!realOutputPath || (await this.isProtectedOutputPath(outputPath, realOutputPath))) {
@@ -1846,7 +1839,10 @@ export class Configuration {
     return realOutputPath;
   }
 
-  private async isProtectedOutputPath(outputPath: string, realOutputPath: string): Promise<boolean> {
+  private async isProtectedOutputPath(
+    outputPath: string,
+    realOutputPath: string
+  ): Promise<boolean> {
     const storagePath = this.context.globalStorageUri.fsPath;
     const realStoragePath = await fs.promises.realpath(storagePath).catch(() => storagePath);
     const portablePathEscapesStorage =

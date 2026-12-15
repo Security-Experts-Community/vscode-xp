@@ -8,7 +8,6 @@ import { ExecutionResult } from '../../helpers/processHelper';
 import { Configuration } from '../configuration';
 import { XpException } from '../xpException';
 import { RuleBaseItem } from '../content/ruleBaseItem';
-import { SiemjConfigHelper } from './siemjConfigHelper';
 import { FileSystemException } from '../fileSystemException';
 import { AbstractSiemjConfBuilder, SiemjConfBuilder } from './siemjConfigBuilder';
 import { Siemj2ConfBuilder } from './siemjConfigBuilder';
@@ -18,6 +17,9 @@ import { TestHelper } from '../../helpers/testHelper';
 import { IResultTestFiles, RegExpHelper } from '../../helpers/regExpHelper';
 import { OperationCanceledException } from '../operationCanceledException';
 import { Correlation } from '../content/correlation';
+import { SiemjExecutionResult, SiemJOutputParser } from './siemJOutputParser';
+import { BuildArtifactsCache, BuildArtifactType } from './buildArtifactsCache';
+import { Log } from '../../extension';
 
 export enum SIEMJVersion {
   First = 1,
@@ -44,48 +46,55 @@ export function GetSIEMJVersion(config: Configuration): SIEMJVersion {
 export class SiemjManager {
   constructor(
     private config: Configuration,
-    private token?: vscode.CancellationToken
+    private token?: vscode.CancellationToken,
+    private outputParser?: SiemJOutputParser
   ) {}
 
-  public getConfigBuilder(contentRootPath: string): AbstractSiemjConfBuilder {
-    var siemjVersion = GetSIEMJVersion(this.config);
+  public getConfigBuilder(
+    contentRootPath: string,
+    outputFolder?: string
+  ): AbstractSiemjConfBuilder {
+    const siemjVersion = GetSIEMJVersion(this.config);
     switch (siemjVersion) {
       case SIEMJVersion.First:
-        return new SiemjConfBuilder(this.config, contentRootPath);
+        return new SiemjConfBuilder(this.config, contentRootPath, outputFolder);
       case SIEMJVersion.Second:
-        return new Siemj2ConfBuilder(this.config, contentRootPath);
+        return new Siemj2ConfBuilder(this.config, contentRootPath, outputFolder);
       default:
         vscode.window.showErrorMessage(`Ошибка определения версии SIEMJ: ${siemjVersion}`);
     }
   }
 
-  public async buildSchema(rule: RuleBaseItem): Promise<string> {
-    await SiemjConfigHelper.clearArtifacts(this.config);
-
-    const contentRootPath = rule.getContentRootPath(this.config);
-    const contentRootFolder = path.basename(contentRootPath);
-    const outputFolder = this.config.getOutputDirectoryPath(contentRootFolder);
-
-    if (!fs.existsSync(outputFolder)) {
-      await fs.promises.mkdir(outputFolder, { recursive: true });
+  public async withTablesSchema<T>(
+    rule: RuleBaseItem,
+    run: (directory: string) => Promise<T>
+  ): Promise<T> {
+    const root = rule.getContentRootPath(this.config);
+    const builder = this.getConfigBuilder(root);
+    try {
+      const cache = await BuildArtifactsCache.create(this.config, root, builder.outputFolder, {
+        only: BuildArtifactType.TablesSchema
+      });
+      if (cache.hasArtifactsToBuild()) {
+        builder.addTablesSchemaBuilding();
+        if (builder.buildsSchema) {
+          this.checkExecution(await this.executeSiemjConfig(builder, cache));
+        } else {
+          await this.writeEmptyTables(builder.outputFolder);
+        }
+      }
+      if (
+        !fs.existsSync(builder.schemaPath) ||
+        !fs.existsSync(
+          path.join(builder.outputFolder, this.config.getCorrelationDefaultsFileName())
+        )
+      ) {
+        throw new XpException(this.config.getMessage('Error.CommonBuilding'));
+      }
+      return await run(builder.outputFolder);
+    } finally {
+      await builder.dispose();
     }
-
-    // Получаем нужный конфиг для нормализации событий.
-    const configBuilder = this.getConfigBuilder(contentRootPath);
-    configBuilder.addTablesSchemaBuilding();
-    const siemjConfContent = configBuilder.build();
-
-    const siemjOutput = await this.executeSiemjConfigForRule(rule, siemjConfContent);
-    this.processOutput(siemjOutput.output);
-
-    const schemaFilePath = this.config.getSchemaFullPath(contentRootFolder);
-    if (!fs.existsSync(schemaFilePath)) {
-      throw new XpException('Ошибка компиляции схемы БД. Результирующий файл не создан');
-    }
-
-    await this.config.updateLSPSchemaTaxonomyPath(schemaFilePath);
-
-    return schemaFilePath;
   }
 
   public async normalize(rule: RuleBaseItem, rawEventsFilePath: string): Promise<string> {
@@ -103,43 +112,36 @@ export class SiemjManager {
       throw new FileSystemException(`Директория контента '${contentFullPath}' не существует`);
     }
 
-    await SiemjConfigHelper.clearArtifacts(this.config);
-
-    const contentRootPath = rule.getContentRootPath(this.config);
-    const contentRootFolder = path.basename(contentRootPath);
-    const outputFolder = this.config.getOutputDirectoryPath(contentRootFolder);
-
-    if (!fs.existsSync(outputFolder)) {
-      fs.mkdirSync(outputFolder, { recursive: true });
-    }
-
-    const configBuilder = this.getConfigBuilder(contentRootPath);
-    configBuilder.addNormalizationsGraphBuilding(false);
-    configBuilder.addTablesSchemaBuilding();
-    configBuilder.addEventsNormalization({ rawEventsFilePath: rawEventsFilePath });
-    const siemjConfContent = configBuilder.build();
-
-    const siemjExecutionResult = await this.executeSiemjConfigForRule(rule, siemjConfContent);
-    this.processOutput(siemjExecutionResult.output);
-
-    const normEventsFilePath = this.config.getNormalizedEventsFilePath(contentRootFolder);
-    if (!fs.existsSync(normEventsFilePath)) {
-      throw new XpException(
-        'Ошибка нормализации событий. Файл с результирующим событием не создан'
+    const configBuilder = this.getConfigBuilder(rule.getContentRootPath(this.config));
+    try {
+      const cache = await this.prepareNormalization(configBuilder);
+      configBuilder.addTablesSchemaBuilding();
+      configBuilder.addEventsNormalization({ rawEventsFilePath: rawEventsFilePath });
+      this.checkExecution(await this.executeSiemjConfig(configBuilder, cache));
+      const normEventsFilePath = path.join(
+        configBuilder.outputFolder,
+        this.config.getNormalizedEventsFileName()
       );
+      if (!fs.existsSync(normEventsFilePath)) {
+        throw new XpException(
+          'Ошибка нормализации событий. Файл с результирующим событием не создан'
+        );
+      }
+
+      let normEventsContent = await FileSystemHelper.readContentFile(normEventsFilePath);
+      normEventsContent = TestHelper.removeFieldsFromJsonl(normEventsContent, 'body');
+
+      if (!normEventsContent) {
+        throw new XpException(
+          'Нормализатор вернул пустое событие. Проверьте наличие правильного конверта события и наличие необходимой нормализации в дереве контента'
+        );
+      }
+
+      normEventsContent = TestHelper.sortNormalizedEventsJsonl(normEventsContent);
+      return normEventsContent;
+    } finally {
+      await configBuilder.dispose();
     }
-
-    let normEventsContent = await FileSystemHelper.readContentFile(normEventsFilePath);
-    normEventsContent = TestHelper.removeFieldsFromJsonl(normEventsContent, 'body');
-
-    if (!normEventsContent) {
-      throw new XpException(
-        'Нормализатор вернул пустое событие. Проверьте наличие правильного конверта события и наличие необходимой нормализации в дереве контента'
-      );
-    }
-
-    normEventsContent = TestHelper.sortNormalizedEventsJsonl(normEventsContent);
-    return normEventsContent;
   }
 
   public async normalizeAndEnrich(rule: RuleBaseItem, rawEventsFilePath: string): Promise<string> {
@@ -159,120 +161,143 @@ export class SiemjManager {
       throw new FileSystemException(`Директория контента '${contentFullPath}' не существует`);
     }
 
-    await SiemjConfigHelper.clearArtifacts(this.config);
-
-    const contentRootPath = rule.getContentRootPath(this.config);
-    const contentRootFolder = path.basename(contentRootPath);
-    const outputFolder = this.config.getOutputDirectoryPath(contentRootFolder);
-
-    if (!fs.existsSync(outputFolder)) {
-      fs.mkdirSync(outputFolder, { recursive: true });
-    }
-
-    const configBuilder = this.getConfigBuilder(contentRootPath);
-    configBuilder.addNormalizationsGraphBuilding(false);
-    configBuilder.addTablesSchemaBuilding();
-    configBuilder.addTablesDbBuilding();
-    configBuilder.addEnrichmentsGraphBuilding();
-    configBuilder.addEventsNormalization({ rawEventsFilePath: rawEventsFilePath });
-    configBuilder.addEventsEnrichment();
-    const siemjConfContent = configBuilder.build();
-
-    const siemjExecutionResult = await this.executeSiemjConfigForRule(rule, siemjConfContent);
-    this.processOutput(siemjExecutionResult.output);
-
-    const enrichEventsFilePath = this.config.getEnrichedEventsFilePath(contentRootFolder);
-
-    if (!fs.existsSync(enrichEventsFilePath)) {
-      throw new XpException(
-        'Ошибка нормализации и обогащения событий. Файл с результирующим событием не создан'
+    const configBuilder = this.getConfigBuilder(rule.getContentRootPath(this.config));
+    try {
+      const cache = await this.prepareNormalization(configBuilder);
+      configBuilder.addTablesSchemaBuilding();
+      configBuilder.addTablesDbBuilding();
+      configBuilder.addEnrichmentsGraphBuilding();
+      configBuilder.addEventsNormalization({ rawEventsFilePath: rawEventsFilePath });
+      configBuilder.addEventsEnrichment();
+      this.checkExecution(await this.executeSiemjConfig(configBuilder, cache));
+      const enrichEventsFilePath = path.join(
+        configBuilder.outputFolder,
+        this.config.getEnrichedEventsFileName()
       );
+      if (!fs.existsSync(enrichEventsFilePath)) {
+        throw new XpException(
+          'Ошибка нормализации и обогащения событий. Файл с результирующим событием не создан'
+        );
+      }
+
+      let enrichEventsContent = await FileSystemHelper.readContentFile(enrichEventsFilePath);
+      enrichEventsContent = TestHelper.removeFieldsFromJsonl(enrichEventsContent, 'body');
+
+      if (!enrichEventsContent) {
+        throw new XpException(
+          'Обогатитель вернул пустое событие. Проверьте наличие правильного конверта события и наличие необходимой нормализации в дереве контента'
+        );
+      }
+
+      enrichEventsContent = TestHelper.sortNormalizedEventsJsonl(enrichEventsContent);
+      return enrichEventsContent;
+    } finally {
+      await configBuilder.dispose();
     }
-
-    let enrichEventsContent = await FileSystemHelper.readContentFile(enrichEventsFilePath);
-    enrichEventsContent = TestHelper.removeFieldsFromJsonl(enrichEventsContent, 'body');
-
-    if (!enrichEventsContent) {
-      throw new XpException(
-        'Обогатитель вернул пустое событие. Проверьте наличие правильного конверта события и наличие необходимой нормализации в дереве контента'
-      );
-    }
-
-    enrichEventsContent = TestHelper.sortNormalizedEventsJsonl(enrichEventsContent);
-    return enrichEventsContent;
   }
 
-  // TODO: replace with generic siemj execution
-  public async executeSiemjConfigForRule(
-    rule: RuleBaseItem,
-    siemjConfContent: string
-  ): Promise<ExecutionResult> {
-    // Централизованно сохраняем конфигурационный файл для siemj.
-    const contentRootPath = rule.getContentRootPath(this.config);
-    const contentRootFolder = path.basename(contentRootPath);
-    const outputFolderPath = this.config.getOutputDirectoryPath(contentRootFolder);
-
-    // Создаем пустую схему и дефолты для того, чтобы работали все утилиты.
-    if (!FileSystemHelper.checkIfFilesIsExisting(contentRootPath, /\.tl$/)) {
-      const corrDefaultsPath = path.join(
-        outputFolderPath,
-        this.config.getCorrelationDefaultsFileName()
-      );
-      await FileSystemHelper.writeContentFile(corrDefaultsPath, '{}');
-
-      const schemaPath = path.join(outputFolderPath, this.config.getSchemaFileName());
-      await FileSystemHelper.writeContentFile(schemaPath, '{}');
+  // Явную сборку забирают пользователь и упаковщик EDR, в том числе при выключенном кеше.
+  public async saveBuildOutputs(
+    builder: AbstractSiemjConfBuilder,
+    normalizationsOnly = false
+  ): Promise<void> {
+    const target = this.config.getOutputDirectoryPath(path.basename(builder.contentRootPath));
+    await fs.promises.mkdir(target, { recursive: true });
+    for (const name of await fs.promises.readdir(builder.outputFolder)) {
+      if (
+        normalizationsOnly &&
+        !name.startsWith(path.parse(this.config.getNormalizationsGraphFileName()).name + '.')
+      )
+        continue;
+      const destination = path.join(target, name);
+      if (name === this.config.getFptaDbFileName()) {
+        await fs.promises.rm(destination, { recursive: true, force: true });
+      } else if (!name.endsWith('.json')) {
+        continue;
+      }
+      await fs.promises.rename(path.join(builder.outputFolder, name), destination);
     }
+    Log.info(`Build outputs saved to '${target}'`);
+  }
 
-    const siemjConfigPath = this.config.getTmpSiemjConfigPath(contentRootFolder);
-    await SiemjConfigHelper.saveSiemjConfig(siemjConfContent, siemjConfigPath);
-    // Типовая команда выглядит так:
-    // "C:\\PTSIEMSDK_GUI.4.0.0.738\\tools\\siemj.exe" -c C:\\PTSIEMSDK_GUI.4.0.0.738\\temp\\siemj.conf main");
-    const result = await this.config.getToolRunner().runSiemj(['-c', siemjConfigPath, 'main'], {
-      encoding: this.config.getSiemjOutputEncoding(),
-      outputChannel: this.config.getOutputChannel(),
-      cancellationToken: this.token,
-      cwd: SiemjConfigHelper.getWorkingDirectoryPath(siemjConfigPath)
-    });
+  public async prepareNormalization(
+    builder: AbstractSiemjConfBuilder,
+    force = false
+  ): Promise<BuildArtifactsCache> {
+    const cache = await BuildArtifactsCache.create(
+      this.config,
+      builder.contentRootPath,
+      builder.outputFolder,
+      {
+        only: BuildArtifactType.Normalizations,
+        force
+      }
+    );
+    if (cache.hasArtifactsToBuild()) builder.addNormalizationsGraphBuilding();
+    return cache;
+  }
 
-    if (result.isInterrupted) {
-      throw new OperationCanceledException(this.config.getMessage('OperationWasAbortedByUser'));
+  private async writeEmptyTables(directory: string): Promise<void> {
+    // Заглушки нужны только утилитам текущего запуска.
+    await fs.promises.mkdir(directory, { recursive: true });
+    for (const file of [
+      this.config.getCorrelationDefaultsFileName(),
+      this.config.getSchemaFileName()
+    ]) {
+      await fs.promises.writeFile(path.join(directory, file), '{}');
     }
-
-    return result;
   }
 
   public async executeSiemjConfig(
-    contentRootPath: string,
-    siemjConfContent: string
-  ): Promise<ExecutionResult> {
-    // Централизованно сохраняем конфигурационный файл для siemj.
-    const contentRootFolder = path.basename(contentRootPath);
-    const outputFolderPath = this.config.getOutputDirectoryPath(contentRootFolder);
-
-    // Создаем пустую схему и дефолты для того, чтобы работали все утилиты.
+    builder: AbstractSiemjConfBuilder,
+    cache?: BuildArtifactsCache
+  ): Promise<ExecutionResult & { parsed: SiemjExecutionResult }> {
+    const { outputFolder, contentRootPath } = builder;
+    await fs.promises.mkdir(path.join(outputFolder, 'temp'), { recursive: true });
     if (!FileSystemHelper.checkIfFilesIsExisting(contentRootPath, /\.tl$/)) {
-      const corrDefaultsPath = path.join(
-        outputFolderPath,
-        this.config.getCorrelationDefaultsFileName()
-      );
-      await FileSystemHelper.writeContentFile(corrDefaultsPath, '{}');
-
-      const schemaPath = path.join(outputFolderPath, this.config.getSchemaFileName());
-      await FileSystemHelper.writeContentFile(schemaPath, '{}');
+      await this.writeEmptyTables(outputFolder);
     }
 
-    const siemjConfigPath = this.config.getTmpSiemjConfigPath(contentRootFolder);
-    await SiemjConfigHelper.saveSiemjConfig(siemjConfContent, siemjConfigPath);
-    // Типовая команда выглядит так:
-    // "C:\\PTSIEMSDK_GUI.4.0.0.738\\tools\\siemj.exe" -c C:\\PTSIEMSDK_GUI.4.0.0.738\\temp\\siemj.conf main");
+    const siemjConfigPath = path.join(outputFolder, Configuration.SIEMJ_CONFIG_FILENAME);
+    await fs.promises.writeFile(siemjConfigPath, builder.build());
     const result = await this.config.getToolRunner().runSiemj(['-c', siemjConfigPath, 'main'], {
       encoding: this.config.getSiemjOutputEncoding(),
       outputChannel: this.config.getOutputChannel(),
       cancellationToken: this.token,
-      cwd: SiemjConfigHelper.getWorkingDirectoryPath(siemjConfigPath)
+      cwd: outputFolder
     });
-    return result;
+    if (result.isInterrupted || this.token?.isCancellationRequested) {
+      throw new OperationCanceledException(this.config.getMessage('OperationWasAbortedByUser'));
+    }
+
+    const parsed = await (this.outputParser ?? builder.getOutputParser()).parse(result.output);
+    const hasErrors = parsed.fileDiagnostics.some((file) =>
+      file.diagnostics.some((d) => d.severity === vscode.DiagnosticSeverity.Error)
+    );
+    if (
+      !result.exitCode &&
+      !parsed.statusMessage &&
+      !hasErrors &&
+      !this.LAUNCH_ERROR_REGEXP.test(result.output)
+    ) {
+      if (builder.buildsSchema) {
+        try {
+          if (!(await this.config.publishLspSchema(builder.schemaPath))) {
+            Log.warn('Table schema is missing or incomplete. Skipping cache update.');
+            return { ...result, parsed };
+          }
+        } catch (error) {
+          Log.warn('Failed to update the table list schema for LSP', error);
+        }
+      }
+      if (cache) await cache.commit();
+    }
+    return { ...result, parsed };
+  }
+
+  private checkExecution(result: ExecutionResult): void {
+    this.processOutput(result.output);
+    if (result.exitCode) throw new XpException(this.config.getMessage('Error.CommonBuilding'));
   }
 
   /**
@@ -358,64 +383,48 @@ export class SiemjManager {
     const allCorrelateEventsFilePath = path.join(tmpDirectoryPath, this.ALL_CORR_EVENTS_FILENAME);
     await FileSystemHelper.writeContentFile(allCorrelateEventsFilePath, correlateEventsContent);
 
-    await SiemjConfigHelper.clearArtifacts(this.config);
+    const configBuilder = this.getConfigBuilder(rule.getContentRootPath(this.config));
+    try {
+      configBuilder.addLocalizationsBuilding({
+        rulesSrcPath: rule.getDirectoryPath(),
+        force: true
+      });
+      configBuilder.addLocalizationForCorrelatedEvents(allCorrelateEventsFilePath);
+      this.checkExecution(await this.executeSiemjConfig(configBuilder));
 
-    const contentRootFolder = rule.getContentRootFolderName(this.config);
-    const outputFolder = this.config.getOutputDirectoryPath(contentRootFolder);
-    if (!fs.existsSync(outputFolder)) {
-      await fs.promises.mkdir(outputFolder, { recursive: true });
+      let locExamples = await this.readCurrentLocalizationExample(
+        configBuilder.outputFolder,
+        rule.getLocalizations()
+      );
+      if (rule instanceof Correlation) {
+        locExamples = locExamples.filter((le) => le.correlationName == rule.getName());
+      }
+
+      return locExamples;
+    } finally {
+      await configBuilder.dispose();
     }
-
-    // Удаляем файлы предыдущих локализаций.
-    const ruLocalizationFilePath = this.config.getRuRuleLocalizationFilePath(contentRootFolder);
-    if (fs.existsSync(ruLocalizationFilePath)) {
-      await fs.promises.unlink(ruLocalizationFilePath);
-    }
-
-    const enLocalizationFilePath = this.config.getEnRuleLocalizationFilePath(contentRootFolder);
-    if (fs.existsSync(enLocalizationFilePath)) {
-      await fs.promises.unlink(enLocalizationFilePath);
-    }
-
-    const contentRootPath = rule.getContentRootPath(this.config);
-    const configBuilder = this.getConfigBuilder(contentRootPath);
-
-    // const configBuilder = new SiemjConfBuilder(this.config, );
-    configBuilder.addLocalizationsBuilding({
-      rulesSrcPath: rule.getDirectoryPath(),
-      force: true
-    });
-    configBuilder.addLocalizationForCorrelatedEvents(allCorrelateEventsFilePath);
-    const siemjConfContent = configBuilder.build();
-
-    const siemjOutput = await this.executeSiemjConfigForRule(rule, siemjConfContent);
-    this.processOutput(siemjOutput.output);
-
-    // Могут сработать другие корреляции или сабрули, мы их фильтруем.
-    let locExamples = await this.readCurrentLocalizationExample(
-      contentRootFolder,
-      rule.getLocalizations()
-    );
-    if (rule instanceof Correlation) {
-      locExamples = locExamples.filter((le) => le.correlationName == rule.getName());
-    }
-
-    return locExamples;
   }
 
   private async readCurrentLocalizationExample(
-    contentRootFolder: string,
+    outputFolder: string,
     localizations: Localization[]
   ): Promise<LocalizationExample[]> {
     // Читаем события с русской локализацией.
-    const ruLocalizationFilePath = this.config.getRuRuleLocalizationFilePath(contentRootFolder);
+    const ruLocalizationFilePath = path.join(
+      outputFolder,
+      this.config.getRuRuleLocalizationFileName()
+    );
     if (!fs.existsSync(ruLocalizationFilePath)) {
       return [];
     }
     const ruLocalizationEvents = await FileSystemHelper.readContentFile(ruLocalizationFilePath);
 
     // Читаем события с английской локализацией.
-    const enLocalizationFilePath = this.config.getEnRuleLocalizationFilePath(contentRootFolder);
+    const enLocalizationFilePath = path.join(
+      outputFolder,
+      this.config.getEnRuleLocalizationFileName()
+    );
     if (!fs.existsSync(enLocalizationFilePath)) {
       return [];
     }
@@ -508,12 +517,6 @@ export class SiemjManager {
       );
     }
   }
-
-  get siemjTmpFilesPath(): string {
-    return this._siemjTmpFilesPath;
-  }
-
-  private _siemjTmpFilesPath: string;
 
   public ALL_CORR_EVENTS_FILENAME = 'all_corr_events.json';
 

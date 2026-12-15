@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import * as fs from 'fs';
 import * as path from 'path';
 
 import { DialogHelper } from '../../../helpers/dialogHelper';
@@ -70,68 +71,76 @@ export class ContentCheckingCommand extends ViewCommand {
           return;
         }
 
-        const testRunner = await this.buildAllArtifacts(rules, {
-          progress: progress,
-          cancellationToken: token
-        });
-
-        let thereAreRulesWithLocalizations = false;
-        for (const rule of rules) {
-          // Игнорируем все, кроме правил корреляции, обогащения и нормализации
-          if (
-            !(rule instanceof Correlation) &&
-            !(rule instanceof Enrichment) &&
-            !(rule instanceof Normalization) &&
-            !(rule instanceof Aggregation)
-          ) {
-            continue;
-          }
-
-          if (rule instanceof Normalization) {
-            await this.checkNormalization(rule, {
-              progress: progress,
-              cancellationToken: token
-            });
-            // Можно собирать локализации, они должны быть в правиле
-            thereAreRulesWithLocalizations = true;
-          }
-
-          if (rule instanceof Correlation) {
-            await this.checkCorrelation(rule, testRunner, {
-              progress: progress,
-              cancellationToken: token
-            });
-
-            // Можно собирать локализации, они должны быть в правиле
-            thereAreRulesWithLocalizations = true;
-          }
-
-          if (rule instanceof Enrichment) {
-            await this.checkEnrichment(rule, testRunner, {
-              progress: progress,
-              cancellationToken: token
-            });
-          }
-
-          if (rule instanceof Aggregation) {
-            await this.checkAggregation(rule, testRunner, {
-              progress: progress,
-              cancellationToken: token
-            });
-          }
-
-          await ContentTreeProvider.refresh(rule);
-        }
-
-        // Проверка локализаций
-        if (thereAreRulesWithLocalizations) {
-          const parser = new SiemJOutputParser(this.config, GetSIEMJVersion(this.config));
-          const command = new BuildLocalizationsCommand(this.config, {
-            outputParser: parser,
-            localizationsPath: this.selectedItem.getDirectoryPath()
-            // TODO: добавить использования прогресса как параметра, чтобы не появлялось дополнительный прогресс
+        const root = this.config.getContentRoots()[0];
+        const builder = new SiemjManager(this.config).getConfigBuilder(root);
+        const testRunner = new IntegrationTestRunner(this.config, builder);
+        try {
+          await this.buildAllArtifacts(rules, testRunner, {
+            progress: progress,
+            cancellationToken: token
           });
-          await command.execute();
+
+          let thereAreRulesWithLocalizations = false;
+          for (const rule of rules) {
+            // Игнорируем все, кроме правил корреляции, обогащения и нормализации
+            if (
+              !(rule instanceof Correlation) &&
+              !(rule instanceof Enrichment) &&
+              !(rule instanceof Normalization) &&
+              !(rule instanceof Aggregation)
+            ) {
+              continue;
+            }
+
+            if (rule instanceof Normalization) {
+              await this.checkNormalization(rule, {
+                progress: progress,
+                cancellationToken: token
+              });
+              // Можно собирать локализации, они должны быть в правиле
+              thereAreRulesWithLocalizations = true;
+            }
+
+            if (rule instanceof Correlation) {
+              await this.checkCorrelation(rule, testRunner, {
+                progress: progress,
+                cancellationToken: token
+              });
+
+              // Можно собирать локализации, они должны быть в правиле
+              thereAreRulesWithLocalizations = true;
+            }
+
+            if (rule instanceof Enrichment) {
+              await this.checkEnrichment(rule, testRunner, {
+                progress: progress,
+                cancellationToken: token
+              });
+            }
+
+            if (rule instanceof Aggregation) {
+              await this.checkAggregation(rule, testRunner, {
+                progress: progress,
+                cancellationToken: token
+              });
+            }
+
+            await ContentTreeProvider.refresh(rule);
+          }
+
+          // Проверка локализаций
+          if (thereAreRulesWithLocalizations) {
+            const parser = new SiemJOutputParser(this.config, GetSIEMJVersion(this.config));
+            const command = new BuildLocalizationsCommand(this.config, {
+              outputParser: parser,
+              localizationsPath: this.selectedItem.getDirectoryPath()
+              // TODO: добавить использования прогресса как параметра, чтобы не появлялось дополнительный прогресс
+            });
+            await command.execute();
+          }
+        } finally {
+          await testRunner.dispose();
+          await fs.promises.rm(this.integrationTestTmpFilesPath, { recursive: true, force: true });
         }
       }
     );
@@ -139,8 +148,9 @@ export class ContentCheckingCommand extends ViewCommand {
 
   private async buildAllArtifacts(
     rules: RuleBaseItem[],
+    testRunner: IntegrationTestRunner,
     options: { progress: any; cancellationToken: vscode.CancellationToken }
-  ): Promise<IntegrationTestRunner> {
+  ): Promise<void> {
     const unionOptions = new IntegrationTestRunnerOptions();
     unionOptions.tmpFilesPath = this.integrationTestTmpFilesPath;
     unionOptions.cancellationToken = options.cancellationToken;
@@ -190,11 +200,6 @@ export class ContentCheckingCommand extends ViewCommand {
       }
     }
 
-    const contentRoot = this.config.getContentRoots()[0];
-    const siemjManager = new SiemjManager(this.config);
-    const configBuilder = siemjManager.getConfigBuilder(contentRoot);
-    const testRunner = new IntegrationTestRunner(this.config, configBuilder);
-
     if (
       correlationBuildingConfigured ||
       enrichmentBuildingConfigured ||
@@ -208,9 +213,6 @@ export class ContentCheckingCommand extends ViewCommand {
 
       await testRunner.compileArtifacts(unionOptions);
     }
-
-    // TODO: проверить результаты сборки артефактов
-    return testRunner;
   }
 
   private async enrichmentBuildingConfigurationForAllEnrichment(

@@ -22,12 +22,12 @@ interface TestsRunOptions {
 
 export abstract class AbstractSiemjConfBuilder {
   protected config: Configuration;
-  protected contentRootPath: string;
-  protected contentRootFolder: string;
-  protected outputFolder: string;
+  public readonly contentRootPath: string;
+  public readonly outputFolder: string;
+  private readonly ownsOutputFolder: boolean;
   protected siemjConfigSection: string;
 
-  constructor(config: Configuration, contentRootPath: string) {
+  constructor(config: Configuration, contentRootPath: string, outputFolder?: string) {
     this.config = config;
     this.contentRootPath = contentRootPath;
 
@@ -38,13 +38,30 @@ export abstract class AbstractSiemjConfBuilder {
       );
     }
 
-    this.contentRootFolder = path.basename(contentRootPath);
-    this.outputFolder = this.config.getOutputDirectoryPath(this.contentRootFolder);
+    this.ownsOutputFolder = outputFolder === undefined;
+    this.outputFolder = outputFolder ?? config.getRuntimeDirectories().newRun();
+  }
+
+  public async dispose(): Promise<void> {
+    if (!this.ownsOutputFolder) return;
+    try {
+      await fs.promises.rm(this.outputFolder, { recursive: true, force: true });
+    } catch (error) {
+      Log.warn('Failed to remove SIEMJ run directory', error);
+    }
+  }
+
+  public get buildsSchema(): boolean {
+    return this.scenarios.includes('make-tables-schema');
+  }
+
+  public get schemaPath(): string {
+    return path.join(this.outputFolder, this.config.getSchemaFileName());
   }
 
   abstract getOutputParser(): SiemJOutputParser;
 
-  public addNormalizationsGraphBuilding(force = true): void {
+  public addNormalizationsGraphBuilding(): void {
     if (this.scenarios.includes(SiemjConfBuilder.MAKE_NFGRAPH_SCENARIO)) {
       throw new XpException(
         `Дублирование сценария ${SiemjConfBuilder.MAKE_NFGRAPH_SCENARIO} при генерации конфигурационного файла siemj.conf`
@@ -52,16 +69,6 @@ export abstract class AbstractSiemjConfBuilder {
     }
 
     const xpAppendixPath = this.config.getAppendixFullPath();
-
-    if (!force) {
-      const normGraphFilePath = this.config.getNormalizationsGraphFilePath(this.contentRootFolder);
-      if (fs.existsSync(normGraphFilePath)) {
-        Log.info(
-          `Normalization force rebuild disabled and there is a formulas graph file '${normGraphFilePath}'. So this step will be skipped.`
-        );
-        return;
-      }
-    }
 
     const output = path.join('${output_folder}', this.config.getNormalizationsGraphFileName());
     const nfgraphBuildingSection = `
@@ -84,7 +91,10 @@ out=${output}`;
     }
 
     if (!force) {
-      const arGraphFilePath = this.config.getAggregationsGraphFilePath(this.contentRootFolder);
+      const arGraphFilePath = path.join(
+        this.outputFolder,
+        this.config.getAggregationGraphFileName()
+      );
       if (fs.existsSync(arGraphFilePath)) {
         Log.info(
           `Aggregation force rebuild disabled and there is an aggregation graph file '${arGraphFilePath}'. So this step will be skipped.`
@@ -125,7 +135,10 @@ out=${output}`;
   public addCorrelationsGraphBuilding(force = true, contentSubdirPath?: string | string[]): void {
     // Не собираем граф, если он уже есть.
     if (!force) {
-      const corrGraphFilePath = this.config.getCorrelationsGraphFilePath(this.contentRootFolder);
+      const corrGraphFilePath = path.join(
+        this.outputFolder,
+        this.config.getCorrelationsGraphFileName()
+      );
       if (fs.existsSync(corrGraphFilePath)) {
         Log.info(
           `Correlations force rebuild disabled and there is a correlation graph file '${corrGraphFilePath}'. So this step will be skipped.`
@@ -164,7 +177,10 @@ out=${output}`;
   public addEnrichmentsGraphBuilding(force = true): void {
     // Не собираем граф, если он уже есть.
     if (!force) {
-      const enrichGraphFilePath = this.config.getEnrichmentsGraphFilePath(this.contentRootFolder);
+      const enrichGraphFilePath = path.join(
+        this.outputFolder,
+        this.config.getEnrichmentsGraphFileName()
+      );
       if (fs.existsSync(enrichGraphFilePath)) {
         Log.info(
           `Enrichments force rebuild disabled and there is an enrichment graph file '${enrichGraphFilePath}'. So this step will be skipped.`
@@ -192,8 +208,8 @@ out=${output}`;
 
   public addLocalizationsBuilding(options?: LocalizationsBuildingOptions): void {
     if (options && !options.force) {
-      const enLangFilePath = this.config.getRuLangFilePath(this.contentRootFolder);
-      const ruLangFilePath = this.config.getEnLangFilePath(this.contentRootFolder);
+      const enLangFilePath = path.join(this.outputFolder, this.config.getLangsDirName(), 'en.lang');
+      const ruLangFilePath = path.join(this.outputFolder, this.config.getLangsDirName(), 'ru.lang');
       if (fs.existsSync(enLangFilePath) && fs.existsSync(ruLangFilePath)) {
         Log.info(
           `Localizations force rebuild disabled and there are builded localization files '${enLangFilePath}' and '${ruLangFilePath}'. So this step will be skipped.`
@@ -278,8 +294,12 @@ out=${output}`;
 
   protected getTestsTempDirectory(tmpFilesPath?: string): string {
     // Утилита очищает temp перед запуском. Там не должно быть графов и схемы для LSP.
-    if (!tmpFilesPath || isWithinHostPath(this.outputFolder, tmpFilesPath)) {
-      return this.config.getRandTmpSubDirectoryPath(this.contentRootFolder);
+    if (
+      !tmpFilesPath ||
+      isWithinHostPath(this.outputFolder, tmpFilesPath) ||
+      !isWithinHostPath(tmpFilesPath, this.config.getRuntimeDirectories().runs)
+    ) {
+      return path.join(this.outputFolder, 'reports');
     }
     return tmpFilesPath;
   }
@@ -376,8 +396,8 @@ scenario=${this.scenarios.join(' ')}
  * Билдер конфига для упрощения его формирования по заданным параметрам для первой версии SIEMJ.
  */
 export class SiemjConfBuilder extends AbstractSiemjConfBuilder {
-  constructor(config: Configuration, contentRootPath: string) {
-    super(config, contentRootPath);
+  constructor(config: Configuration, contentRootPath: string, outputFolder?: string) {
+    super(config, contentRootPath, outputFolder);
 
     // Заполнение конфига по умолчанию.
     this.siemjConfigSection = `[DEFAULT]
@@ -385,7 +405,7 @@ export class SiemjConfBuilder extends AbstractSiemjConfBuilder {
       build_tools=${this.config.getBuildToolsDirectoryFullPath()}
       taxonomy=${this.config.getTaxonomyFullPath()}
       output_folder=${this.outputFolder}
-      temp=${this.config.getOutputDirectoryPath(this.contentRootFolder)}`;
+      temp=${path.join(this.outputFolder, 'temp')}`;
   }
 
   public getOutputParser(): SiemJOutputParser {
@@ -404,7 +424,7 @@ export class SiemjConfBuilder extends AbstractSiemjConfBuilder {
 
     // Не собираем схему, если она уже есть.
     if (!force) {
-      const schemaFilePath = this.config.getSchemaFullPath(this.contentRootFolder);
+      const schemaFilePath = this.schemaPath;
       if (fs.existsSync(schemaFilePath)) {
         Log.info(
           `Компиляция схемы не требуется, так как файл схемы уже существует: '${schemaFilePath}'`
@@ -428,7 +448,7 @@ out=\${output_folder}`;
   public addTablesDbBuilding(force = true): void {
     // Не собираем схему, если она уже есть.
     if (!force) {
-      const fptaDbFilePath = this.config.getFptaDbFilePath(this.contentRootFolder);
+      const fptaDbFilePath = path.join(this.outputFolder, this.config.getFptaDbFileName());
       if (fs.existsSync(fptaDbFilePath)) {
         Log.info(
           `Tables DB force rebuild disabled and there is a tables db file '${fptaDbFilePath}'. So this step will be skipped.`
@@ -495,8 +515,8 @@ temp=${this.getTestsTempDirectory(options.tmpFilesPath)}`;
 }
 
 export class Siemj2ConfBuilder extends AbstractSiemjConfBuilder {
-  constructor(config: Configuration, contentRootPath: string) {
-    super(config, contentRootPath);
+  constructor(config: Configuration, contentRootPath: string, outputFolder?: string) {
+    super(config, contentRootPath, outputFolder);
 
     // Заполнение конфига по умолчанию.
     this.siemjConfigSection = `[DEFAULT]
@@ -504,7 +524,7 @@ export class Siemj2ConfBuilder extends AbstractSiemjConfBuilder {
       build_tools=${this.config.getBuildToolsDirectoryFullPath()}
       taxonomy=${this.config.getTaxonomyFullPath()}
       output_folder=${this.outputFolder}
-      temp=${this.config.getOutputDirectoryPath(this.contentRootFolder)}`;
+      temp=${path.join(this.outputFolder, 'temp')}`;
   }
 
   public getOutputParser(): SiemJOutputParser {
@@ -523,7 +543,7 @@ export class Siemj2ConfBuilder extends AbstractSiemjConfBuilder {
 
     // Не собираем схему, если она уже есть.
     if (!force) {
-      const schemaFilePath = this.config.getSchemaFullPath(this.contentRootFolder);
+      const schemaFilePath = this.schemaPath;
       if (fs.existsSync(schemaFilePath)) {
         Log.info(
           `Компиляция схемы не требуется, так как файл схемы уже существует: '${schemaFilePath}'`
@@ -547,7 +567,7 @@ out=\${output_folder}`;
   public addTablesDbBuilding(force = true): void {
     // Не собираем схему, если она уже есть.
     if (!force) {
-      const fptaDbFilePath = this.config.getFptaDbFilePath(this.contentRootFolder);
+      const fptaDbFilePath = path.join(this.outputFolder, this.config.getFptaDbFileName());
       if (fs.existsSync(fptaDbFilePath)) {
         Log.info(
           `Tables DB force rebuild disabled and there is a tables db file '${fptaDbFilePath}'. So this step will be skipped.`

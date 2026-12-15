@@ -65,25 +65,6 @@ export class ContentTreeProvider implements vscode.TreeDataProvider<ContentTreeB
     // Отслеживание изменений в базе знаний для обновления дерева и сброса кеша правил.
     contentTreeProvider.watchKnowledgebase(context);
 
-    // Удаление графа нормализаций при изменении формул, чтобы при запуске тестов и прочего граф пересобрался.
-    // Остальные артефакты от формул не зависят, поэтому их не трогаем.
-    const normalizationFilesWatcher = vscode.workspace.createFileSystemWatcher('**/*.xp');
-    config.getContext().subscriptions.push(normalizationFilesWatcher);
-
-    const normalizationGraphInvalidatorCallback = async () => {
-      for (const contentRoot of config.getContentRoots()) {
-        const rootFolder = path.basename(contentRoot);
-        const normGraphFilePath = config.getNormalizationsGraphFilePath(rootFolder);
-        await fs.promises.rm(normGraphFilePath, { force: true });
-        Log.info(
-          `The normalization graph ${normGraphFilePath} was deleted after detecting a change in the formula code`
-        );
-      }
-    };
-    normalizationFilesWatcher.onDidCreate(normalizationGraphInvalidatorCallback);
-    normalizationFilesWatcher.onDidDelete(normalizationGraphInvalidatorCallback);
-    normalizationFilesWatcher.onDidChange(normalizationGraphInvalidatorCallback);
-
     // Ручное или автоматическое обновление дерева контента.
     // Явное обновление перечитывает все правила с диска, даже если изменения не попали в отслеживание файлов.
     vscode.commands.registerCommand(ContentTreeProvider.refreshTreeCommand, async () => {

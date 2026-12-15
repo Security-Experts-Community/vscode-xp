@@ -2,10 +2,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 
-import { SiemjConfigHelper } from '../../../models/siemj/siemjConfigHelper';
 import { SiemJOutputParser } from '../../../models/siemj/siemJOutputParser';
 import { Configuration } from '../../../models/configuration';
-import { XpException } from '../../../models/xpException';
 import { DialogHelper } from '../../../helpers/dialogHelper';
 import { ViewCommand } from '../../../models/command/command';
 import { Log } from '../../../extension';
@@ -46,91 +44,61 @@ export class BuildLocalizationsCommand extends ViewCommand {
         title: this.config.getMessage('View.ObjectTree.Progress.BuildAllLocalizations')
       },
       async (progress, cancellationToken: vscode.CancellationToken) => {
-        await SiemjConfigHelper.clearArtifacts(this.config);
-
-        // Если в правиле используются сабрули, тогда собираем весь граф корреляций.
-        const siemjConfContents = this.getParamsForAllRoots(this.config);
-
         this.config.getDiagnosticCollection().clear();
-
-        for (const siemjConfContentEntity of siemjConfContents) {
-          const rootFolder = siemjConfContentEntity['packagesRoot'];
-          const siemjConfContent = siemjConfContentEntity['configContent'];
-
-          if (!siemjConfContent) {
-            throw new XpException(this.config.getMessage('CouldNotGenerateSiemjConf'));
-          }
-
-          // Сохраняем конфигурационный файл для siemj.
-          const siemjConfigPath = this.config.getTmpSiemjConfigPath(rootFolder);
-          await SiemjConfigHelper.saveSiemjConfig(siemjConfContent, siemjConfigPath);
-
-          // Типовая команда выглядит так:
-          // "C:\\PTSIEMSDK_GUI.4.0.0.738\\tools\\siemj.exe" -c C:\\PTSIEMSDK_GUI.4.0.0.738\\temp\\siemj.conf main
-          const siemJOutput = await this.config
-            .getToolRunner()
-            .runSiemj(['-c', siemjConfigPath, 'main'], {
-              encoding: this.config.getSiemjOutputEncoding(),
-              outputChannel: this.config.getOutputChannel(),
-              cancellationToken: cancellationToken,
-              cwd: SiemjConfigHelper.getWorkingDirectoryPath(siemjConfigPath)
+        const manager = new SiemjManager(this.config, cancellationToken, this.params.outputParser);
+        for (const rootPath of this.config.getContentRoots()) {
+          const builder = manager.getConfigBuilder(rootPath);
+          try {
+            builder.addLocalizationsBuilding({
+              rulesSrcPath: this.params.localizationsPath,
+              force: true
             });
+            const { parsed: result, exitCode } = await manager.executeSiemjConfig(builder);
+            // Выводим ошибки и замечания для тестируемого правила.
+            for (const rfd of result.fileDiagnostics) {
+              this.config.getDiagnosticCollection().set(rfd.uri, rfd.diagnostics);
+            }
 
-          // Добавляем новые строки, чтобы разделить разные запуски утилиты
-          this.config.getOutputChannel().append('\n\n');
+            if (result.statusMessage || exitCode) {
+              Log.error(result.statusMessage);
+              DialogHelper.showError(this.config.getMessage(`Error.LocalizationBuilding`));
+              return;
+            }
 
-          // Разбираем вывод siemJ и корректируем начало строки с диагностикой (исключаем пробельные символы)
-          const result = await this.params.outputParser.parse(siemJOutput.output);
+            if (cancellationToken.isCancellationRequested) {
+              DialogHelper.showInfo(this.config.getMessage('OperationWasAbortedByUser'));
+              return;
+            }
 
-          // Выводим ошибки и замечания для тестируемого правила.
-          for (const rfd of result.fileDiagnostics) {
-            this.config.getDiagnosticCollection().set(rfd.uri, rfd.diagnostics);
+            const source = path.join(builder.outputFolder, this.config.getLocalizationsFolder());
+            const target = this.config.getResultDirectoryPath('localization');
+            const files = (await fs.promises.readdir(source)).filter((name) =>
+              name.endsWith('.lang')
+            );
+            if (!files.length) {
+              DialogHelper.showError(this.config.getMessage('Error.LocalizationBuilding'));
+              return;
+            }
+            await fs.promises.mkdir(target, { recursive: true });
+            try {
+              for (const file of files) {
+                await fs.promises.rename(path.join(source, file), path.join(target, file));
+              }
+            } catch (error) {
+              await fs.promises.rm(target, { recursive: true, force: true });
+              throw error;
+            }
+            Log.info(`Localizations saved to '${target}'`);
+            DialogHelper.showInfo(
+              this.config.getMessage(
+                'View.ObjectTree.Message.BuildAllLocalizationsCompletedSuccessfully'
+              )
+            );
+          } finally {
+            await builder.dispose();
           }
-
-          if (result.statusMessage) {
-            Log.error(result.statusMessage);
-            DialogHelper.showError(this.config.getMessage(`Error.LocalizationBuilding`));
-            return;
-          }
-
-          if (cancellationToken.isCancellationRequested) {
-            DialogHelper.showInfo(this.config.getMessage('OperationWasAbortedByUser'));
-            return;
-          }
-
-          DialogHelper.showInfo(
-            this.config.getMessage(
-              'View.ObjectTree.Message.BuildAllLocalizationsCompletedSuccessfully'
-            )
-          );
         }
       }
     );
-  }
-
-  private getParamsForAllRoots(config: Configuration): any[] {
-    const rootPaths = config.getContentRoots();
-
-    return rootPaths.map((rootPath) => {
-      const rootFolder = path.basename(rootPath);
-      const outputDirectory = config.getOutputDirectoryPath(rootFolder);
-      if (!fs.existsSync(outputDirectory)) {
-        fs.mkdirSync(outputDirectory, { recursive: true });
-      }
-
-      const siemjManager = new SiemjManager(this.config);
-      const configBuilder = siemjManager.getConfigBuilder(rootPath);
-      if (this.params.localizationsPath) {
-        configBuilder.addLocalizationsBuilding({
-          rulesSrcPath: this.params.localizationsPath,
-          force: true
-        });
-      } else {
-        configBuilder.addLocalizationsBuilding();
-      }
-
-      const siemjConfContent = configBuilder.build();
-      return { packagesRoot: rootFolder, configContent: siemjConfContent };
-    });
   }
 }

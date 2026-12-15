@@ -1,8 +1,6 @@
-import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 
-import { SiemjConfigHelper } from '../siemj/siemjConfigHelper';
 import { SiemjExecutionResult } from '../siemj/siemJOutputParser';
 
 import { Configuration } from '../configuration';
@@ -12,7 +10,6 @@ import { TestStatus } from './testStatus';
 import { AbstractSiemjConfBuilder } from '../siemj/siemjConfigBuilder';
 import { XpException } from '../xpException';
 import { GetSIEMJVersion, SIEMJVersion, SiemjManager } from '../siemj/siemjManager';
-import { OperationCanceledException } from '../operationCanceledException';
 import { isWithinHostPath } from '../../tools/hostStoragePaths';
 import { RegExpHelper } from '../../helpers/regExpHelper';
 import { BuildArtifactsCache, BuildArtifactType } from '../siemj/buildArtifactsCache';
@@ -110,17 +107,8 @@ export class IntegrationTestRunner {
     this.options = options;
     this.checkTestTool();
 
-    await SiemjConfigHelper.clearArtifacts(this.config, { keepTablesDb: true });
-
     const contentRoot = this.config.getContentRoots()[0];
-    const rootFolder = path.basename(contentRoot);
-    const outputDirPath = this.config.getOutputDirectoryPath(rootFolder);
-    if (!fs.existsSync(outputDirPath)) {
-      await fs.promises.mkdir(outputDirPath, { recursive: true });
-    }
-
     const siemjManager = new SiemjManager(this.config, this.options.cancellationToken);
-    this.configBuilder = siemjManager.getConfigBuilder(contentRoot);
 
     const buildCache = await this.addArtifactsBuilding(
       contentRoot,
@@ -133,25 +121,17 @@ export class IntegrationTestRunner {
       return upToDateResult;
     }
 
-    const siemjConfContent = this.configBuilder.build();
     const siemjExecutionResult = await siemjManager.executeSiemjConfig(
-      contentRoot,
-      siemjConfContent
+      this.configBuilder,
+      buildCache
     );
-    if (siemjExecutionResult.isInterrupted) {
-      throw new OperationCanceledException(this.config.getMessage('OperationWasAbortedByUser'));
-    }
-
-    const outputParser = this.configBuilder.getOutputParser();
-
-    const siemjResult = await outputParser.parse(siemjExecutionResult.output);
+    const siemjResult = siemjExecutionResult.parsed;
     if (siemjResult.statusMessage || siemjExecutionResult.exitCode) {
       this.config.resetDiagnostics(siemjResult.fileDiagnostics);
       throw new XpException(
         siemjResult.statusMessage || this.config.getMessage('Error.CommonBuilding')
       );
     }
-    await buildCache.commit(siemjResult);
     return siemjResult;
   }
 
@@ -183,38 +163,17 @@ export class IntegrationTestRunner {
     }
 
     const rootPath = this.config.getContentRoots()[0];
-    const rootFolder = path.basename(rootPath);
-    const outputDirPath = this.config.getOutputDirectoryPath(rootFolder);
-    if (!fs.existsSync(outputDirPath)) {
-      await fs.promises.mkdir(outputDirPath, { recursive: true });
-    }
-
     const siemjManager = new SiemjManager(this.config, this.options.cancellationToken);
-    this.configBuilder = siemjManager.getConfigBuilder(rootPath);
-    this.configBuilder.addTestsRun(rule.getDirectoryPath(), {
+    // В пакетной проверке правила последовательно используют сборку этого запуска.
+    const builder = siemjManager.getConfigBuilder(rootPath, this.configBuilder.outputFolder);
+    builder.addTestsRun(rule.getDirectoryPath(), {
       tmpFilesPath: this.options.tmpFilesPath,
       includeCorrelation:
         !(rule instanceof Aggregation) &&
         this.options.correlationCompilation !== CompilationType.DontCompile
     });
 
-    const siemjConfContent = this.configBuilder.build();
-    if (!siemjConfContent) {
-      throw new XpException(this.config.getMessage('CouldNotGenerateSiemjConf'));
-    }
-
-    const siemjExecutionResult = await siemjManager.executeSiemjConfigForRule(
-      rule,
-      siemjConfContent
-    );
-
-    if (siemjExecutionResult.isInterrupted) {
-      throw new OperationCanceledException(this.config.getMessage('OperationWasAbortedByUser'));
-    }
-
-    const outputParser = this.configBuilder.getOutputParser();
-    const siemjResult = await outputParser.parse(siemjExecutionResult.output);
-
+    const { parsed: siemjResult } = await siemjManager.executeSiemjConfig(builder);
     const executedTests = rule.getIntegrationTests();
     // Все тесты прошли, статусы не проверяем, все тесты зеленые.
     if (siemjResult.testsStatus) {
@@ -247,7 +206,22 @@ export class IntegrationTestRunner {
     return siemjResult;
   }
 
+  public async dispose(): Promise<void> {
+    await this.configBuilder.dispose();
+  }
+
   public async runOnce(
+    rule: RuleBaseItem,
+    options: IntegrationTestRunnerOptions
+  ): Promise<SiemjExecutionResult> {
+    try {
+      return await this.runSingleRule(rule, options);
+    } finally {
+      await this.dispose();
+    }
+  }
+
+  private async runSingleRule(
     rule: RuleBaseItem,
     options: IntegrationTestRunnerOptions
   ): Promise<SiemjExecutionResult> {
@@ -279,15 +253,7 @@ export class IntegrationTestRunner {
       );
     }
 
-    await SiemjConfigHelper.clearArtifacts(this.config, { keepTablesDb: true });
-
     const rootPath = rule.getContentRootPath(this.config);
-    const rootFolder = path.basename(rootPath);
-    const outputDirPath = this.config.getOutputDirectoryPath(rootFolder);
-    if (!fs.existsSync(outputDirPath)) {
-      await fs.promises.mkdir(outputDirPath, { recursive: true });
-    }
-
     const correlationsSrc = options.getCorrelationSources(rootPath, rule);
     const buildCache = await this.addArtifactsBuilding(rootPath, correlationsSrc);
 
@@ -295,25 +261,12 @@ export class IntegrationTestRunner {
       tmpFilesPath: options.tmpFilesPath,
       includeCorrelation: !!correlationsSrc
     });
-    const siemjConfContent = this.configBuilder.build();
-    if (!siemjConfContent) {
-      throw new XpException(this.config.getMessage('CouldNotGenerateSiemjConf'));
-    }
-
     const siemjManager = new SiemjManager(this.config, options.cancellationToken);
-    const siemjExecutionResult = await siemjManager.executeSiemjConfigForRule(
-      rule,
-      siemjConfContent
+    const { parsed: siemjResult } = await siemjManager.executeSiemjConfig(
+      this.configBuilder,
+      buildCache
     );
     const executedTests = rule.getIntegrationTests();
-
-    if (siemjExecutionResult.isInterrupted) {
-      throw new OperationCanceledException(this.config.getMessage('OperationWasAbortedByUser'));
-    }
-
-    const outputParser = this.configBuilder.getOutputParser();
-    const siemjResult = await outputParser.parse(siemjExecutionResult.output);
-    await buildCache.commit(siemjResult);
     var testRuleFiles = RegExpHelper.getEnrichedCorrTestEventsFileNameNew(siemjResult.rawOutput);
     executedTests.forEach((test) =>
       test.setResultFiles(testRuleFiles.get(test.getNumber().toString()))
@@ -358,11 +311,15 @@ export class IntegrationTestRunner {
     rootPath: string,
     correlationsSrc?: string[]
   ): Promise<BuildArtifactsCache> {
-    const buildCache = await BuildArtifactsCache.create(this.config, rootPath, correlationsSrc);
-    await buildCache.removeStaleArtifacts();
+    const buildCache = await BuildArtifactsCache.create(
+      this.config,
+      rootPath,
+      this.configBuilder.outputFolder,
+      { correlationsSrc }
+    );
 
     if (buildCache.needsBuild(BuildArtifactType.Normalizations)) {
-      this.configBuilder.addNormalizationsGraphBuilding(true);
+      this.configBuilder.addNormalizationsGraphBuilding();
     }
     if (buildCache.needsBuild(BuildArtifactType.Aggregations)) {
       this.configBuilder.addAggregationGraphBuilding();

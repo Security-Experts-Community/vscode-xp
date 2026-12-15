@@ -1,4 +1,4 @@
-// import * as fs from 'fs';
+import * as fs from 'fs';
 import * as vscode from 'vscode';
 import * as path from 'path';
 
@@ -55,7 +55,7 @@ export class SDKUtilitiesWrappers {
     const sdkPath = this.config.getSiemSdkDirectoryPath();
     const rootPath = rule.getContentRootPath(this.config);
     const rootFolder = path.basename(rootPath);
-    const tempPath = this.config.getTmpDirectoryPath(rootFolder);
+    const tempPath = this.config.getRandTmpSubDirectoryPath(rootFolder);
     const taxonomyPath = this.config.getTaxonomyFullPath();
     const appendixPath = this.config.getAppendixFullPath();
 
@@ -84,10 +84,14 @@ export class SDKUtilitiesWrappers {
 
     normalizerParams.push('-e');
 
-    const executeResult = await this.config.getToolRunner().runNormalizer(normalizerParams, {
-      outputChannel: this.config.getOutputChannel(),
-      env: { PTSIEM_SDK_ROOT: sdkPath }
-    });
+    await fs.promises.mkdir(tempPath, { recursive: true });
+    const executeResult = await this.config
+      .getToolRunner()
+      .runNormalizer(normalizerParams, {
+        outputChannel: this.config.getOutputChannel(),
+        env: { PTSIEM_SDK_ROOT: sdkPath }
+      })
+      .finally(() => fs.promises.rm(tempPath, { recursive: true, force: true }));
 
     if (!executeResult.output) {
       throw new XpException(`Нормализатор вернул пустую строку`);
