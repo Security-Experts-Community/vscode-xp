@@ -2,17 +2,28 @@
 
 ## Unreleased
 
-- In Docker mode on macOS, you can use Linux amd64 KBT unpacked on your Mac. Set `xpConfig.docker.localKbtDirectory` to the distribution directory so the extension can build the image for the XP container
-- In local mode, you can select an unpacked KBT version from `xpConfig.kbtVersionsDirectory`. The extension saves the selected KBT path and the paths to the language server and formatter it finds
-- KBT and local output paths inside XP storage are saved with the `${xpGlobalStorage}/` prefix. The extension reads the previous `${globalStorage}/` prefix and updates it when migrating settings. The **Show Active XP Tool Paths** command shows the resolved paths
-- Updated language server selection in `xpConfig.lspMode`. In `auto` mode, the built-in server runs when no external server is configured or discovered. In `kbt` mode, language features are unavailable if the external server is unavailable. In `legacy` mode, the built-in server runs
-- When the external language server starts or the KBT version changes, XP updates both absolute paths: `xplang_ls.taxonomy_path` for `taxonomy.json` and `xplang_ls.taxonomy_i18n_path` for the adjacent translations folder. After a bundle move, taxonomy hints use the translations at the new location
-- In Docker mode, the external language server runs on the host from an explicitly configured path. The extension copies `taxonomy.json` and its adjacent `i18n` folder from the container for taxonomy field hints. `xplang_ls.schema_path` points to the table list schema file on the host
-- The output channel shows mapped host paths for Docker operations. The macOS Docker setup wizard, KBT installation in the container, and tool launch errors are now localized
-- The command that opens extension settings filters them by the extension ID
-- The extension recognizes `SUCCESS!` as a passing correlation unit test in SIEMJ 2
-- When preparing actual events for test comparison, the extension omits fields ending in `.process.system_id`, which can change between runs
-- The Codicons font is embedded in the webview editor styles so buttons display without a separate font request
+### Event processing
+
+- **Event Processing** now handles normalization and correlation for pasted text, text files and EVTX logs. Open it from the **Object Tree** toolbar or the Command Palette. The individual file commands remain available in the Command Palette.
+- **Wrap Events** adds envelopes using the selected MIME type. XP preserves existing envelopes and converts EVTX events automatically.
+- After normalization, you can open normalized and unmatched events separately. After correlation, XP shows the number of correlated events for each content root. You can open the result file in a separate tab.
+
+### Builds and tests
+
+- XP keeps graphs and table lists across VS Code restarts. With `xpConfig.integrationTests.buildCache` enabled, XP checks the source files, KBT version and cached files before reusing them.
+- XPLang keeps the last working table list schema after a restart, a failed build or a cache cleanup. Successful builds update `lsp/schema.json`.
+- Each knowledge base has its own data folder. On startup, XP removes temporary files from ended sessions and results from those sessions older than seven days. **Clear XP cache and temporary files** lets you remove the cache, temporary files or results separately for the current knowledge base.
+- Fixed graph selection for SIEMJ and evt-tests. Folder tests now include the dependencies of all selected rules. Aggregation tests no longer replace the correlation graph with an empty graph.
+- XP recognizes `SUCCESS!` as a passing SIEMJ 2 correlation unit test. When comparing events, XP ignores fields ending in `.process.system_id` in the actual result because their values can change between runs.
+
+### KBT, Docker and the language server
+
+- In local mode, you can select a KBT version from the status bar. XP saves the paths to the distribution, language server and formatter. **Show Active XP Tool Paths** lets you copy a resolved path or open its setting.
+- Paths inside XP storage use the `${xpGlobalStorage}/` prefix. XP recognizes the previous `${globalStorage}/` prefix and updates it when migrating settings.
+- On macOS, you can build a Docker image from a local Linux x86-64 KBT distribution. Set `xpConfig.docker.localKbtDirectory` to its folder. The output channel shows paths on the Mac. The Docker setup wizard and error messages are available in English and Russian.
+- In `auto` mode, XP starts the built-in language server if no external server is configured or found in KBT. If the selected external server fails to start, the built-in server stays off. Use `kbt` for the external server only or `legacy` for the built-in server only.
+- In Docker mode, the external XPLang server runs on the host. XP copies the taxonomy and translations from the container. After you move KBT, XP updates the paths to `taxonomy.json` and `i18n` even when you open a single XP file.
+- The extension settings command shows XP settings grouped by purpose. Web editors now load button icons with their stylesheets.
 
 ## 3.21.7 (Pre-Release)
 
