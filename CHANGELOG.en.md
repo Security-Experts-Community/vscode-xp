@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Object Tree
+
+- A rule’s Git status now reflects changes to any file in its folder, including tests and localizations. The indicator updates when you stage changes and disappears when the rule is clean. A merge conflict takes precedence over other changes and displays as `!` ([#237](https://github.com/Security-Experts-Community/vscode-xp/pull/237)).
+
 ### Event processing
 
 - **Event Processing** now handles normalization and correlation for pasted text, text files and EVTX logs. Open it from the **Object Tree** toolbar or the Command Palette. The individual file commands remain available in the Command Palette.

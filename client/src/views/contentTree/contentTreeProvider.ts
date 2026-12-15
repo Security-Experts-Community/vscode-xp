@@ -43,6 +43,7 @@ import { Log } from '../../extension';
 import { GetSIEMJVersion } from '../../models/siemj/siemjManager';
 import { ContentTreeFileOperations } from './contentTreeFileOperations';
 import { ContentTreeDragAndDropController } from './contentTreeDragAndDropController';
+import { ContentTreeGitDecorations } from './contentTreeGitDecorations';
 
 export class ContentTreeProvider implements vscode.TreeDataProvider<ContentTreeBaseItem> {
   static async init(config: Configuration, knowledgebaseDirectoryPath: string): Promise<void> {
@@ -61,6 +62,9 @@ export class ContentTreeProvider implements vscode.TreeDataProvider<ContentTreeB
       dragAndDropController: new ContentTreeDragAndDropController(config, onItemsChanged)
     });
     context.subscriptions.push(contentTree);
+    if (knowledgebaseDirectoryPath) {
+      ContentTreeGitDecorations.register(context, knowledgebaseDirectoryPath);
+    }
 
     // Отслеживание изменений в базе знаний для обновления дерева и сброса кеша правил.
     contentTreeProvider.watchKnowledgebase(context);
@@ -544,11 +548,10 @@ export class ContentTreeProvider implements vscode.TreeDataProvider<ContentTreeB
   }
 
   getTreeItem(element: ContentTreeBaseItem): vscode.TreeItem {
-    // Идентификатор сохраняет раскрытые узлы и выделение при обновлении дерева,
-    // а путь позволяет теме иконок и git-у оформлять элементы как в стандартном проводнике.
-    const directoryPath = element.getDirectoryPath();
-    element.id = directoryPath;
-    element.resourceUri = vscode.Uri.file(directoryPath);
+    element.id ??= element.getDirectoryPath();
+    element.resourceUri = element.isFolder()
+      ? vscode.Uri.file(element.id)
+      : ContentTreeGitDecorations.ruleUri(element.id);
     return element;
   }
 
@@ -633,7 +636,10 @@ export class ContentTreeProvider implements vscode.TreeDataProvider<ContentTreeB
       return ContentFolder.create(directoryPath, ContentFolderType.KbRoot);
     }
 
-    return ContentTreeProvider.createContentElement(directoryPath);
+    // Имя правила в коде может отличаться от имени его каталога.
+    const item = await ContentTreeProvider.createContentElement(directoryPath);
+    item.id = directoryPath;
+    return item;
   }
 
   /**
