@@ -1,33 +1,45 @@
 # Change Log
 
-## Unreleased
-
-### Object Tree
-
-- A rule’s Git status now reflects changes to any file in its folder, including tests and localizations. The indicator updates when you stage changes and disappears when the rule is clean. A merge conflict takes precedence over other changes and displays as `!` ([#237](https://github.com/Security-Experts-Community/vscode-xp/pull/237)).
+## 3.22.0 (Release)
 
 ### Event processing
 
-- **Event Processing** now handles normalization and correlation for pasted text, text files and EVTX logs. Open it from the **Object Tree** toolbar or the Command Palette. The individual file commands remain available in the Command Palette.
-- **Wrap Events** adds envelopes using the selected MIME type. XP preserves existing envelopes and converts EVTX events automatically.
-- After normalization, you can open normalized and unmatched events separately. After correlation, XP shows the number of correlated events for each content root. You can open the result file in a separate tab.
+- Open **Event Processing** from the **Object Tree** toolbar or the Command Palette to normalize or correlate events. Paste events on the **Text** tab or choose text files or EVTX logs on the **Files** tab.
+- **Wrap Events** lets you choose a MIME type for raw events. The extension preserves existing envelopes and converts EVTX logs automatically.
+- You can open normalized and unmatched events separately. After correlation, you can see the number of matches for each content root and open the correlated events in a separate tab.
 
-### Builds and tests
+### Object Tree and editors
 
-- XP keeps graphs and table lists across VS Code restarts. With `xpConfig.integrationTests.buildCache` enabled, XP checks the source files, KBT version and cached files before reusing them.
-- XPLang keeps the last working table list schema after a restart, a failed build or a cache cleanup. Successful builds update `lsp/schema.json`.
-- Each knowledge base has its own data folder. On startup, XP removes temporary files from ended sessions and results from those sessions older than seven days. **Clear XP cache and temporary files** lets you remove the cache, temporary files or results separately for the current knowledge base.
-- Fixed graph selection for SIEMJ and evt-tests. Folder tests now include the dependencies of all selected rules. Aggregation tests no longer replace the correlation graph with an empty graph.
-- XP recognizes `SUCCESS!` as a passing SIEMJ 2 correlation unit test. When comparing events, XP ignores fields ending in `.process.system_id` in the actual result because their values can change between runs.
+- You can select multiple rules, copy them or drag them to another folder. Each copy gets a new `ObjectId`. Deleted items go to the trash.
+- Renaming a rule moves the entire folder, including tests and localizations, and keeps its tabs open. For example, renaming the normalization formula `Logon` to `User_Logon` changes the event ID `PT_Logon` to `PT_User_Logon` in the formula, localization criteria and expected test events. The field name `Logon_Type` stays the same.
+- A rule’s Git status reflects changes to any file in its folder, including tests and localizations. The indicator updates when you stage changes and shows `!` for conflicts ([#237](https://github.com/Security-Experts-Community/vscode-xp/pull/237)).
+- The metadata editor now lists RdpCoreTS, WinRM and SMBClient logs. The MITRE ATT&CK suggestions for `$category.high` now include Defense Impairment and Stealth in place of Defense Evasion.
+- Fixed missing button icons in web editors.
+- **Extension Settings** shows only VSCode-XP settings, grouped by purpose.
+
+### Localization checks and rule tests
+
+- The extension validates localization criteria against the taxonomy, counts matches and highlights empty values in the results. Saving localizations preserves indentation and skips unchanged files.
+- Integration tests now support SIEMJ 1.x and 2.x. The extension compares events from the stage under test and treats tests with `expect 0` as negative tests.
+- With SIEMJ 2.x, normalization unit tests run via `evt-tests`. The extension recognizes success messages for correlation unit tests with both SIEMJ 1.x and 2.x.
+- When comparing events, the extension ignores fields ending in `.process.system_id` in the actual event because their values can change between runs.
+- Tests run on a folder include the dependencies of all selected rules. Aggregation tests no longer overwrite the correlation graph with an empty file.
+
+### Build cache and results
+
+- Graphs and table lists persist across VS Code restarts. The extension checks the source files, KBT version and cached files before reusing them. You can turn off caching with `xpConfig.integrationTests.buildCache`.
+- The extension updates the table list schema for XPLang completions after a successful build. A failed build or a cache cleanup leaves the last working schema intact. The default location is `lsp/schema.json`.
+- Each knowledge base has its own data folder. On startup, the extension removes temporary files from sessions that have ended. It also deletes results older than seven days from those sessions.
+- **Clear XP cache and temporary files** lets you clear the cache, temporary files or results separately for the current knowledge base.
 
 ### KBT, Docker and the language server
 
-- In local mode, you can select a KBT version from the status bar. XP saves the paths to the distribution, language server and formatter. **Show Active XP Tool Paths** lets you copy a resolved path or open its setting.
-- Paths inside XP storage use the `${xpGlobalStorage}/` prefix. XP recognizes the previous `${globalStorage}/` prefix and updates it when migrating settings.
-- On macOS, you can build a Docker image from a local Linux x86-64 KBT distribution. Set `xpConfig.docker.localKbtDirectory` to its folder. The output channel shows paths on the Mac. The Docker setup wizard and error messages are available in English and Russian.
-- In `auto` mode, XP starts the built-in language server if no external server is configured or found in KBT. If the selected external server fails to start, the built-in server stays off. Use `kbt` for the external server only or `legacy` for the built-in server only.
-- In Docker mode, the external XPLang server runs on the host. XP copies the taxonomy and translations from the container. After you move KBT, XP updates the paths to `taxonomy.json` and `i18n` even when you open a single XP file.
-- The extension settings command shows XP settings grouped by purpose. Web editors now load button icons with their stylesheets.
+- In local mode, selecting a KBT version in the status bar updates the paths to KBT, XPLang and the formatter. **Show Active XP Tool Paths** lets you copy a path or open its setting.
+- The `${xpGlobalStorage}/` prefix refers to the VSCode-XP data folder in your VS Code profile (`User/globalStorage/securityexpertscommunity.xp`). For example, if `xpConfig.kbtVersionsDirectory` is set to `${globalStorage}/kbt`, the extension automatically changes it to `${xpGlobalStorage}/kbt`. You can leave the files where they are.
+- When you move your profile or switch KBT versions, the extension updates the paths to `taxonomy.json` and the `i18n` translations folder for local XPLang. This also works when you open just the normalization formula `formula.xp` without a knowledge base folder.
+- On macOS, you can run KBT tools in Docker. The setup wizard downloads KBT or builds an image from a local Linux x86-64 distribution specified in `xpConfig.docker.localKbtDirectory`. The output channel shows paths on your Mac.
+- Use `xpConfig.lspMode` to select XPLang (`kbt`) or the built-in language server (`legacy`). In `auto` mode, the built-in server starts if no XPLang path is set and KBT does not include XPLang. If XPLang fails to start, the extension does not switch servers.
+- Docker mode runs the Linux version of XPLang from KBT inside the container by default. If you have XPLang for macOS, set `xpConfig.lspServerExecutablePath` to the executable on your Mac. The extension then copies the taxonomy and translations from the container to your Mac. Other KBT tools continue to run in Docker.
 
 ## 3.21.7 (Pre-Release)
 
