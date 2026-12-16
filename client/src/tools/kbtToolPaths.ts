@@ -21,6 +21,11 @@ interface KbtToolLayout {
  * один раз, чтобы Configuration и раннеры (local/docker) не расходились.
  */
 const KBT_TOOL_LAYOUT: Record<string, KbtToolLayout> = {
+  xplang: {
+    container: 'xp-sdk/cli/evt-xp-language-server',
+    localSegments: ['xp-sdk', 'cli', 'evt-xp-language-server'],
+    appendExeOnWindows: true
+  },
   kbtools: {
     container: 'kbtools',
     localSegments: ['kbtools'],

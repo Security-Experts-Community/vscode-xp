@@ -19,6 +19,7 @@ export interface PathMappingValidationResult {
 
 export class PathMapper {
   private readonly mappings: PathMapping[];
+  private readonly containerMappings: PathMapping[];
 
   constructor(options: PathMapperOptions) {
     this.mappings = [];
@@ -42,14 +43,21 @@ export class PathMapper {
     }
 
     this.mappings.sort((a, b) => b.hostPath.length - a.hostPath.length);
+    this.containerMappings = [...this.mappings].sort(
+      (a, b) => b.containerPath.length - a.containerPath.length
+    );
   }
 
   public hostToContainer(inputPath: string): string {
+    return this.tryHostToContainer(inputPath) ?? inputPath;
+  }
+
+  public tryHostToContainer(inputPath: string): string | undefined {
     return this.mapPath(inputPath, 'hostToContainer');
   }
 
   public containerToHost(inputPath: string): string {
-    return this.mapPath(inputPath, 'containerToHost');
+    return this.mapPath(inputPath, 'containerToHost') ?? inputPath;
   }
 
   public resolveWorkspaceMount(): PathMapping | undefined {
@@ -118,9 +126,12 @@ export class PathMapper {
     );
   }
 
-  private mapPath(inputPath: string, direction: 'hostToContainer' | 'containerToHost'): string {
+  private mapPath(
+    inputPath: string,
+    direction: 'hostToContainer' | 'containerToHost'
+  ): string | undefined {
     if (!this.shouldMapInput(inputPath)) {
-      return inputPath;
+      return undefined;
     }
 
     const normalizedInput =
@@ -128,7 +139,8 @@ export class PathMapper {
         ? PathMapper.normalizeHostPath(inputPath)
         : PathMapper.normalizeContainerPath(inputPath);
 
-    for (const mapping of this.mappings) {
+    const mappings = direction === 'hostToContainer' ? this.mappings : this.containerMappings;
+    for (const mapping of mappings) {
       const from = direction === 'hostToContainer' ? mapping.hostPath : mapping.containerPath;
       const to = direction === 'hostToContainer' ? mapping.containerPath : mapping.hostPath;
 
@@ -142,7 +154,7 @@ export class PathMapper {
       }
     }
 
-    return inputPath;
+    return undefined;
   }
 
   private static joinContainerAware(basePath: string, relativePath: string): string {

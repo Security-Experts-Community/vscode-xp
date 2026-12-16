@@ -54,7 +54,7 @@
 
     "Message.KbtSettingsChanged": "Пути к KBT изменились. Чтобы новые пути применились к языковому серверу и утилитам, перезагрузите окно",
     "Message.KbtSettingsChanged.Reload": "Перезагрузить окно",
-    "Message.LspModeChanged": "Режим языкового сервера XPLang изменен. Перезагрузите окно VS Code, чтобы применить изменения",
+    "Message.LspModeChanged": "Изменились параметры запуска языкового сервера. Перезагрузите окно VS Code, чтобы применить изменения.",
 
     "Command.ResetKbtSettings.Confirmation": "Параметры путей к KBT (xpConfig.kbtBaseDirectory, xpConfig.kbtVersionsDirectory, xpConfig.lspServerExecutablePath, xpConfig.formatterExecutablePath) будут очищены во всех областях, а версия KBT выбрана заново. После этого окно VSCode будет перезагружено",
     "Command.ResetKbtSettings.Confirmation.MacOS": "Параметр xpConfig.kbtVersionsDirectory будет очищен во всех областях, а версия KBT выбрана заново. Пути к нативным языковому серверу и форматтеру (xpConfig.kbtBaseDirectory, xpConfig.lspServerExecutablePath, xpConfig.formatterExecutablePath) сохранятся: в macOS эти утилиты подключаются только через них. После этого окно VSCode будет перезагружено",
@@ -69,8 +69,10 @@
     "Error.LocalizationBuilding": "Не удалось скомпилировать правила локализации. Исправьте [ошибки в файлах](command:workbench.action.showErrorsWarnings). Если ошибок нет, проверьте [выходные данные](command:xp.commonCommands.showOutputChannel)",
     "Error.InvalidPath": "Недопустимые символы в пути {0}. Исправьте путь и повторите попытку",
 
+    "LSPServer.NotFound": "XPLang не найден. Проверьте путь к серверу или поставку KBT. В режиме kbt встроенный сервер отключен.",
+    "LSPServer.StartedInDocker": "XPLang запущен в контейнере {0}.",
     "LSPServer.ServerExecutableFoundAt": "Исполняемый файл XPLang LSP сервера найден по пути {0}",
-    "LSPServer.UsingLegacyLSPServer": "Не удалось найти исполняемый файл XPLang LSP сервера, будет использована старая версия LSP сервера",
+    "LSPServer.UsingLegacyLSPServer": "Запускается встроенный языковой сервер.",
     "LSPServer.BuiltInLspDisabled": "Не удалось запустить внешний языковой сервер «{0}». Проверьте путь в xpConfig.lspServerExecutablePath. Чтобы использовать встроенный сервер, выберите legacy в xpConfig.lspMode",
     "LSPServer.ServerHasStarted": "XPLang LSP сервер успешно запущен. PID: {0}",
 

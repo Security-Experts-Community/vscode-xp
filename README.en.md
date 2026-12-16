@@ -59,7 +59,7 @@ See the sections below for how it works and which settings are available.
 
 ### macOS Hybrid Mode
 
-On macOS, the extension runs locally in normal VS Code: UI, tree views, editors, language features, webviews, commands and knowledgebase file access stay on the host filesystem. Only operations that require `xp-kbt`, `siemj`, `normalizer-cli` or build tools are executed inside a Docker container.
+On macOS, the extension runs in a local VS Code window. In Docker mode, KBT tools and the XPLang language server run inside the container. If you have XPLang or a formatter for macOS, you can [run them on your Mac](#xp-language-server).
 
 The backend can be any Docker container that has XP tools installed. The container must bind mount the same knowledgebase directory that is opened in local VS Code, for example:
 
@@ -117,27 +117,31 @@ To verify local KBT setup after creating a container, follow these steps.
 
 ### XP language server
 
-The `xpConfig.lspMode` setting determines which language server XP starts.
+The `xpConfig.lspMode` setting determines which language server the extension starts.
 
-| Mode | How XP selects the server |
+| Mode | How the extension selects a server |
 | --- | --- |
-| `auto` | XP uses `xpConfig.lspServerExecutablePath` or searches the local KBT distribution. If no external server is configured or found, XP starts the built-in server. If the selected external server fails to start, the built-in server stays off |
-| `kbt` | XP uses only the external XPLang server. If it is unavailable, the server cannot provide completions or diagnostics |
-| `legacy` | XP starts the built-in server |
+| `auto` | The extension uses the configured XPLang path on the host. If the path is empty, it looks for XPLang in KBT in the selected environment and uses the built-in server if KBT has no XPLang executable. An invalid path or a startup failure does not trigger a switch |
+| `kbt` | XPLang only. If it is unavailable, the server cannot provide completions or diagnostics |
+| `legacy` | Built-in server only |
 
-In a local VS Code window on macOS and in Docker mode, set `xpConfig.lspServerExecutablePath` to the external server executable on the host. On macOS, you can also set `xpConfig.formatterExecutablePath` to a formatter on the host. If this path is empty, XP uses the container formatter in Docker mode.
+In Docker mode, leave `xpConfig.lspServerExecutablePath` empty to run `xp-sdk/cli/evt-xp-language-server` from `xpConfig.docker.kbtBaseDirectory` inside the container. This works with the Linux distribution of KBT.
 
-XP prompts you to reload the VS Code window after a mode change. Builds and tests can run without a language server.
+To run XPLang on your Mac, set `xpConfig.lspServerExecutablePath` to the macOS executable, for example `/Users/alice/Tools/evt-xp-language-server`. Other KBT tools continue to run in Docker. You can set `xpConfig.formatterExecutablePath` separately to use a local formatter. Docker mode uses the container formatter by default.
+
+Reload the VS Code window after changing the mode or server path. Builds and tests can run without a language server.
 
 #### Taxonomy and translated suggestions
 
-On startup and when you switch KBT versions, XP updates two absolute paths. `xplang_ls.taxonomy_path` points to `taxonomy.json`. `xplang_ls.taxonomy_i18n_path` points to the adjacent `i18n` folder containing translations for field suggestions. When you open a single XP file, the extension updates user settings. With a folder or workspace open, it also updates workspace settings.
+XPLang in Docker reads the taxonomy and translations directly from KBT. The extension sends container paths to the server and keeps host paths in VS Code settings.
 
-In local mode, XPLang reads the taxonomy from the selected KBT distribution. In Docker mode, XP copies the taxonomy and translations from the container to `lsp/taxonomy` on the host. After moving your profile, check both paths and trigger completion for the `action` field. If KBT provides a translation, the suggestion includes a description in your interface language.
+For XPLang on the host, the extension updates `xplang_ls.taxonomy_path` (the `taxonomy.json` file) and `xplang_ls.taxonomy_i18n_path` (the `i18n` translations folder). Local mode uses the selected KBT distribution. In Docker mode, the extension copies these files from the container to `lsp/taxonomy` on the host.
+
+When you open just `formula.xp`, the extension updates user settings. With a folder or workspace open, it also updates workspace settings. To check the result, trigger completion for the `action` field. If KBT provides a translation, the suggestion includes a description in your interface language.
 
 #### Table list schema
 
-`xplang_ls.schema_path` points to the table list schema on the host. XP keeps a custom path if the file exists. By default, XP uses `lsp/schema.json` in the data folder for the current knowledge base.
+`xplang_ls.schema_path` points to the table list schema on the host. The extension keeps a custom path if the file exists. The default is `lsp/schema.json` in the data folder for the current knowledge base. For XPLang in Docker, choose a file in the mounted knowledge base or output folder. The extension sends the corresponding container path to the server.
 
 If the `lsp` folder has no schema yet, XP looks in the previous output folder inside the knowledge base. XP imports a schema from a shared output folder only if the workspace settings already point to that schema. If no schema is available, XP creates a file containing an empty object `{}`. To populate it, run **VSCode-XP: Compile All Rules and Lists** from the Command Palette. A successful build updates the schema. A failed build or a cache cleanup leaves the last working schema intact.
 

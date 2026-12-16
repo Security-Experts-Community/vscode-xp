@@ -54,7 +54,7 @@
 
     "Message.KbtSettingsChanged": "The KBT paths have changed. Reload the window to apply the new paths to the language server and the utilities",
     "Message.KbtSettingsChanged.Reload": "Reload Window",
-    "Message.LspModeChanged": "Reload the VS Code window to use the selected XPLang server mode",
+    "Message.LspModeChanged": "The language server settings have changed. Reload the VS Code window to apply them.",
 
     "Command.ResetKbtSettings.Confirmation": "The KBT path settings (xpConfig.kbtBaseDirectory, xpConfig.kbtVersionsDirectory, xpConfig.lspServerExecutablePath, xpConfig.formatterExecutablePath) will be cleared in all scopes and the KBT version will be selected anew. The VSCode window will then be reloaded",
     "Command.ResetKbtSettings.Confirmation.MacOS": "The xpConfig.kbtVersionsDirectory setting will be cleared in all scopes and the KBT version will be selected anew. The paths to the native language server and formatter (xpConfig.kbtBaseDirectory, xpConfig.lspServerExecutablePath, xpConfig.formatterExecutablePath) are kept: on macOS they are the only way to enable them. The VSCode window will then be reloaded",
@@ -69,8 +69,10 @@
     "Error.LocalizationBuilding": "Could not compile localization rules. Fix [errors in files](command:workbench.action.showErrorsWarnings). If no errors were found, refer to [output data](command:xp.commonCommands.showOutputChannel).",
     "Error.InvalidPath": "Invalid characters in the path {0}. Fix the path and try again.",
 
+    "LSPServer.NotFound": "XPLang was not found. Check the server path or your KBT installation. The built-in server is disabled in kbt mode.",
+    "LSPServer.StartedInDocker": "XPLang is running in container {0}.",
     "LSPServer.ServerExecutableFoundAt": "XPLang LSP server executable found at {0}",
-    "LSPServer.UsingLegacyLSPServer": "Can't find XPLang LSP server executable, switch to legacy version",
+    "LSPServer.UsingLegacyLSPServer": "Starting the built-in language server.",
     "LSPServer.BuiltInLspDisabled": "Could not start the external language server at “{0}”. Check xpConfig.lspServerExecutablePath. To use the built-in server, set xpConfig.lspMode to legacy",
     "LSPServer.ServerHasStarted": "XPLang LSP server has successfully started. PID: {0}",
 

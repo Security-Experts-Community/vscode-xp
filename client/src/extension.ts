@@ -6,6 +6,7 @@ import { spawn } from 'child_process';
 import { workspace, ExtensionContext } from 'vscode';
 
 import {
+  DidChangeConfigurationNotification,
   InitializeParams,
   LanguageClient,
   LanguageClientOptions,
@@ -42,6 +43,13 @@ import { ClearRuntimeFilesCommand } from './models/command/clearRuntimeFilesComm
 import { CommonCommands } from './models/command/commonCommands';
 import { ToolsManager } from './models/content/toolsManager';
 import { SetKBTVersionCommand } from './models/siemj/setKBTVersionCommand';
+import {
+  dockerTaxonomyPaths,
+  dockerUriConverters,
+  prepareDockerInitializeParams,
+  resolveLanguageServer
+} from './tools/languageServer';
+import type { PathMapper } from './tools/pathMapper';
 import { MacOSContainerSetup } from './tools/macosContainerSetup';
 import { XpDocumentFormattingProvider } from './providers/xpDocumentFormattingProvider';
 
@@ -61,7 +69,7 @@ class XpLanguageClient extends LanguageClient {
     name: string,
     serverOptions: ServerOptions,
     clientOptions: LanguageClientOptions,
-    private readonly disableWorkspaceConfigurationCapability = false
+    private readonly dockerMapper?: PathMapper
   ) {
     super(id, name, serverOptions, clientOptions);
   }
@@ -75,8 +83,8 @@ class XpLanguageClient extends LanguageClient {
       workspaceCapabilities.workspaceFolders = true;
     }
 
-    if (this.disableWorkspaceConfigurationCapability) {
-      workspaceCapabilities.configuration = false;
+    if (this.dockerMapper) {
+      prepareDockerInitializeParams(params, this.dockerMapper);
     }
 
     const textDocumentCapabilities = ((capabilities as any).textDocument ??= {});
@@ -124,12 +132,6 @@ export async function activate(context: ExtensionContext): Promise<void> {
     // await ToolsManager.init(config);
 
     await config.autoSelectKbtVersionIfNeeded();
-
-    try {
-      config.autoSetLspServerExecutablePath();
-    } catch (error) {
-      Log.warn(`Error during automatic configuration setting: ${error.message}`);
-    }
 
     try {
       await config.checkUserSetting();
@@ -263,154 +265,95 @@ async function configureLSPClient(
     { scheme: 'file', language: 'flt' }
   ];
 
-  const initializationOptions = await buildKbtLspInitializationOptions(config);
-
-  try {
-    // На macOS и в Docker-режиме LSP-сервер из xpConfig.lspServerExecutablePath запускается на
-    // хосте, а инструменты XP при этом могут выполняться в контейнере.
-    if (config.isLocalMacOS() || config.shouldRunLspOnHost()) {
-      const lspServerExecutablePath = config.getResolvedLSPServerExecutablePath();
-      if (lspServerExecutablePath) {
-        Log.info(config.getMessage('LSPServer.ServerExecutableFoundAt', lspServerExecutablePath));
-        const serverOptions = createHostLspServerOptions(config, lspServerExecutablePath);
-
-        const clientOptions: LanguageClientOptions = {
-          documentSelector,
-          synchronize: {
-            configurationSection: ['xplang_ls']
-          },
-          initializationOptions,
-          outputChannel: config.getOutputChannel()
-        };
-
-        const externalClient = new XpLanguageClient(
-          lspServerExecutablePath,
-          'XP Language Server',
-          serverOptions,
-          clientOptions
-        );
-
-        try {
-          await externalClient.start();
-          notifyAboutStartedLspServer(config, externalClient, 'KBT XPLang LSP server');
-
-          return {
-            client: externalClient,
-            usesKbtFormatter: true,
-            builtInLspDisabled: true
-          };
-        } catch (error) {
-          vscode.window.showErrorMessage(
-            config.getMessage('LSPServer.FailedToStart', error.message)
-          );
-          Log.error('Failed to start KBT XPLang LSP server.', error);
-          await stopFailedLspClient(externalClient);
-        }
-
-        return {
-          client: undefined,
-          usesKbtFormatter: false,
-          builtInLspDisabled: true
-        };
-      }
-    }
-
-    if (config.getLSPMode() === 'legacy') {
-      Log.info('Skipping external KBT LSP startup because xpConfig.lspMode=legacy.');
-    } else if (config.shouldUseDockerToolRunner()) {
-      Log.info(
-        'Skipping external KBT LSP startup in Docker tool execution mode because xpConfig.lspServerExecutablePath does not point to an executable on the host. The containerized KBT LSP is not supported.'
-      );
-    } else {
-      const lspServerExecutablePath = config.getResolvedLSPServerExecutablePath();
-
-      if (lspServerExecutablePath) {
-        Log.info(config.getMessage('LSPServer.ServerExecutableFoundAt', lspServerExecutablePath));
-        // Без transport клиент общается с процессом по его stdin/stdout напрямую. Указывать
-        // TransportKind.stdio нельзя: клиент добавит в командную строку аргумент --stdio, а
-        // evt-xp-language-server его не понимает и завершается с кодом 1.
-        const serverOptions = {
-          command: lspServerExecutablePath,
-          args: [],
-          options: {
-            cwd: __dirname
-          }
-        };
-
-        const clientOptions: LanguageClientOptions = {
-          documentSelector,
-          synchronize: {
-            configurationSection: [config.getExtensionSettingsPrefix(), 'xplang_ls']
-          },
-          initializationOptions,
-          outputChannel: config.getOutputChannel()
-        };
-
-        const externalClient = new XpLanguageClient(
-          lspServerExecutablePath,
-          'XP Language Server',
-          serverOptions,
-          clientOptions
-        );
-
-        try {
-          await externalClient.start();
-          notifyAboutStartedLspServer(config, externalClient, 'KBT XPLang LSP server');
-
-          return {
-            client: externalClient,
-            usesKbtFormatter: true,
-            builtInLspDisabled: true
-          };
-        } catch (error) {
-          vscode.window.showErrorMessage(
-            config.getMessage('LSPServer.FailedToStart', error.message)
-          );
-          Log.error('Failed to start KBT XPLang LSP server.', error);
-          await stopFailedLspClient(externalClient);
-        }
-      }
-    }
-  } catch (e) {
-    Log.warn(`Exception while searching XPLang LSP server: ${e.message}`);
-  }
-
-  let externalLspServerPath: string | undefined;
-  try {
-    externalLspServerPath = config.getExternalLSPServerPath();
-  } catch (error) {
-    Log.warn(`Exception while searching XPLang LSP server: ${error.message}`);
-  }
-
-  if (externalLspServerPath) {
-    const message = config.getMessage('LSPServer.BuiltInLspDisabled', externalLspServerPath);
+  const server = await resolveLanguageServer(config).catch((error) => {
+    Log.warn(`Failed to locate XPLang: ${error.message}`);
+    return config.getLSPMode() === 'auto'
+      ? { kind: 'legacy' as const }
+      : { kind: 'unavailable' as const, configuredPath: undefined };
+  });
+  const disabled = { usesKbtFormatter: false, builtInLspDisabled: true };
+  if (server.kind === 'unavailable') {
+    const message = server.configuredPath
+      ? config.getMessage('LSPServer.BuiltInLspDisabled', server.configuredPath)
+      : config.getMessage('LSPServer.NotFound');
     Log.warn(message);
-    vscode.window.showWarningMessage(message);
-    return {
-      client: undefined,
-      usesKbtFormatter: false,
-      builtInLspDisabled: true
-    };
+    void vscode.window.showWarningMessage(message);
+    return disabled;
   }
 
-  if (config.getLSPMode() === 'kbt') {
-    Log.warn(
-      'XPLang LSP server is not started: xpConfig.lspMode=kbt allows only an external server, but it was not found.'
-    );
-    return {
-      client: undefined,
-      usesKbtFormatter: false,
-      builtInLspDisabled: true
+  if (server.kind !== 'legacy') {
+    const mapper = server.kind === 'docker' ? server.mapper : undefined;
+    const initializationOptions = await buildKbtLspInitializationOptions(config, mapper);
+    const useHostStreams = config.shouldUseDockerToolRunner() || config.isLocalMacOS();
+    // With no explicit transport the client uses stdio without appending --stdio to XPLang.
+    const options: ServerOptions =
+      server.kind === 'docker'
+        ? { command: 'docker', args: server.args }
+        : useHostStreams
+          ? createHostLspServerOptions(config, server.executable)
+          : { command: server.executable, args: [], options: { cwd: __dirname } };
+
+    const location =
+      server.kind === 'docker' ? `${server.container}:${server.executable}` : server.executable;
+    Log.info(config.getMessage('LSPServer.ServerExecutableFoundAt', location));
+
+    const clientOptions: LanguageClientOptions = {
+      documentSelector,
+      initializationOptions,
+      outputChannel: config.getOutputChannel(),
+      synchronize: {
+        configurationSection: useHostStreams
+          ? ['xplang_ls']
+          : [config.getExtensionSettingsPrefix(), 'xplang_ls']
+      }
     };
+    if (mapper) {
+      clientOptions.uriConverters = dockerUriConverters(mapper);
+      // XPLang loads the taxonomy on didChangeConfiguration. VS Code stores host paths.
+      clientOptions.middleware = {
+        workspace: {
+          didChangeConfiguration: () => {
+            const schema = config.getKBTLSPConfiguration().get<string>('schema_path')?.trim();
+            const settings = {
+              ...initializationOptions,
+              schema_path: schema ? mapper.tryHostToContainer(schema) : undefined
+            };
+            return externalClient.sendNotification(DidChangeConfigurationNotification.type, {
+              settings: { xplang_ls: settings }
+            });
+          }
+        }
+      };
+    }
+
+    const externalClient = new XpLanguageClient(
+      location,
+      'XP Language Server',
+      options,
+      clientOptions,
+      mapper
+    );
+    try {
+      await externalClient.start();
+      notifyAboutStartedLspServer(
+        config,
+        externalClient,
+        'KBT XPLang LSP server',
+        server.kind === 'docker' ? server.container : undefined
+      );
+      return { client: externalClient, usesKbtFormatter: true, builtInLspDisabled: true };
+    } catch (error) {
+      void vscode.window.showErrorMessage(
+        config.getMessage('LSPServer.FailedToStart', error.message)
+      );
+      Log.error(`Failed to start XPLang at '${location}'.`, error);
+      await stopFailedLspClient(externalClient);
+      return disabled;
+    }
   }
 
   Log.info(config.getMessage('LSPServer.UsingLegacyLSPServer'));
 
-  /**
-   * Legacy LSP server
-   */
-
-  // Показывает общую информацию по наведению на конструкцию.
   await XpHoverProvider.init(config);
 
   const serverModule = context.asAbsolutePath(path.join('server', 'out', 'server.js'));
@@ -427,29 +370,7 @@ async function configureLSPClient(
 
   // Конфигурирование клиента для доступа к LSP.
   const clientOptions: LanguageClientOptions = {
-    // Заменяем поддерживаемый формат на наш.
-    documentSelector: [
-      {
-        scheme: 'file',
-        language: 'xp'
-      },
-      {
-        scheme: 'file',
-        language: 'co'
-      },
-      {
-        scheme: 'file',
-        language: 'en'
-      },
-      {
-        scheme: 'file',
-        language: 'agr'
-      },
-      {
-        scheme: 'file',
-        language: 'flt'
-      }
-    ],
+    documentSelector,
     synchronize: {
       // Notify the server about file changes to '.clientrc files contained in the workspace
       fileEvents: workspace.createFileSystemWatcher('**/.clientrc')
@@ -481,22 +402,19 @@ async function configureLSPClient(
 }
 
 async function buildKbtLspInitializationOptions(
-  config: Configuration
+  config: Configuration,
+  mapper?: PathMapper
 ): Promise<Record<string, string>> {
   const initializationOptions: Record<string, string> = {
     locale: vscode.env.language
   };
 
-  const shouldUseHostPathsForLsp = config.shouldRunLspOnHost();
-  const mapLspPath = (value: string) =>
-    shouldUseHostPathsForLsp ? value : config.mapPathForExecution(value);
-
-  // Taxonomy и schema резолвятся независимо: отсутствие KBT-таксономии не должно мешать
-  // построению schema (и наоборот), поэтому каждый шаг обёрнут в собственный try.
   try {
-    const { taxonomyPath, taxonomyI18nPath } = await config.updateLspTaxonomyPaths();
-    initializationOptions.taxonomy_path = mapLspPath(taxonomyPath);
-    initializationOptions.taxonomy_i18n_path = mapLspPath(taxonomyI18nPath);
+    const paths = mapper
+      ? dockerTaxonomyPaths(config.getKbtBaseDirectory())
+      : await config.updateLspTaxonomyPaths();
+    initializationOptions.taxonomy_path = paths.taxonomyPath;
+    initializationOptions.taxonomy_i18n_path = paths.taxonomyI18nPath;
   } catch (error) {
     Log.warn(`Failed to prepare KBT LSP taxonomy paths: ${error.message}`);
   }
@@ -504,7 +422,12 @@ async function buildKbtLspInitializationOptions(
   try {
     const schemaPath = await config.ensureLspSchemaPath();
     if (schemaPath) {
-      initializationOptions.schema_path = mapLspPath(schemaPath);
+      const mapped = mapper ? mapper.tryHostToContainer(schemaPath) : schemaPath;
+      if (mapped) {
+        initializationOptions.schema_path = mapped;
+      } else {
+        Log.warn(`XPLang schema is outside the configured Docker mounts: '${schemaPath}'.`);
+      }
     } else {
       Log.info(
         'KBT LSP schema is not available yet. Starting without schema_path; build schema to enable schema-based diagnostics and completions.'
@@ -593,7 +516,23 @@ function subscribeToKbtSettingsChanges(context: ExtensionContext, config: Config
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(async (event) => {
       // LSP-клиент создаётся при активации, поэтому смена сервера тоже требует перезагрузки окна.
-      if (event.affectsConfiguration(`${config.getExtensionSettingsPrefix()}.lspMode`)) {
+      if (
+        [
+          'lspMode',
+          'toolExecutionMode',
+          'docker.containerName',
+          'docker.composeFile',
+          'docker.serviceName',
+          'docker.kbtBaseDirectory',
+          'docker.workspaceHostPath',
+          'docker.workspaceContainerPath',
+          'docker.outputDirectoryPath'
+        ].some((key) =>
+          event.affectsConfiguration(`${config.getExtensionSettingsPrefix()}.${key}`)
+        ) ||
+        (config.shouldUseDockerToolRunner() &&
+          event.affectsConfiguration('xpConfig.outputDirectoryPath'))
+      ) {
         await offerWindowReload(config.getMessage('Message.LspModeChanged'), config);
         return;
       }
@@ -652,8 +591,16 @@ async function stopFailedLspClient(failedClient: LanguageClient): Promise<void> 
 function notifyAboutStartedLspServer(
   config: Configuration,
   startedClient: LanguageClient,
-  serverKind: string
+  serverKind: string,
+  container?: string
 ): void {
+  if (container) {
+    const message = config.getMessage('LSPServer.StartedInDocker', container);
+    Log.info(message);
+    void vscode.window.showInformationMessage(message);
+    return;
+  }
+
   const serverProcess = startedClient['_serverProcess'];
   const pid = serverProcess?.pid;
 

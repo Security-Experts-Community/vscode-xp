@@ -148,15 +148,40 @@ export class DockerToolRunner implements ToolRunner {
     });
   }
 
+  private async prepareContainer(): Promise<string> {
+    await this.ensureDockerAvailable();
+    const containerName = await this.getContainerName();
+    await this.ensureContainerRunning(containerName);
+    await this.ensureSdkCliToolsExecutable(containerName);
+    return containerName;
+  }
+
+  public async getLanguageServer() {
+    const container = await this.prepareContainer();
+    const executable = this.getContainerKbtTool(getContainerToolRelativePath('xplang'));
+    const check = await ProcessHelper.execute(
+      'docker',
+      ['exec', container, 'test', '-x', executable],
+      { encoding: 'utf-8' }
+    );
+    if (check.exitCode !== 0) {
+      Log.warn(`XPLang is unavailable in ${container} at '${executable}': ${check.output.trim()}`);
+      return undefined;
+    }
+
+    return {
+      container,
+      executable,
+      args: this.buildDockerExecArgs(container, executable, [])
+    };
+  }
+
   public async runTool(
     command: string,
     args: string[],
     options: ToolRunOptions = {}
   ): Promise<ExecutionResult> {
-    await this.ensureDockerAvailable();
-    const containerName = await this.getContainerName();
-    await this.ensureContainerRunning(containerName);
-    await this.ensureSdkCliToolsExecutable(containerName);
+    const containerName = await this.prepareContainer();
 
     const mappingValidation = this.pathMapper.validateMapping();
     if (!mappingValidation.isValid) {

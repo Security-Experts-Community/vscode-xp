@@ -453,7 +453,7 @@ export class Configuration {
         containerName: this.getWorkspaceConfiguration().get<string>('docker.containerName'),
         composeFile: this.getWorkspaceConfiguration().get<string>('docker.composeFile'),
         serviceName: this.getWorkspaceConfiguration().get<string>('docker.serviceName'),
-        workspaceHostPath: this.getWorkspaceConfiguration().get<string>('docker.workspaceHostPath'),
+        workspaceHostPath: this.getDockerWorkspaceHostPath(),
         workspaceContainerPath: this.getWorkspaceConfiguration().get<string>(
           'docker.workspaceContainerPath'
         ),
@@ -1601,23 +1601,8 @@ export class Configuration {
 
   public getDirectLSPServerExecutablePath(): string {
     const configuration = this.getWorkspaceConfiguration();
-    const lspServerExecutablePath = configuration.get<string>('lspServerExecutablePath');
+    const lspServerExecutablePath = configuration.get<string>('lspServerExecutablePath')?.trim();
     return this.resolveKbtHostPath(lspServerExecutablePath);
-  }
-
-  /**
-   * Внешний LSP-сервер: явно заданный в xpConfig.lspServerExecutablePath (даже если файла по этому
-   * пути нет) или найденный в каталоге KBT. Если он есть, встроенный LSP не запускается.
-   */
-  public getExternalLSPServerPath(): string | undefined {
-    if (this.getLSPMode() === 'legacy') {
-      return undefined;
-    }
-
-    return (
-      this.getExplicitKbtPath('lspServerExecutablePath') ??
-      this.getResolvedLSPServerExecutablePath()
-    );
   }
 
   public getDirectFormatterExecutablePath(): string {
@@ -1691,45 +1676,6 @@ export class Configuration {
     }
 
     return formatterPath;
-  }
-
-  /**
-   * Проверяет, что LSP-сервер удаётся найти, и пишет об этом в лог.
-   */
-  public autoSetLspServerExecutablePath(): void {
-    if (this.getLSPMode() === 'legacy') {
-      Log.info('Skipping KBT LSP auto-detection because xpConfig.lspMode=legacy.');
-      return;
-    }
-
-    if (this.isLocalMacOS()) {
-      Log.info(
-        'Skipping KBT LSP auto-detection on macOS. Set xpConfig.lspServerExecutablePath to use a native XPLang language server.'
-      );
-      return;
-    }
-
-    if (this.shouldUseDockerToolRunner()) {
-      Log.info(
-        'Skipping local KBT LSP auto-detection in Docker tool execution mode. Set xpConfig.lspServerExecutablePath to run an XPLang language server on the host; the containerized KBT LSP is not launched because host file URIs are not mapped into the LSP protocol yet.'
-      );
-      return;
-    }
-
-    if (this.getExplicitKbtPath('lspServerExecutablePath')) {
-      return;
-    }
-
-    try {
-      const fullPath = this.getResolvedLSPServerExecutablePath();
-      if (fullPath) {
-        Log.info(`Detected LSP server executable: ${fullPath}`);
-      } else {
-        Log.warn('LSP server executable not found');
-      }
-    } catch (error) {
-      Log.warn(`Failed to detect the LSP server executable: ${error.message}`);
-    }
   }
 
   public getLogLevel(): LogLevel {
