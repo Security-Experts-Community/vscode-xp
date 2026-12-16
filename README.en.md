@@ -173,8 +173,6 @@ Use one window to check which events your [normalization formulas](https://githu
 
 After normalization, XP shows counts for normalized and unmatched events. You can open each group separately. After correlation, XP groups results by content root. If any rules matched, select **Open Correlated Events** to open the result file in a separate tab.
 
-The **Normalize Events from Files** and **Correlate Events from Files** commands remain available in the Command Palette.
-
 ## For developers
 
 The extension is being developed by the [Security Experts Community](https://github.com/Security-Experts-Community). You can take part in the project and contribute your expertise to it. The current list of project issues is published [in the issue list](https://github.com/Security-Experts-Community/vscode-xp/issues). The list of tasks can be found in a convenient form [in the repository project](https://github.com/orgs/Security-Experts-Community/projects/2/views/3).

@@ -402,6 +402,14 @@
       ],
       "commandPalette": [
         {
+          "command": "xp.retroCorrelationShow",
+          "when": "false"
+        },
+        {
+          "command": "xp.contentTree.normalizeEventsFromFiles",
+          "when": "false"
+        },
+        {
           "command": "xp.contentTree.openToSideCommand",
           "when": "false"
         },
