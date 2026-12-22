@@ -177,6 +177,27 @@ Use one window to check which events your [normalization formulas](https://githu
 
 After normalization, XP shows counts for normalized and unmatched events. You can open each group separately. After correlation, XP groups results by content root. If any rules matched, select **Open Correlated Events** to open the result file in a separate tab.
 
+## Tests, results and content checks
+
+- Open **Search content** in the **Object Tree**. Search matches names and paths, and the **Types** filter narrows the results. **Relations** shows where correlation rules reference the selected item. Potential matches are marked separately.
+- Test editors let you edit table assertions. After an integration test, **Execution path** shows the stage details available in the saved result.
+- **XP: Test results** shows the most recent result for each saved test run in the current window. You can open a test file, rerun failed tests or preview proposed changes to expectations. Rerun the tests after applying changes.
+- In **Content checks**, choose the entire repository, uncommitted changes, a branch comparison, or specific files and folders. Then run the checks available for that scope.
+- `xpConfig.showSourceFileButtons` shows buttons that open source files from the metadata, localization, table and test editors. The buttons are hidden by default. Changing the setting keeps unsaved edits.
+- For local SIEM normalization graphs in a trusted workspace, `xpConfig.graphAppendixSource` uses `appendix.xp` from KBT (`kbt`, the default) or requires `contracts/xp_appendix/appendix.xp` in the knowledge base (`workspace`). In `auto` mode, the extension uses the knowledge base file when present and falls back to KBT otherwise. `xpConfig.normalizationUnitAppendix` controls the use of the KBT appendix in normalization unit tests separately.
+
+To pack one SIEM package in a knowledge base with a single content root, set `package` on the task in `.vscode/tasks.json` alongside `"type": "XP"` and `"mode": "SIEM"`. Use the name of an existing package folder under `packages`, for example `"package": "demo"` for `packages/demo`.
+
+## Local MCP server
+
+The MCP server is disabled by default. It requires Node.js 20 or later in the VS Code Extension Host. Update VS Code if the endpoint command reports an older host runtime. Enable `xpConfig.mcp.enabled` in a trusted VS Code window containing the intended knowledge base. The server listens only on `127.0.0.1`. Set `xpConfig.mcp.port` to `0` to choose a free port automatically.
+
+In the Command Palette, run **XP: Show MCP Server Endpoint**. The notification shows the endpoint. Use its copy button to copy the endpoint and token to the clipboard. Pass the token in the `Authorization: Bearer <token>` header. For a persistent token of at least 16 characters, set `xpConfig.mcp.token` in your VS Code user settings.
+
+Start with `xp_workspace_status` to identify the knowledge base and check capabilities and tool readiness. `xp_tests_run` runs saved tests and returns a job ID. Use `xp_jobs_status` and `xp_jobs_results` to read progress and results.
+
+Preview changes and confirm the selected edits before applying them. The extension rechecks the knowledge base and the inputs on which the plan depends. The bundled reference describes all 52 tools. [MCP tools](agent-skills/xp-mcp-server/TOOLS.md)
+
 ## For developers
 
 The extension is being developed by the [Security Experts Community](https://github.com/Security-Experts-Community). You can take part in the project and contribute your expertise to it. The current list of project issues is published [in the issue list](https://github.com/Security-Experts-Community/vscode-xp/issues). The list of tasks can be found in a convenient form [in the repository project](https://github.com/orgs/Security-Experts-Community/projects/2/views/3).
