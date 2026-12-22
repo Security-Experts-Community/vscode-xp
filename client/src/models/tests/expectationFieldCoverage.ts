@@ -1,4 +1,4 @@
-import { normalizationImplicitFields } from './normalizationEventPolicy';
+import { normalizationImplicitFields, type NormalizationFqdnEvidence } from './normalizationEventPolicy';
 
 /** Generated transport/enrichment bookkeeping is not an untested domain field. */
 export const CORRELATION_GENERATED_FIELDS = [
@@ -14,7 +14,7 @@ export function preserveUnitEnrichmentLabels(kind: 'normalization' | 'correlatio
 }
 
 export function unassertedEventFields(expected: Record<string, unknown>, actual: Record<string, unknown>,
-  correlation: boolean, preserveLabels = false, appendixFqdn = false): string[] {
+  correlation: boolean, preserveLabels = false, appendixFqdn: NormalizationFqdnEvidence = false): string[] {
   // An expected drop is reported by the SDK with the discarded event's payload.
   // Only the fields explicitly asserted in expect matter for this outcome.
   if (correlation && expected._dropped === true && actual._dropped === true) return [];

@@ -1,3 +1,6 @@
+/** A failed control permits no new FQDN assertion, without claiming appendix provenance. */
+export type NormalizationFqdnEvidence = boolean | 'unverified';
+
 const APPENDIX_HOST_INPUTS: Readonly<Record<string, readonly string[]>> = {
   'event_src.host': ['event_src.fqdn', 'event_src.hostname', 'event_src.ip', 'recv_ipv4', 'recv_ipv6', 'recv_host'],
   'src.host': ['src.fqdn', 'src.hostname', 'src.ip', 'src.mac'],
@@ -32,7 +35,7 @@ export function normalizationComparableEvent(event: Record<string, unknown>, isT
 }
 
 /** Generated NF expectations omit implicit fields only when not explicitly asserted already. */
-export function normalizationImplicitFields(event: Record<string, unknown>, appendixFqdn = false): string[] {
+export function normalizationImplicitFields(event: Record<string, unknown>, appendixFqdn: NormalizationFqdnEvidence = false): string[] {
   return [...normalizationIgnoredFields(event), ...(appendixFqdn ? ['event_src.fqdn'] : []), ...(event.importance === 'info' ? ['importance'] : [])];
 }
 

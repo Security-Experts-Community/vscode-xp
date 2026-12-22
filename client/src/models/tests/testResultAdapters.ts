@@ -249,7 +249,7 @@ export async function completedUnitTestResult(
   try {
   const result = replay(snapshot);
   result.output = test.getOutput();
-  if (test.appendixFqdn) result.appendixFqdn = true;
+  if (test.appendixFqdn !== undefined) result.appendixFqdn = test.appendixFqdn;
   if (executionError) {
     if (executionError instanceof OperationCanceledException) result.status = 'cancelled';
     result.error = messageOf(executionError);

@@ -46,7 +46,7 @@ import { CommandHelper } from '../../helpers/commandHelper';
 import { SortHelper } from '../../helpers/sortHelper';
 import { Log } from '../../extension';
 import { GetSIEMJVersion } from '../../models/siemj/siemjManager';
-import { ContentExplorerUi, decorateExplorerSearchResult, ExplorerBackend, ExplorerEntry, ExplorerFilter, explorerTypes, ExplorerType } from './contentExplorerUi';
+import { ContentExplorerUi, decorateExplorerSearchResult, ExplorerBackend, ExplorerEntry, ExplorerFilter, explorerTypes } from './contentExplorerUi';
 import { ContentSearchTree, contentPathKey, isInsideContentRoot } from './contentSearchTree';
 import { ContentTreeSelection } from './contentTreeSelection';
 import { ContentEditorSelection } from '../contentEditorSelection';

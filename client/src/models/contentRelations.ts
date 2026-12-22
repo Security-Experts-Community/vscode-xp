@@ -135,6 +135,20 @@ const ignoredSegment = (name: string) => {
   const lower = name.toLowerCase();
   return ignoredDirectories.has(lower) || isTransientContentArtifact(name);
 };
+/** Scope used by the source inventory, including directory lifecycle events. */
+export function isContentRelationsInventoryPath(root: string, file: string): boolean {
+  const relative = path.relative(root, file);
+  const segments = relative ? relative.split(path.sep) : [];
+  return !path.isAbsolute(relative) && !segments.includes('..') &&
+    !['contracts', '_extra'].includes(segments[0]?.toLowerCase()) && !segments.some(ignoredSegment);
+}
+
+export function isContentRelationsSourcePath(root: string, file: string): boolean {
+  return isContentRelationsInventoryPath(root, file) &&
+    (Object.prototype.hasOwnProperty.call(kinds, path.extname(file).toLowerCase()) ||
+     path.basename(file).toLowerCase() === 'metainfo.yaml');
+}
+
 const producerFields = new Set(['id', 'correlation_name', 'event_src.rule']);
 const discriminatorFields = new Set([
   'event_src.vendor', 'event_src.title', 'event_src.provider', 'event_src.subsys', 'msgid'

@@ -25,8 +25,6 @@ import { readIntegrationOutput } from '../tests/integrationOutputIdentity';
 import { inspectLocalization } from '../diagnostics/sdkLocalizationDiagnostics';
 import { hasLosslessJsonNumbers } from '../../helpers/jsonNumberSafety';
 import { UNSAFE_JSON_NUMBER_MESSAGE } from '../../helpers/losslessJson';
-import { PerformanceTrace } from '../../helpers/performanceTrace';
-import { IntegrationTest } from '../tests/integrationTest';
 
 export class EmptyNormalizationInputException extends XpException {}
 

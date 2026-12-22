@@ -76,10 +76,7 @@ export class Enrichment extends RuleBaseItem {
     // Переименовываем директорию с правилом
     const parentDirectoryPath = this.getParentPath();
 
-    let newRuleDirectoryPath: string;
     if (parentDirectoryPath && fs.existsSync(parentDirectoryPath)) {
-      newRuleDirectoryPath = path.join(parentDirectoryPath, newRuleName);
-
       // Переименовываем в коде правила.
       const ruleCode = await this.getRuleCode();
 

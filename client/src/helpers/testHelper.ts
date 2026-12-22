@@ -3,7 +3,7 @@ import { compressJsonTestBlocks } from './jsonTestBlocks';
 import { hasLosslessJsonNumbers, preservesJsonMembers } from './jsonNumberSafety';
 import { isLosslessJsonObject, losslessJsonTruthy, matchesLosslessEventSubset, parseLosslessJson, stringifyLosslessJson, UNSAFE_JSON_NUMBER_MESSAGE } from './losslessJson';
 import { contentMutationMessage } from './contentMutationMessages';
-import { missingNormalizationHost, normalizationImplicitFields } from '../models/tests/normalizationEventPolicy';
+import { missingNormalizationHost, normalizationImplicitFields, type NormalizationFqdnEvidence } from '../models/tests/normalizationEventPolicy';
 import { preserveJsonExpectationLayout } from './jsonExpectationLayout';
 import { isEventAssertionField, preserveServiceExpectationFields } from '../models/tests/eventAssertionPolicy';
 import * as os from 'os';
@@ -1148,7 +1148,7 @@ export class TestHelper {
   }
 
 
-  public static cleanNormalizationExpectedEvent(actualEvent: string, existingExpectedEvent?: string, appendixFqdn = false): string {
+  public static cleanNormalizationExpectedEvent(actualEvent: string, existingExpectedEvent?: string, appendixFqdn: NormalizationFqdnEvidence = false): string {
     // Retain the same lossless-number and explicit service-ID safeguards as the unit editor.
     const object = JSON.parse(TestHelper.cleanGeneratedExpectedEvent(actualEvent, existingExpectedEvent));
     const existing = existingExpectedEvent?.trim() ? JSON.parse(existingExpectedEvent) : {};

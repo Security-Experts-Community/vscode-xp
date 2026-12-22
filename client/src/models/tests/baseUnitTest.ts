@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 
 import { TestStatus } from './testStatus';
+import type { NormalizationFqdnEvidence } from './normalizationEventPolicy';
 import { Configuration } from '../configuration';
 import { RuleBaseItem } from '../content/ruleBaseItem';
 
@@ -58,8 +59,8 @@ export abstract class BaseUnitTest extends vscode.TreeItem {
     return this._actualEvent;
   }
 
-  /** Set only after an SDK control run on the same input without the appendix. */
-  public appendixFqdn?: boolean;
+  /** The control without appendix distinguishes generated, explicit and unverified FQDN. */
+  public appendixFqdn?: NormalizationFqdnEvidence;
 
   public setActualEvent(actualEvent: string): void {
     this.appendixFqdn = undefined;

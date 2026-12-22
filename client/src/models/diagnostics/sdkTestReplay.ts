@@ -1,4 +1,5 @@
 import { readIntegrationOutput } from '../tests/integrationOutputIdentity';
+import type { NormalizationFqdnEvidence } from '../tests/normalizationEventPolicy';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
@@ -48,7 +49,7 @@ export interface ReplayCaseResult {
   kind: IndexedTestCase['kind'];
   status: ReplayStatus;
   actualEvents: Record<string, unknown>[];
-  appendixFqdn?: boolean;
+  appendixFqdn?: NormalizationFqdnEvidence;
   /** Original event JSON, including numbers outside the exact JS Number range. */
   actualEventJson?: string[];
   inputHash: string;
@@ -472,7 +473,7 @@ export class SdkTestReplay {
               : new NormalizationUnitTestsRunner(scoped.config, rule.getUnitTestOutputParser())
             : new CorrelationUnitTestsRunner(scoped.config, rule.getUnitTestOutputParser());
         await runner.run(unit, { useAppendix: options.useAppendix, cancellationToken: token });
-        if (unit.appendixFqdn) result.appendixFqdn = true;
+        if (unit.appendixFqdn !== undefined) result.appendixFqdn = unit.appendixFqdn;
       }
       for (const [file, source] of observed) {
         if ((await fs.promises.readFile(file, 'utf8')) !== source)

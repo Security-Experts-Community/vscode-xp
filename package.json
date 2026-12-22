@@ -14,7 +14,9 @@
     "url": "https://github.com/Security-Experts-Community/vscode-xp/issues"
   },
   "publisher": "SecurityExpertsCommunity",
-  "activationEvents": [],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "categories": [
     "Snippets",
     "Formatters",
@@ -1159,6 +1161,11 @@
         "command": "xp.diagnostics.apply",
         "title": "%xp.diagnostics.apply%",
         "category": "XP"
+      },
+      {
+        "command": "xp.mcp.showEndpoint",
+        "title": "%xp.mcp.showEndpoint%",
+        "category": "XP"
       }
     ],
     "configuration": [
@@ -1475,6 +1482,32 @@
             "default": "",
             "markdownDescription": "%xp.xpConfig.docker.serviceNameDescription%",
             "order": 2
+          }
+        }
+      },
+      {
+        "title": "%xp.configuration.mcp%",
+        "properties": {
+          "xpConfig.mcp.enabled": {
+            "scope": "window",
+            "type": "boolean",
+            "default": false,
+            "restricted": true,
+            "markdownDescription": "%xp.xpConfig.mcp.enabledDescription%"
+          },
+          "xpConfig.mcp.port": {
+            "scope": "window",
+            "type": "integer",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 65535,
+            "markdownDescription": "%xp.xpConfig.mcp.portDescription%"
+          },
+          "xpConfig.mcp.token": {
+            "scope": "machine",
+            "type": "string",
+            "default": "",
+            "markdownDescription": "%xp.xpConfig.mcp.tokenDescription%"
           }
         }
       }

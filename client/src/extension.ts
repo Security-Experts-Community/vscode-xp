@@ -53,6 +53,8 @@ import type { PathMapper } from './tools/pathMapper';
 import { MacOSContainerSetup } from './tools/macosContainerSetup';
 import { XpDocumentFormattingProvider } from './providers/xpDocumentFormattingProvider';
 import { TestResultsCommands } from './views/testResults/testResultsCommands';
+import { AgentServiceContainer, reportAgentLspState } from './agentApi/agentServiceContainer';
+import { McpServerController } from './mcp/mcpServerController';
 import { RepositoryDiagnosticsCommands } from './views/diagnostics/repositoryDiagnosticsCommands';
 import { MetadataMergeCommands } from './views/diagnostics/metadataMergeCommands';
 import { EditorDocumentSession } from './views/editorDocumentSession';
@@ -61,6 +63,8 @@ import { NativeLspPaths, prepareNativeLspSchema, withNativeLspPaths } from './to
 import { NativeStartupRevalidation } from './tools/nativeStartupRevalidation';
 
 export let Log: Logger;
+export let agentServices: AgentServiceContainer | undefined;
+let mcpController: McpServerController | undefined;
 let client: LanguageClient | undefined;
 let nativeLspCancellation: vscode.CancellationTokenSource | undefined;
 let siemCustomPackingTaskProvider: vscode.Disposable | undefined;
@@ -108,6 +112,13 @@ class XpLanguageClient extends LanguageClient {
   }
 }
 
+function startAgentServices(config: Configuration, context: ExtensionContext): void {
+  agentServices = new AgentServiceContainer(config, Log);
+  mcpController = new McpServerController(config, agentServices, Log);
+  context.subscriptions.push(agentServices, mcpController);
+  mcpController.initialize(context.subscriptions);
+}
+
 export async function activate(context: ExtensionContext): Promise<void> {
   try {
     // Инициализация реестр глобальных параметров.
@@ -140,6 +151,16 @@ export async function activate(context: ExtensionContext): Promise<void> {
     Log.info(`OS Type: ${os.type()}`);
     Log.info(`OS Release: ${os.release()}`);
 
+    if (!vscode.workspace.workspaceFolders?.length) {
+      CommonCommands.init(config);
+      ClearRuntimeFilesCommand.init(config);
+      await InitKBRootCommand.init(config);
+      await ContentTreeProvider.init(config, undefined);
+      reportAgentLspState('unavailable');
+      startAgentServices(config, context);
+      return;
+    }
+
     await UserSettingsManager.init(config);
     // await ToolsManager.init(config);
 
@@ -164,6 +185,9 @@ export async function activate(context: ExtensionContext): Promise<void> {
     // Конфигурирование LSP.
     const lspStartupResult = await configureLSPClient(context, config);
     client = lspStartupResult.client;
+    const refreshAgentLsp = () => reportAgentLspState(client?.isRunning() ? 'available' : 'unavailable');
+    refreshAgentLsp();
+    if (client) context.subscriptions.push(client.onDidChangeState(refreshAgentLsp));
 
     const rootPath =
       vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0
@@ -200,7 +224,8 @@ export async function activate(context: ExtensionContext): Promise<void> {
       } catch (error) {
         Log.warn(`Failed to determine SIEMJ version: ${error.message}`);
         if (!config.isLocalMacOS()) {
-          throw error;
+          // Keep the settings commands and MCP available after a failed KBT probe.
+          void ExceptionHelper.show(error);
         }
       }
     }
@@ -208,6 +233,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
     InitKBRootCommand.init(config);
     await RetroCorrelationViewController.init(config);
     CommonCommands.init(config);
+    startAgentServices(config, context);
     subscribeToKbtSettingsChanges(context, config);
     siemCustomPackingTaskProvider = vscode.tasks.registerTaskProvider(
       XPPackingTaskProvider.Type,
@@ -269,6 +295,11 @@ export async function activate(context: ExtensionContext): Promise<void> {
 export async function deactivate(): Promise<void> | undefined {
   const cancellation = nativeLspCancellation;
   cancellation?.cancel();
+  await mcpController?.stop().catch(error => Log.warn('XP MCP server shutdown failed.', error));
+  mcpController = undefined;
+  await agentServices?.shutdown(10_000).catch(error => Log.warn('XP agent services shutdown failed.', error));
+  agentServices = undefined;
+  reportAgentLspState('unavailable');
   if (siemCustomPackingTaskProvider) {
     siemCustomPackingTaskProvider.dispose();
   }

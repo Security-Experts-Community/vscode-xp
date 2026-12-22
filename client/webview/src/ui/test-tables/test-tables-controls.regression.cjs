@@ -55,6 +55,7 @@ const Provider = load(path.join(root, 'client/src/views/unitTestEditor/unitTestE
     withProgress: async (_options, fn) => { backendCalls.push('progress'); return fn({ report() {} }); }
   } },
   '../../models/content/normalization': { Normalization },
+  '../../helpers/contentFileAdmission': load(path.join(root, 'client/src/helpers/contentFileAdmission.ts')),
   '../../models/tests/testStatus': {TestStatus:{Unknown:'Unknown'}},
   '../tableListsEditor/webViewProviderBase': { WebViewProviderBase: class {} },
   '../../helpers/dialogHelper': { DialogHelper: { showWarning() {}, showInfo() {} } },

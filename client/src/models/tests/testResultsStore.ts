@@ -203,7 +203,10 @@ export class TestResultsStore implements vscode.Disposable {
     // Exact file hashes include ctime-aware cache verification, so preserved
     // mtime/size edits to formula/contracts cannot bless an older SDK result.
     const includeAppendix = config.useAppendixInUnitTests?.() ?? true;
-    const dependencies = [...sources, config.getTaxonomyFullPath(), config.getAppendixFullPath()];
+    const appendix = includeAppendix
+      ? (config.getOptionalAppendixFullPath ? config.getOptionalAppendixFullPath() : config.getAppendixFullPath())
+      : undefined;
+    const dependencies = [...sources, config.getTaxonomyFullPath(), ...(appendix ? [appendix] : [])];
     const hashes = new Array<string>(dependencies.length);
     await runWithConcurrency(dependencies.map((file, index) => ({ file, index })), 16, async ({ file, index }) => {
       hashes[index] = `${canonical(file)}|${await diagnosticFileHash(file, token, { fresh: true })}`;

@@ -1,5 +1,12 @@
 **
 
+!agent-skills/xp-mcp-server/README.md
+!agent-skills/xp-mcp-server/SKILL.md
+!agent-skills/xp-mcp-server/ARCHITECTURE.md
+!agent-skills/xp-mcp-server/TOOLS.md
+!agent-skills/xp-mcp-server/TROUBLESHOOTING.md
+!agent-skills/xp-mcp-server/scripts/e2e-smoke.js
+
 !LICENSE
 
 !NOTICE.md
@@ -23,6 +30,7 @@
 
 
 !client/out/extension.js
+!client/out/mcpRuntime.js
 !client/out/ui.js
 !client/out/test-tables-integration.js
 !server/out/server.js

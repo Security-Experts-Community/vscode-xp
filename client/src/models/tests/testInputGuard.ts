@@ -8,7 +8,11 @@ export function unsavedTestDependency(config: Configuration, root: string, norma
   let owners: string[] | undefined, shared: string[] = [];
   if (normalizationSources?.length) {
     try {
-      shared = [config.getTaxonomyFullPath(),config.getAppendixFullPath()].map(file=>path.resolve(file));
+      const useAppendix = config.useAppendixInUnitTests?.() ?? true;
+      const appendix = useAppendix
+        ? (config.getOptionalAppendixFullPath ? config.getOptionalAppendixFullPath() : config.getAppendixFullPath())
+        : undefined;
+      shared = [config.getTaxonomyFullPath(), ...(appendix ? [appendix] : [])].map(file=>path.resolve(file));
       owners = normalizationSources.map(file=>path.dirname(path.resolve(file)));
     } catch { /* Unknown configuration retains the conservative repository-wide guard. */ }
   }

@@ -19,6 +19,7 @@ import { publishUnitTestDiagnostics } from './unitTestDiagnostics';
 import { normalizationComparableEvent } from './normalizationEventPolicy';
 import { eventAssertionFields } from './eventAssertionPolicy';
 import { runInSharedOutput } from '../siemj/sharedOutputQueue';
+import { Log } from '../../extension';
 
 export class NormalizationUnitTestsRunner implements UnitTestRunner {
   constructor(
@@ -142,18 +143,19 @@ export class NormalizationUnitTestsRunner implements UnitTestRunner {
         !Object.prototype.hasOwnProperty.call(expectationObject, 'event_src.fqdn') &&
         this.config.getOptionalAppendixFullPath?.()) {
       if (options?.cancellationToken?.isCancellationRequested) return cancelled();
-      let control: ExecutionResult;
+      unitTest.appendixFqdn = 'unverified';
       try {
-        control = await this.getNormalizerResult(unitTest, { ...options, useAppendix: false });
+        const control = await this.getNormalizerResult(unitTest, { ...options, useAppendix: false });
+        const plain = parseSdkTestResult(control, 'normalization');
+        if (plain.kind === 'cancelled' || options?.cancellationToken?.isCancellationRequested) return cancelled();
+        if (plain.kind === 'success') {
+          const original = JSON.parse(plain.events[0]);
+          if (original['event_src.fqdn'] === fqdn) unitTest.appendixFqdn = false;
+          else if (original['event_src.fqdn'] == null && original['event_src.hostname'] === fqdn) unitTest.appendixFqdn = true;
+        }
       } catch (error) {
         if (error instanceof vscode.CancellationError || options?.cancellationToken?.isCancellationRequested) return cancelled();
-        throw error;
-      }
-      const plain = parseSdkTestResult(control, 'normalization');
-      if (plain.kind === 'cancelled' || options?.cancellationToken?.isCancellationRequested) return cancelled();
-      if (plain.kind === 'success') {
-        const original = JSON.parse(plain.events[0]);
-        unitTest.appendixFqdn = original['event_src.fqdn'] == null && original['event_src.hostname'] === fqdn;
+        Log.warn('Could not verify the origin of event_src.fqdn without the appendix.', error);
       }
     }
 

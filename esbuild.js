@@ -8,6 +8,15 @@ const baseConfig = {
 };
 
 const clientOutDirectoryPath = './client/out';
+const externalMcpRuntime = {
+  name: 'external-mcp-runtime',
+  setup(buildApi) {
+    // Keep the separately bundled SDK out of the default Extension Host entry point.
+    buildApi.onResolve({ filter: /^\.\/mcpRuntime\.js$/ }, () => ({
+      path: './mcpRuntime.js', external: true
+    }));
+  }
+};
 const clientConfig = {
   ...baseConfig,
   platform: 'node',
@@ -18,10 +27,21 @@ const clientConfig = {
   outfile: `${clientOutDirectoryPath}/extension.js`,
   external: ['vscode'],
   plugins: [
+    externalMcpRuntime,
     clean({
       patterns: [clientOutDirectoryPath]
     })
   ]
+};
+
+const mcpRuntimeConfig = {
+  ...baseConfig,
+  platform: 'node',
+  target: 'node20',
+  mainFields: ['module', 'main'],
+  format: 'cjs',
+  entryPoints: ['./client/src/mcp/mcpRuntime.ts'],
+  outfile: `${clientOutDirectoryPath}/mcpRuntime.js`
 };
 
 const uiConfig = {
@@ -65,7 +85,7 @@ const testTablesConfig = {
       });
       const client = await context({
         ...clientConfig,
-        plugins: [{
+        plugins: [externalMcpRuntime, {
           name: 'watch-clean-once',
           setup(buildApi) {
             clean({ patterns: [clientOutDirectoryPath] }).setup({
@@ -85,12 +105,13 @@ const testTablesConfig = {
       });
       await client.watch();
       await firstClientBuildFinished;
+      const mcp = await context(mcpRuntimeConfig);
       const ui = await context(uiConfig);
       const server = await context(serverConfig);
       const testTables = await context(testTablesConfig);
-      await Promise.all([ui.watch(), server.watch(), testTables.watch()]);
+      await Promise.all([mcp.watch(), ui.watch(), server.watch(), testTables.watch()]);
       const stop = async () => {
-        await Promise.all([client.dispose(), ui.dispose(), server.dispose(), testTables.dispose()]);
+        await Promise.all([client.dispose(), mcp.dispose(), ui.dispose(), server.dispose(), testTables.dispose()]);
         process.exit(0);
       };
       process.once('SIGINT', stop);
@@ -101,6 +122,7 @@ const testTablesConfig = {
     } else {
       await build(clientConfig);
       console.log('\x1b[32m✓ \x1b[34mclient \x1b[37mbuild \x1b[32mcomplete\x1b[0m');
+      await build(mcpRuntimeConfig);
       await build(uiConfig);
       await build(testTablesConfig);
       console.log('\x1b[32m✓ \x1b[35mui-toolkit \x1b[37mbuild \x1b[32mcomplete\x1b[0m');

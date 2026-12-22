@@ -122,5 +122,10 @@
 	"xp.diagnostics.preview": "Preview Test Replacements",
 	"xp.diagnostics.repository": "Check Entire Repository with SDK",
 	"xp.diagnostics.uncommitted": "Check uncommitted content",
-	"xp.metadata.resolveConflicts": "Resolve metadata conflicts…"
+	"xp.metadata.resolveConflicts": "Resolve metadata conflicts…",
+	"xp.configuration.mcp": "MCP",
+	"xp.mcp.showEndpoint": "Show MCP Server Endpoint",
+	"xp.xpConfig.mcp.enabledDescription": "Enable the authenticated, loopback-only MCP server in a trusted workspace. Disabled by default. Connected agents can run tools and apply explicit content changes.",
+	"xp.xpConfig.mcp.portDescription": "Local MCP port. 0 chooses a free port for this window. Use Show MCP Server Endpoint to obtain the address.",
+	"xp.xpConfig.mcp.tokenDescription": "Optional stable bearer token (at least 16 characters). Keep it in machine/user settings, never in KB files. Empty generates a random token per start; reveal it only with Show MCP Server Endpoint."
 }
