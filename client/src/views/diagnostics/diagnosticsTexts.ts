@@ -291,7 +291,8 @@ const findingTypeNames: Record<string, readonly [en: string, ru: string]> = {
   'localization-template-placeholder': ['Unfilled localization template', 'Не заполнен шаблон локализации'],
   'invalid-localization-yaml': ['Invalid localization YAML', 'Некорректный YAML локализации'],
   'localization-fallback': ['Default system localization', 'Системная локализация по умолчанию'],
-  'localization-empty-placeholder': ['Empty localization fields', 'Пустые поля локализации'],
+  'localization-empty-placeholder': ['No value', 'Нет значения'],
+  'localization-unknown-field': ['Unknown field', 'Неизвестное поле'],
   'localization-missing-text': ['Missing selected localization text', 'Отсутствует выбранный текст локализации'],
   'localization-missing-test-context': ['Missing localization test context', 'Недостаточно контекста теста локализации'],
   'localization-not-covered': ['Localization branch not covered', 'Ветка локализации не покрыта'],
@@ -357,6 +358,8 @@ const findingCopy: FindingCopy[] = [
   ['missing-localization-text', 'Пустой EventDescription.', 'EventDescription is empty.'],
   ['orphan-localization-text', 'Для текста нет критерия в metainfo.', 'The text has no criterion in metainfo.'],
   ['placeholder-language-difference', 'RU и EN используют разные поля; проверьте, что это намеренно.', 'RU and EN use different fields; check that this is intentional.'],
+  ['placeholder-language-difference', 'Наборы подстановок RU/EN различаются.', 'RU/EN placeholder sets differ.'],
+  ['localization-unknown-field', 'В таксономии отсутствуют поля подстановки.', 'The placeholder fields are absent from the taxonomy.'],
   ['localization-template-placeholder', 'В описании локализации осталась незаполненная заглушка из шаблона.', 'The localization description still contains an unfinished authoring-template placeholder.'],
   ['localization-template-placeholder', 'В тексте события осталась незаполненная заглушка из шаблона.', 'The event text still contains an unfinished authoring-template placeholder.'],
   ['invalid-localization-yaml', 'EventDescriptions должен быть массивом.', 'EventDescriptions must be an array'],
@@ -445,7 +448,7 @@ export function localizeDiagnosticFindingMessage(
   if (code === 'unknown-routing-not-replayed' && (match = /^(\d+) raw\/pipeline-кандидатов имеют неизвестный маршрут\. Они перечислены в impact; SDK-прогон всех кандидатов можно включить отдельно\.$/.exec(message)))
     return ru ? message : `${match[1]} raw-event/pipeline candidates have unknown routing. They are listed in dependencies; SDK replay of all candidates can be enabled separately.`;
   if (code === 'localization-empty-placeholder' && (match = /^Не заполнены поля выбранной локализации: ([\s\S]*)$/.exec(message)))
-    return ru ? message : `Fields required by the selected localization are empty: ${match[1]}`;
+    return ru ? 'В событии нет значений для полей локализации.' : 'The event has no values for localization fields.';
   if (code === 'unmapped-input' && (match = /^Входное событие (\d+) относится к кандидату, но не совпадает с полным прежним SDK-результатом; происхождение не доказано$/.exec(message)))
     return ru ? message : `Input event ${match[1]} is a candidate but does not match the full previous SDK result; its origin has not been established.`;
   if (code === 'validation-failed' && (match = /^Требуется изменение логики\/ожиданий вручную: ([\s\S]*)$/.exec(message)))

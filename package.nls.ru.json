@@ -112,5 +112,15 @@
 	"xp.contentTree.relations": "Связи",
 	"xp.contentTree.revealFile": "Показать в Проводнике",
 	"xp.contentTree.search": "Поиск контента",
-	"xp.explorer.openToSide": "Открыть сбоку"
+	"xp.explorer.openToSide": "Открыть сбоку",
+	"xp.diagnostics.affected": "Проверка контента",
+	"xp.diagnostics.apply": "Применить проверенные замены",
+	"xp.diagnostics.captureBaseline": "Запомнить SDK-результаты до правки",
+	"xp.diagnostics.changeActions": "Действия с изменениями Git…",
+	"xp.diagnostics.mr": "Проверить MR",
+	"xp.diagnostics.open": "Проверка контента",
+	"xp.diagnostics.preview": "Предпросмотр замен в тестах",
+	"xp.diagnostics.repository": "Проверить весь репозиторий через SDK",
+	"xp.diagnostics.uncommitted": "Проверить незакоммиченный контент",
+	"xp.metadata.resolveConflicts": "Разрешить конфликты меты…"
 }

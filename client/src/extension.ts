@@ -53,6 +53,8 @@ import type { PathMapper } from './tools/pathMapper';
 import { MacOSContainerSetup } from './tools/macosContainerSetup';
 import { XpDocumentFormattingProvider } from './providers/xpDocumentFormattingProvider';
 import { TestResultsCommands } from './views/testResults/testResultsCommands';
+import { RepositoryDiagnosticsCommands } from './views/diagnostics/repositoryDiagnosticsCommands';
+import { MetadataMergeCommands } from './views/diagnostics/metadataMergeCommands';
 import { EditorDocumentSession } from './views/editorDocumentSession';
 import { SiemjManager } from './models/siemj/siemjManager';
 import { NativeLspPaths, prepareNativeLspSchema, withNativeLspPaths } from './tools/nativeLspSchema';
@@ -112,6 +114,8 @@ export async function activate(context: ExtensionContext): Promise<void> {
     const config = await Configuration.init(context);
     Log = Logger.init(config);
     new TestResultsCommands(config, context);
+    new RepositoryDiagnosticsCommands(config, context);
+    new MetadataMergeCommands(config, context);
     context.subscriptions.push(
       vscode.commands.registerCommand('xp.commonCommands.showActiveToolPaths', () =>
         showActiveToolPaths(config)

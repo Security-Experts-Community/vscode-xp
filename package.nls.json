@@ -112,5 +112,15 @@
 	"xp.contentTree.relations": "Relations",
 	"xp.contentTree.revealFile": "Reveal in File Explorer",
 	"xp.contentTree.search": "Search content",
-	"xp.explorer.openToSide": "Open to the Side"
+	"xp.explorer.openToSide": "Open to the Side",
+	"xp.diagnostics.affected": "Content checks",
+	"xp.diagnostics.apply": "Apply Verified Replacements",
+	"xp.diagnostics.captureBaseline": "Capture SDK Results Before Changes",
+	"xp.diagnostics.changeActions": "Git content actions…",
+	"xp.diagnostics.mr": "Check MR",
+	"xp.diagnostics.open": "Content checks",
+	"xp.diagnostics.preview": "Preview Test Replacements",
+	"xp.diagnostics.repository": "Check Entire Repository with SDK",
+	"xp.diagnostics.uncommitted": "Check uncommitted content",
+	"xp.metadata.resolveConflicts": "Resolve metadata conflicts…"
 }

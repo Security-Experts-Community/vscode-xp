@@ -278,6 +278,16 @@
           "command": "xp.contentTree.search",
           "when": "view == KnowledgebaseTree",
           "group": "navigation@0"
+        },
+        {
+          "command": "xp.metadata.resolveConflicts",
+          "when": "view == KnowledgebaseTree",
+          "group": "dots_checks@3"
+        },
+        {
+          "command": "xp.diagnostics.open",
+          "when": "view == KnowledgebaseTree",
+          "group": "navigation@5"
         }
       ],
       "view/item/context": [
@@ -465,6 +475,11 @@
           "command": "xp.contentTree.loadIssues",
           "when": "view == KnowledgebaseTree && viewItem == contentLoadError",
           "group": "Common@1"
+        },
+        {
+          "command": "xp.diagnostics.affected",
+          "when": "view == KnowledgebaseTree && (viewItem == Normalization || viewItem == Correlation || viewItem == Enrichment || viewItem == Aggregation || viewItem == Macros || viewItem == Table || viewItem == AnotherFolder || viewItem == PackageFolder)",
+          "group": "verify@2"
         }
       ],
       "commandPalette": [
@@ -518,6 +533,38 @@
         },
         {
           "command": "xp.contentTree.loadIssues",
+          "when": "false"
+        },
+        {
+          "command": "xp.diagnostics.changeActions",
+          "when": "false"
+        },
+        {
+          "command": "xp.diagnostics.uncommitted",
+          "when": "false"
+        },
+        {
+          "command": "xp.diagnostics.mr",
+          "when": "false"
+        },
+        {
+          "command": "xp.diagnostics.repository",
+          "when": "false"
+        },
+        {
+          "command": "xp.diagnostics.affected",
+          "when": "false"
+        },
+        {
+          "command": "xp.diagnostics.captureBaseline",
+          "when": "false"
+        },
+        {
+          "command": "xp.diagnostics.preview",
+          "when": "false"
+        },
+        {
+          "command": "xp.diagnostics.apply",
           "when": "false"
         }
       ],
@@ -739,6 +786,22 @@
       {
         "command": "xp.contentTree.onTableSelectionChange",
         "key": "ctrl+alt+o",
+        "when": "focusedView == KnowledgebaseTree && !inputFocus && !listMultiSelection",
+        "args": {
+          "xpTreeShortcut": true
+        }
+      },
+      {
+        "command": "xp.diagnostics.affected",
+        "key": "ctrl+alt+f",
+        "when": "focusedView == KnowledgebaseTree && !inputFocus && !listMultiSelection",
+        "args": {
+          "xpTreeShortcut": true
+        }
+      },
+      {
+        "command": "xp.diagnostics.captureBaseline",
+        "key": "ctrl+alt+b",
         "when": "focusedView == KnowledgebaseTree && !inputFocus && !listMultiSelection",
         "args": {
           "xpTreeShortcut": true
@@ -1038,6 +1101,64 @@
         "title": "%xp.contentTree.actions%",
         "category": "XP",
         "icon": "$(ellipsis)"
+      },
+      {
+        "command": "xp.diagnostics.open",
+        "title": "%xp.diagnostics.open%",
+        "category": "XP",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "xp.diagnostics.changeActions",
+        "title": "%xp.diagnostics.changeActions%",
+        "category": "XP",
+        "icon": "$(git-compare)"
+      },
+      {
+        "command": "xp.diagnostics.uncommitted",
+        "title": "%xp.diagnostics.uncommitted%",
+        "category": "XP",
+        "icon": "$(git-compare)"
+      },
+      {
+        "command": "xp.diagnostics.mr",
+        "title": "%xp.diagnostics.mr%",
+        "category": "XP",
+        "icon": "$(git-pull-request)"
+      },
+      {
+        "command": "xp.metadata.resolveConflicts",
+        "title": "%xp.metadata.resolveConflicts%",
+        "category": "XP",
+        "icon": "$(git-merge)"
+      },
+      {
+        "command": "xp.diagnostics.repository",
+        "title": "%xp.diagnostics.repository%",
+        "category": "XP",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "xp.diagnostics.affected",
+        "title": "%xp.diagnostics.affected%",
+        "category": "XP",
+        "icon": "$(references)"
+      },
+      {
+        "command": "xp.diagnostics.captureBaseline",
+        "title": "%xp.diagnostics.captureBaseline%",
+        "category": "XP",
+        "icon": "$(save)"
+      },
+      {
+        "command": "xp.diagnostics.preview",
+        "title": "%xp.diagnostics.preview%",
+        "category": "XP"
+      },
+      {
+        "command": "xp.diagnostics.apply",
+        "title": "%xp.diagnostics.apply%",
+        "category": "XP"
       }
     ],
     "configuration": [

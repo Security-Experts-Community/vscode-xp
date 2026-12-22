@@ -260,6 +260,10 @@ export class ContentTreeProvider implements vscode.TreeDataProvider<ContentTreeB
         withContentActionTarget(ContentTreeProvider.verifyFolderCommand,async (item: ContentTreeBaseItem) => {
           const command = new ContentCheckingCommand(config, item);
           await CommandHelper.singleExecutionCommand(command);
+          if (command.publishedTestPaths) {
+            await vscode.commands.executeCommand('xp.tests.results', item,
+              { folderRun: true, testPaths: command.publishedTestPaths });
+          }
         })
       )
     );
