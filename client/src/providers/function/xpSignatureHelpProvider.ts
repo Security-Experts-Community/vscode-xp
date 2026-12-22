@@ -37,7 +37,9 @@ export class XpSignatureHelpProvider implements vscode.SignatureHelpProvider {
 
       // Не нашел другого способа сделать интервал между параметрами и примером кода.
       const lastParamIndex = instance.params.length - 1;
-      instance.params[lastParamIndex] += '\n\n';
+      if (lastParamIndex >= 0) {
+        instance.params[lastParamIndex] += '\n\n';
+      }
 
       return instance;
     });
@@ -80,47 +82,59 @@ export class XpSignatureHelpProvider implements vscode.SignatureHelpProvider {
     document: vscode.TextDocument,
     position: vscode.Position,
     token: vscode.CancellationToken
-  ): Promise<vscode.SignatureHelp> {
-    // Получаем функцию для дополнения.
-    const textLine = document.lineAt(position.line);
-    const functionName = this.parser.parse(textLine.text, position.character);
-
-    if (!functionName) {
-      return this.getStub('Имя функции');
+  ): vscode.ProviderResult<vscode.SignatureHelp> {
+    if (token?.isCancellationRequested) {
+      return undefined;
+    }
+    const prefix = document.getText(new vscode.Range(new vscode.Position(0, 0), position));
+    const call = this.parser.parseCall(prefix, prefix.length);
+    if (!call) {
+      return undefined;
     }
 
-    const foundSignature = this.signatures.find((s) => s.name === functionName);
-    if (!foundSignature) {
-      return this.getStub(functionName);
+    const matches = new Map<string, CompleteSignature>();
+    for (const item of this.signatures) {
+      if (item.name === call.name && !matches.has(item.signature)) matches.set(item.signature, item);
     }
-
-    return Promise.resolve(this.getSignature(foundSignature));
+    if (!matches.size) return undefined;
+    const help = new vscode.SignatureHelp();
+    help.signatures = [...matches.values()].map(item => this.getSignature(item))
+      .sort((a, b) => a.parameters.length - b.parameters.length);
+    const index = help.signatures.findIndex(item => item.parameters.length > call.activeParameter);
+    help.activeSignature = index < 0 ? help.signatures.length - 1 : index;
+    help.activeParameter = Math.min(call.activeParameter,
+      Math.max(help.signatures[help.activeSignature].parameters.length - 1, 0));
+    return help;
   }
 
-  private getSignature(sign: CompleteSignature): vscode.SignatureHelp {
+  private getSignature(sign: CompleteSignature): vscode.SignatureInformation {
     const descriptions = new vscode.MarkdownString();
 
     // Описание.
-    descriptions.appendMarkdown(sign.description);
+    descriptions.appendMarkdown(sign.description || '');
 
     // Строки описания параметров.
-    sign.params.forEach((p) => descriptions.appendCodeblock(p));
+    (sign.params || []).forEach((p) => descriptions.appendCodeblock(p));
 
     // Строки описания примеров.
-    sign.examples.forEach((p) => descriptions.appendCodeblock(p));
+    (sign.examples || []).forEach((p) => descriptions.appendCodeblock(p));
 
-    const signatureHelp = new vscode.SignatureHelp();
-    signatureHelp.signatures = [new vscode.SignatureInformation(sign.signature, descriptions)];
-
-    return signatureHelp;
-  }
-
-  private getStub(functionName: string): Promise<vscode.SignatureHelp> {
-    const stub = new CompleteSignature();
-    stub.description = `Тут скоро будет список параметров. **Stay tuned!**`;
-    stub.name = functionName;
-
-    const signature = this.getSignature(stub);
-    return Promise.resolve(signature);
+    const information = new vscode.SignatureInformation(sign.signature || sign.name, descriptions);
+    const parameters = /\((.*)\)/.exec(sign.signature || '')?.[1];
+    // Commas inside a list parameter do not introduce new arguments.
+    if (parameters) {
+      let depth = 0, start = 0;
+      for (let i = 0; i <= parameters.length; i++) {
+        const c = parameters[i];
+        if (c === '[') depth++;
+        if (c === ']') depth = Math.max(0, depth - 1);
+        if (i !== parameters.length && (c !== ',' || depth)) continue;
+        information.parameters.push(new vscode.ParameterInformation(
+          parameters.slice(start, i).trim(), sign.params?.[information.parameters.length]
+        ));
+        start = i + 1;
+      }
+    }
+    return information;
   }
 }

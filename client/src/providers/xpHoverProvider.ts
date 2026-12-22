@@ -7,7 +7,7 @@ import { FileSystemHelper } from '../helpers/fileSystemHelper';
 import { TaxonomyHelper } from '../helpers/taxonomyHelper';
 import { Configuration } from '../models/configuration';
 import { Log } from '../extension';
-import { ParserHelper } from '../helpers/parserHelper';
+import { maskXpSource } from '../helpers/xpSource';
 import { FunctionsLocalePathLocator } from '../models/locator/functionsLocalePathLocator';
 
 export class XpHoverProvider implements vscode.HoverProvider {
@@ -41,7 +41,7 @@ export class XpHoverProvider implements vscode.HoverProvider {
 
       // Не нашел другого способа сделать интервал между параметрами и примером кода.
       const lastParamIndex = instance.params.length - 1;
-      instance.params[lastParamIndex] += '\n\n';
+      if (lastParamIndex >= 0) instance.params[lastParamIndex] += '\n\n';
 
       return instance;
     });
@@ -75,6 +75,10 @@ export class XpHoverProvider implements vscode.HoverProvider {
           {
             scheme: 'file',
             language: 'agr'
+          },
+          {
+            scheme: 'file',
+            language: 'flt'
           }
         ],
         xpHoverProvider
@@ -90,12 +94,21 @@ export class XpHoverProvider implements vscode.HoverProvider {
     token: vscode.CancellationToken
   ): vscode.ProviderResult<vscode.Hover> {
     // Получаем функцию для дополнения.
+    if (token?.isCancellationRequested) return undefined;
     const line = document.lineAt(position.line);
     if (line.isEmptyOrWhitespace) {
       return null;
     }
 
-    const selectedToken = ParserHelper.parseTokenWithInsidePosition(line, position);
+    // Keep multiline strings and comments masked. The current line alone is
+    // sufficient only for callers that supply a single TextLine.
+    const complete = typeof document.getText === 'function' && typeof document.offsetAt === 'function';
+    const code = maskXpSource(complete ? document.getText() : line.text);
+    const offset = complete ? document.offsetAt(position) : position.character;
+    let start = offset, end = offset;
+    while (start > 0 && /[\w.$]/.test(code[start - 1])) start--;
+    while (end < code.length && /[\w.$]/.test(code[end])) end++;
+    const selectedToken = code[start - 1] === ':' ? '' : code.slice(start, end);
 
     // Если выделенный токен это функция или таксономическое поле
     const foundFuncSignatures = this.signatures.filter((s) => s.name === selectedToken);
@@ -110,7 +123,10 @@ export class XpHoverProvider implements vscode.HoverProvider {
     });
 
     if (foundFuncSignatures.length >= 1) {
-      return this.getFuncHover(foundFuncSignatures[0]);
+      const unique = new Map<string, CompleteSignature>();
+      for (const sign of foundFuncSignatures)
+        if (!unique.has(sign.signature)) unique.set(sign.signature, sign);
+      return new vscode.Hover([...unique.values()].flatMap(sign => this.getFuncHover(sign).contents));
     }
 
     if (foundTaxonomyField) {

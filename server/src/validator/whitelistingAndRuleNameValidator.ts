@@ -3,63 +3,42 @@ import { Diagnostic, DiagnosticSeverity } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 
 import { IValidator } from './IValidator';
-import { getDocumentSettings } from '../server';
+import { sourceFor } from './sourceMask';
+import { whitelistCalls, quotedValue } from './sourceMask';
 
 export class WhitelistingAndRuleNameValidator extends IValidator {
-  constructor() {
-    super(['co']);
+  constructor(locale?: string) {
+    super(['co'], locale);
   }
 
-  async validateImpl(textDocument: TextDocument): Promise<Diagnostic[]> {
-    if (!this._languageIds.includes(textDocument.languageId)) {
-      return [];
-    }
-
-    const text = textDocument.getText();
+  protected validateImpl(textDocument: TextDocument, limit: number): Diagnostic[] {
+    const source = sourceFor(textDocument);
     const diagnostics: Diagnostic[] = [];
 
-    // Ищем имя правила.
-    const rulePattern = /rule (\S+)\s*:/gm;
-    const ruleResult = rulePattern.exec(text);
-    if (!ruleResult) {
-      return diagnostics;
-    }
-
-    // Ищем вайтлистинг правила.
-    const whitelistingPattern = /filter::CheckWL_\S+?\s*\(\s*"(.+?)"/gm;
-
-    const settings = await getDocumentSettings(textDocument.uri);
-    let problems = 0;
-    let whitelistingResult: RegExpExecArray | null;
-    const ruleName = ruleResult[1];
-    while (
-      (whitelistingResult = whitelistingPattern.exec(text)) &&
-      problems < settings.maxNumberOfProblems
-    ) {
-      problems++;
-
-      if (whitelistingResult.length != 2) continue;
-
-      const whitelistingRuleName = whitelistingResult[1];
+    const rules = [...source.code.matchAll(/(?<![\w.$:])rule\s+([A-Za-z_]\w*)\s*:/g)];
+    if (rules.length !== 1) return diagnostics;
+    const ruleName = rules[0][1];
+    for (const call of whitelistCalls(source)) {
+      if (diagnostics.length >= limit) break;
+      const argument = call.arguments[0];
+      if (!argument) continue;
+      const whitelistingRuleName = quotedValue(argument.text);
+      if (whitelistingRuleName === undefined) continue;
 
       if (ruleName === whitelistingRuleName) {
         continue;
       }
 
-      // Получение позиции ошибки.
-      const commonMatch = whitelistingResult[0];
-      const groupMatch = whitelistingResult[1];
-
-      const startPosition = whitelistingResult.index + commonMatch.indexOf(groupMatch);
-      const endPosition = startPosition + groupMatch.length;
+      const startPosition = argument.start + 1;
+      const endPosition = argument.end - 1;
 
       const diagnostic: Diagnostic = {
-        severity: DiagnosticSeverity.Error,
+        severity: DiagnosticSeverity.Warning,
         range: {
           start: textDocument.positionAt(startPosition),
           end: textDocument.positionAt(endPosition)
         },
-        message: 'Отличается имя корреляции и первый параметр макроса вайтлистинга',
+        message: this.message('Первый аргумент CheckWL отличается от имени правила.', 'The first CheckWL argument differs from the rule name.'),
         source: 'xp'
       };
 

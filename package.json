@@ -1119,6 +1119,7 @@
     "tswatch": "tsc -b -w",
     "postinstall": "cd ./client && npm install && cd .. && cd ./server && npm install && cd ../client/webview && npm install",
     "pretest": "tsc -b",
+    "test:validators": "node --test server/test/validators.test.cjs server/test/lsp.test.cjs",
     "build:webview": "cd ./client/webview/ && npm run build",
     "watch:webview": "cd ./client/webview/ && npm run dev",
     "lint": "eslint {client,server}/**",

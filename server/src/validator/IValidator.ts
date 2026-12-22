@@ -1,93 +1,29 @@
-import { Diagnostic, DiagnosticSeverity } from 'vscode-languageserver/node';
-
-import { TextDocument } from 'vscode-languageserver-textdocument';
+import type { Diagnostic, DiagnosticSeverity } from 'vscode-languageserver/node';
+import type { TextDocument } from 'vscode-languageserver-textdocument';
 
 export abstract class IValidator {
-  constructor(protected _languageIds: string[]) {}
-  abstract validateImpl(textDocument: TextDocument): Promise<Diagnostic[]>;
+  private readonly russian: boolean;
 
-  async validate(textDocument: TextDocument): Promise<Diagnostic[]> {
-    if (!this._languageIds.includes(textDocument.languageId)) {
-      return [];
-    }
-
-    return this.validateImpl(textDocument);
+  constructor(private readonly languageIds: string[], locale?: string) {
+    this.russian = /^ru(?:-|_|$)/i.test(locale ?? '');
   }
 
-  protected getDiagnosticByRegExpResult(
-    lowerCallResult: RegExpExecArray,
-    textDocument: TextDocument,
-    message: string,
-    diagnosticSeverity: DiagnosticSeverity
-  ): Diagnostic {
-    const commonMatch = lowerCallResult[0];
+  validate(document: TextDocument, limit: number): Diagnostic[] {
+    if (limit <= 0 || !this.languageIds.includes(document.languageId)) return [];
+    return this.validateImpl(document, limit);
+  }
 
-    // Выделяем все сравнение как ошибку.
-    // lower(event_src.subsys) == "Directory Service"
-    const startPosition = lowerCallResult.index;
-    const endPosition = lowerCallResult.index + commonMatch.length;
+  protected abstract validateImpl(document: TextDocument, limit: number): Diagnostic[];
 
-    const diagnostic: Diagnostic = {
-      severity: diagnosticSeverity,
-      range: {
-        start: textDocument.positionAt(startPosition),
-        end: textDocument.positionAt(endPosition)
-      },
-      message: message,
-      source: 'xp'
-    };
-
-    return diagnostic;
+  protected message(russian: string, english: string): string {
+    return this.russian ? russian : english;
   }
 
   protected getDiagnosticsByOffset(
-    foundString: string,
-    stringOffset: number,
-    textDocument: TextDocument,
-    message: string,
-    diagnosticSeverity: DiagnosticSeverity
+    text: string, offset: number, document: TextDocument, message: string, severity: DiagnosticSeverity
   ): Diagnostic {
-    const text = textDocument.getText();
-
-    const trimmedFoundString = foundString.trim();
-    const startPosition = text.indexOf(trimmedFoundString, stringOffset);
-    const endPosition = startPosition + trimmedFoundString.length;
-
-    const diagnostic: Diagnostic = {
-      severity: diagnosticSeverity,
-      range: {
-        start: textDocument.positionAt(startPosition),
-        end: textDocument.positionAt(endPosition)
-      },
-      message: message,
-      source: 'xp'
-    };
-
-    return diagnostic;
-  }
-
-  protected getDiagnostics(
-    foundString: string,
-    textDocument: TextDocument,
-    message: string,
-    diagnosticSeverity: DiagnosticSeverity
-  ): Diagnostic {
-    const text = textDocument.getText();
-
-    const trimmedFoundString = foundString.trim();
-    const startPosition = text.indexOf(trimmedFoundString);
-    const endPosition = startPosition + trimmedFoundString.length;
-
-    const diagnostic: Diagnostic = {
-      severity: diagnosticSeverity,
-      range: {
-        start: textDocument.positionAt(startPosition),
-        end: textDocument.positionAt(endPosition)
-      },
-      message: message,
-      source: 'xp'
-    };
-
-    return diagnostic;
+    const start = offset + text.length - text.trimStart().length;
+    const end = start + text.trim().length;
+    return { severity, range: { start: document.positionAt(start), end: document.positionAt(end) }, message, source: 'xp' };
   }
 }

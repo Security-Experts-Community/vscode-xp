@@ -104,4 +104,15 @@ suite('RegExpHelper', async () => {
     assert.strictEqual(second.end.line, 1);
     assert.strictEqual(second.end.character, 15);
   });
+
+  test('Игнорирует вызовы в литералах и макросы, сохраняет UTF-16 позиции', () => {
+    const source = '"🙂 lower(x)" + filter::lower() + lower (regex(x, "a#b", 0))';
+    const actual = RegExpHelper.parseFunctionCalls(source, 1, ['lower', 'regex']);
+    assert.deepEqual(
+      actual.map(range => source.slice(range.start.character, range.end.character)),
+      ['lower', 'regex']
+    );
+    assert.equal(actual[0].start.character, source.indexOf('lower ('));
+    assert.equal(actual[1].start.character, source.indexOf('regex('));
+  });
 });

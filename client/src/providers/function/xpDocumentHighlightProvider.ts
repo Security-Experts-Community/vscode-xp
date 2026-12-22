@@ -33,27 +33,33 @@ export class XpDocumentHighlightProvider implements vscode.DocumentSemanticToken
       .map((s) => s.name);
 
     const xpDocumentHighlightProvider = new XpDocumentHighlightProvider(functionNames, legend);
-    vscode.languages.registerDocumentSemanticTokensProvider(
-      [
-        {
-          scheme: 'file',
-          language: 'xp'
-        },
-        {
-          scheme: 'file',
-          language: 'co'
-        },
-        {
-          scheme: 'file',
-          language: 'en'
-        },
-        {
-          scheme: 'file',
-          language: 'flt'
-        }
-      ],
-      xpDocumentHighlightProvider,
-      legend
+    config.getContext().subscriptions.push(
+      vscode.languages.registerDocumentSemanticTokensProvider(
+        [
+          {
+            scheme: 'file',
+            language: 'xp'
+          },
+          {
+            scheme: 'file',
+            language: 'co'
+          },
+          {
+            scheme: 'file',
+            language: 'en'
+          },
+          {
+            scheme: 'file',
+            language: 'agr'
+          },
+          {
+            scheme: 'file',
+            language: 'flt'
+          }
+        ],
+        xpDocumentHighlightProvider,
+        legend
+      )
     );
 
     return xpDocumentHighlightProvider;
@@ -68,31 +74,16 @@ export class XpDocumentHighlightProvider implements vscode.DocumentSemanticToken
     document: vscode.TextDocument,
     token: vscode.CancellationToken
   ): vscode.ProviderResult<vscode.SemanticTokens> {
+    if (token?.isCancellationRequested) return undefined;
     const tokensBuilder = new vscode.SemanticTokensBuilder(this.legend);
-
-    for (let currLine = 0; currLine < document.lineCount; currLine++) {
-      const line = document.lineAt(currLine);
-      const functionCalls = RegExpHelper.parseFunctionCalls(
-        line.text,
-        currLine,
-        this.functionNames
-      );
-
-      // Проходимся по каждой строке для того чтобы получить нужные Position в документе.
-      for (const functionCallRange of functionCalls) {
-        tokensBuilder.push(functionCallRange, 'function', ['declaration']);
-      }
+    const ranges = RegExpHelper.parseFunctionCalls(
+      document.getText(), 0, this.functionNames, offset => document.positionAt(offset)
+    );
+    for (const range of ranges) {
+      if (token?.isCancellationRequested) return undefined;
+      tokensBuilder.push(range, 'function', []);
     }
-
     return tokensBuilder.build();
-  }
-
-  provideDocumentSemanticTokensEdits?(
-    document: vscode.TextDocument,
-    previousResultId: string,
-    token: vscode.CancellationToken
-  ): vscode.ProviderResult<vscode.SemanticTokens | vscode.SemanticTokensEdits> {
-    throw new Error('Method not implemented.');
   }
 
   onDidChangeSemanticTokens?: vscode.Event<void>;

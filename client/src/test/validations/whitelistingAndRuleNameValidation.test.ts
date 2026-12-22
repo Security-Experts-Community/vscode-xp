@@ -1,15 +1,23 @@
+import * as assert from 'assert';
 import * as vscode from 'vscode';
 
-import { TestFixture, toRange, testDiagnostics } from '../helper';
+import { activate, TestFixture, toRange } from '../helper';
 
 suite('Валидация первого параметра макроса вайтлистинга и имени правила', async () => {
   test('Отличается имя корреляции и первый параметр макроса вайтлистинга в корреляции', async () => {
     const docUri = TestFixture.getValidationUri('whitelisting_and_corr_name_error.co');
-    await testDiagnostics(docUri, [
+    await activate(docUri);
+    const diagnostics = vscode.languages.getDiagnostics(docUri);
+    const message = /^ru(?:-|_|$)/i.test(vscode.env.language)
+      ? 'Первый аргумент CheckWL отличается от имени правила.'
+      : 'The first CheckWL argument differs from the rule name.';
+    assert.deepStrictEqual(diagnostics.map(({ message, range, severity, source }) => (
+      { message, range, severity, source }
+    )), [
       {
-        message: 'Отличается имя корреляции и первый параметр макроса вайтлистинга',
+        message,
         range: toRange(5, 43, 5, 56),
-        severity: vscode.DiagnosticSeverity.Error,
+        severity: vscode.DiagnosticSeverity.Warning,
         source: 'xp'
       }
     ]);

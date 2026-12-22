@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { maskXpSource, xpFunctionBefore } from './xpSource';
 import { FileSystemHelper } from './fileSystemHelper';
 
 export interface IResultTestFiles {
@@ -244,49 +245,18 @@ export class RegExpHelper {
   public static parseFunctionCalls(
     text: string,
     lineNumber: number,
-    functionNames: string[]
+    functionNames: string[],
+    positionAt?: (offset: number) => vscode.Position
   ): vscode.Range[] {
-    const functionCallRegEx = /(?:.*?)([A-Za-z0-9_]+)\(/g;
-
+    const code = maskXpSource(text);
+    const known = new Set(functionNames);
     const functionCalls: vscode.Range[] = [];
-
-    // Проходимся по каждой строке для того чтобы получить нужные Position в документе.
-    let parseResult: RegExpExecArray | null;
-    let prevFunctionNameIndex = 0;
-    while ((parseResult = functionCallRegEx.exec(text))) {
-      if (parseResult.length != 2) {
-        continue;
-      }
-
-      // Находим вызов функции.
-      const functionCall = parseResult[1];
-      if (!functionNames.includes(functionCall)) {
-        continue;
-      }
-
-      // Рассчитываем позицию вызова функции в коде.
-      const beginIndex = text.indexOf(functionCall + '(', prevFunctionNameIndex);
-      const endIndex = beginIndex + functionCall.length;
-
-      // Проверка наличия комментария в строке.
-      const fromStringBeginToFunctionCall = text.substring(0, endIndex);
-      const isCommented = fromStringBeginToFunctionCall.indexOf('#');
-      if (isCommented !== -1) {
-        continue;
-      }
-
-      // TODO: добавить валидацию lineNumber, если будет меньше нуля, то будет исключение.
-      functionCalls.push(
-        new vscode.Range(
-          new vscode.Position(lineNumber, beginIndex),
-          new vscode.Position(lineNumber, endIndex)
-        )
-      );
-
-      // Сдвигаемся на одну позицию.
-      prevFunctionNameIndex = beginIndex + 1;
+    const position = positionAt ?? (offset => new vscode.Position(lineNumber, offset));
+    for (let open = code.indexOf('('); open >= 0; open = code.indexOf('(', open + 1)) {
+      const match = xpFunctionBefore(code, open);
+      if (!match || !known.has(match.name)) continue;
+      functionCalls.push(new vscode.Range(position(match.start), position(match.start + match.name.length)));
     }
-
     return functionCalls;
   }
 }

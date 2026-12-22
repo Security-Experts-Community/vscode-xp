@@ -242,15 +242,11 @@ export async function activate(context: ExtensionContext): Promise<void> {
 }
 
 export async function deactivate(): Promise<void> | undefined {
-  if (!client) {
-    return undefined;
-  }
-
   if (siemCustomPackingTaskProvider) {
     siemCustomPackingTaskProvider.dispose();
   }
 
-  return client.stop();
+  return client?.stop();
 }
 
 async function configureLSPClient(
@@ -368,13 +364,11 @@ async function configureLSPClient(
     }
   };
 
-  // Конфигурирование клиента для доступа к LSP.
+  const fileEvents = workspace.createFileSystemWatcher('**/.clientrc');
+  context.subscriptions.push(fileEvents);
   const clientOptions: LanguageClientOptions = {
     documentSelector,
-    synchronize: {
-      // Notify the server about file changes to '.clientrc files contained in the workspace
-      fileEvents: workspace.createFileSystemWatcher('**/.clientrc')
-    },
+    synchronize: { fileEvents },
     outputChannel: config.getOutputChannel()
   };
 
@@ -391,6 +385,7 @@ async function configureLSPClient(
     Log.info(`Legacy XPLang LSP server has started from '${serverModule}'.`);
   } catch (error) {
     Log.error(`Failed to start legacy XPLang LSP server from '${serverModule}'.`, error);
+    await stopFailedLspClient(legacyClient);
     throw error;
   }
 

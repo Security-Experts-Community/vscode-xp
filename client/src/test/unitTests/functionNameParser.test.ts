@@ -19,4 +19,17 @@ suite('Парсинг имен функций', () => {
 
     assert.strictEqual('replace', actualFunctionName);
   });
+
+  test('Аргументы списка, строки и комментария не сдвигают текущий аргумент вызова', () => {
+    const parser = new FunctionNameParser();
+    const source = 'regex(\r\n lower("fake("), # fake(,\r\n ["A,B", "C"], 1';
+    assert.deepEqual(parser.parseCall(source, source.length), { name: 'regex', activeParameter: 2 });
+  });
+
+  test('Имя макроса и вызов в комментарии не открывают подсказку функции', () => {
+    const parser = new FunctionNameParser();
+    for (const source of ['filter::lower(', 'lower(# fake(', '$object.lower(']) {
+      assert.equal(parser.parseCall(source, source.length), null);
+    }
+  });
 });

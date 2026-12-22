@@ -3,63 +3,79 @@ import { Diagnostic, DiagnosticSeverity } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 
 import { IValidator } from './IValidator';
-import { getDocumentSettings } from '../server';
+import { sourceFor } from './sourceMask';
+import { closingOffset, findCalls, quotedValue, ungroup } from './sourceMask';
+
+// Remove regular-expression syntax that does not require uppercase input.
+// Unknown flag sets and mixed character classes are left to the native engine.
+function caseSensitiveLiterals(pattern: string): string {
+  let needed = '';
+  let insensitive = false;
+  const stack: boolean[] = [];
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === '\\') {
+      const escape = /^\\(?:[pP]\{[^}]*\}|x\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|k<\w+>|.)/.exec(pattern.slice(i));
+      if (!escape) return '';
+      i += escape[0].length - 1;
+    } else if (ch === '[') {
+      const set = /^\[((?:\\.|[^\]\\])*)\]/.exec(pattern.slice(i));
+      if (!set) return '';
+      if (!insensitive && /^(?:[A-ZА-ЯЁ](?:-[A-ZА-ЯЁ])?)+$/.test(set[1])) needed += set[1];
+      i += set[0].length - 1;
+    } else if (ch === '(') {
+      const rest = pattern.slice(i);
+      const flags = /^\(\?([imsu]*)(?:-([imsu]+))?([:)])/.exec(rest);
+      if (flags) {
+        if (flags[3] === ':') stack.push(insensitive);
+        if (flags[1].includes('i')) insensitive = true;
+        if (flags[2]?.includes('i')) insensitive = false;
+        i += flags[0].length - 1;
+      } else {
+        const name = /^\(\?P?<\w+>/.exec(rest);
+        if (name) i += name[0].length - 1;
+        else if (rest.startsWith('(?') && !/^\(\?<?[=!]/.test(rest)) return '';
+        stack.push(insensitive);
+      }
+    } else if (ch === ')') {
+      const enclosingFlags = stack.pop();
+      if (enclosingFlags === undefined) return '';
+      insensitive = enclosingFlags;
+    } else if (!insensitive) needed += ch;
+  }
+  return stack.length ? '' : needed;
+}
 
 export class NestedLowerValidator extends IValidator {
-  constructor() {
-    super(['co']);
+  constructor(locale?: string) {
+    super(['co'], locale);
   }
 
-  async validateImpl(textDocument: TextDocument): Promise<Diagnostic[]> {
-    if (!this._languageIds.includes(textDocument.languageId)) {
-      return [];
-    }
-
-    const settings = await getDocumentSettings(textDocument.uri);
-    let problems = 0;
-    let lowerCallResult: RegExpExecArray | null;
+  protected validateImpl(textDocument: TextDocument, limit: number): Diagnostic[] {
     const diagnostics: Diagnostic[] = [];
-    const text = textDocument.getText();
+    const source = sourceFor(textDocument);
+    const { text } = source;
+    for (const call of findCalls(source, /(?<![\w.$:])(?:find_substr|match|regex)\s*\(/g)) {
+      if (diagnostics.length >= limit) break;
+      const [input, pattern] = call.arguments;
+      if (!input || !pattern) continue;
+      const span = ungroup(source, input);
+      const lower = /^lower\s*\(/.exec(span.text);
+      if (!lower || closingOffset(source, span.start + lower[0].length - 1) !== span.end - 1) continue;
+      let stringLiteral = quotedValue(pattern.text);
+      if (stringLiteral === undefined) continue;
+      if (call.name === 'regex') stringLiteral = caseSensitiveLiterals(stringLiteral);
 
-    const nestedCalls = [
-      /find_substr\s*\(\s*lower\s*\(\s*\S+\s*\)\s*,\s*"(.+?)"/gm,
-      /match\s*\(\s*lower\s*\(\s*\S+\s*\)\s*,\s*"(.+?)"/gm,
-      /regex\s*\(\s*lower\s*\(\s*\S+\s*\)\s*,\s*"(.+?)"/gm
-    ];
-
-    for (const nestedCall of nestedCalls) {
-      while ((lowerCallResult = nestedCall.exec(text)) && problems < settings.maxNumberOfProblems) {
-        problems++;
-
-        if (lowerCallResult.length != 2) continue;
-
-        // Удаляем элементы синтаксиса регулярок, содержащие большие буквы.
-        let stringLiteral = lowerCallResult[1];
-
-        // Обработаем ситуацию появления ошибки с \System и исключаем \\\\\S в пути.
-        stringLiteral = stringLiteral.replace(/(\\A|\\W|\\B|\\S)(\+|\*|\?|\.|$|{)+/gm, '');
-
-        for (const char of stringLiteral) {
-          // В литерале есть большая буква, добавляем ошибку.
-          if (this.isUpperCase(char)) {
-            const diagnostic = this.getDiagnosticByRegExpResult(
-              lowerCallResult,
-              textDocument,
-              'Вероятно, данное условие некорректно, так как регистр первого параметра отличается от второго параметра.',
-              DiagnosticSeverity.Warning
-            );
-
-            diagnostics.push(diagnostic);
-            break;
-          }
-        }
+      if (/\p{Lu}/u.test(stringLiteral)) {
+        diagnostics.push(this.getDiagnosticsByOffset(
+          text.slice(call.start, pattern.end), call.start, textDocument,
+          this.message('Шаблон для результата lower содержит заглавные буквы.', 'The pattern for the result of lower contains uppercase letters.'),
+          DiagnosticSeverity.Warning
+        ));
       }
     }
 
     return diagnostics;
   }
 
-  private isUpperCase(char: string): boolean {
-    return char == char.toUpperCase() && char != char.toLocaleLowerCase();
-  }
 }

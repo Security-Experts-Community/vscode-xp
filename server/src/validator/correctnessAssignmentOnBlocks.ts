@@ -3,76 +3,36 @@ import { Diagnostic, DiagnosticSeverity } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 
 import { IValidator } from './IValidator';
-import { DocumentSettings, getDocumentSettings } from '../server';
+import { actionBlocks, sourceFor } from './sourceMask';
 
 export class CorrectnessAssignmentOnBlocks extends IValidator {
-  constructor() {
-    super(['co']);
+  constructor(locale?: string) {
+    super(['co'], locale);
   }
 
-  async validateImpl(textDocument: TextDocument): Promise<Diagnostic[]> {
-    if (!this._languageIds.includes(textDocument.languageId)) {
-      return [];
-    }
+  protected validateImpl(textDocument: TextDocument, limit: number): Diagnostic[] {
 
-    const documentSettings = await getDocumentSettings(textDocument.uri);
-
-    let filterBlockResult: RegExpExecArray | null;
     const diagnostics: Diagnostic[] = [];
-    const text = textDocument.getText();
-    const filterBlocksRegEx = /(on\s+\S+|emit)\s*{([\s\S]*?)}/gm;
-
-    while ((filterBlockResult = filterBlocksRegEx.exec(text))) {
-      if (filterBlockResult.length != 3) continue;
-
-      const blockName = filterBlockResult[1];
-      const blockCode = filterBlockResult[2];
-
-      const blockDiagnostics = await this.validateFilterBlock(
-        blockName,
-        blockCode,
-        filterBlockResult.index,
-        textDocument,
-        documentSettings
-      );
-      diagnostics.push(...blockDiagnostics);
-    }
-
-    return diagnostics;
-  }
-
-  private async validateFilterBlock(
-    blockName: string,
-    blockCode: string,
-    blockOffset: number,
-    textDocument: TextDocument,
-    settings: DocumentSettings
-  ): Promise<Diagnostic[]> {
-    let problems = 0;
-    const diagnostics: Diagnostic[] = [];
-    const incorrectEqualsRegEx = /^\s+([a-z.0-9_]+)\s*=(?!=)\s*\S+/gm;
-
-    let incorrectEqualsResult: RegExpExecArray | null;
-    while (
-      (incorrectEqualsResult = incorrectEqualsRegEx.exec(blockCode)) &&
-      problems < settings.maxNumberOfProblems
-    ) {
-      problems++;
-
-      if (incorrectEqualsResult.length != 2) continue;
-
-      const incorrectCode = incorrectEqualsResult[0];
-      const eventField = incorrectEqualsResult[1];
-
-      const incorrectEqualsDiagnostic = this.getDiagnosticsByOffset(
-        incorrectCode,
-        blockOffset + incorrectEqualsResult.index,
-        textDocument,
-        `В блоке '${blockName}' запрещено присвоение значения полю ${eventField} события. Используйте $${eventField}`,
-        DiagnosticSeverity.Error
-      );
-
-      diagnostics.push(incorrectEqualsDiagnostic);
+    const source = sourceFor(textDocument);
+    for (const block of actionBlocks(source)) {
+      if (block.name === 'init') continue;
+      const body = source.code.slice(block.bodyStart, block.bodyEnd);
+      const assignments = /(?<![\w.$])([A-Za-z_][\w.]*)\s*=(?!=)/g;
+      let assignment: RegExpExecArray | null;
+      while ((assignment = assignments.exec(body))) {
+        if (diagnostics.length >= limit) return diagnostics;
+        const field = assignment[1];
+        const offset = block.bodyStart + assignment.index + assignment[0].indexOf(field);
+        diagnostics.push(
+          this.getDiagnosticsByOffset(
+            field,
+            offset,
+            textDocument,
+            this.message(`Используйте $${field} для выходного поля.`, `Use $${field} for the output field.`),
+            DiagnosticSeverity.Error
+          )
+        );
+      }
     }
 
     return diagnostics;
