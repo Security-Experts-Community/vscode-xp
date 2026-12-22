@@ -204,9 +204,16 @@
     "views": {
       "Content": [
         {
+          "id": "xp.contentSearch",
+          "type": "webview",
+          "name": "%xp.contentTree.search%",
+          "initialSize": 15
+        },
+        {
           "id": "KnowledgebaseTree",
           "name": "%xp.views.knowledgebaseTree.title%",
-          "contextualTitle": "%xp.views.knowledgebaseTree.title%"
+          "contextualTitle": "%xp.views.knowledgebaseTree.title%",
+          "initialSize": 85
         }
       ]
     },
@@ -266,13 +273,18 @@
           "command": "xp.commonCommands.showExtensionSettings",
           "when": "view == KnowledgebaseTree",
           "group": "dots_c@6"
+        },
+        {
+          "command": "xp.contentTree.search",
+          "when": "view == KnowledgebaseTree",
+          "group": "navigation@0"
         }
       ],
       "view/item/context": [
         {
           "command": "xp.contentTree.openToSideCommand",
           "when": "view == KnowledgebaseTree && (viewItem == Correlation || viewItem == Normalization || viewItem == Enrichment || viewItem == Aggregation || viewItem == Macros)",
-          "group": "navigation@1"
+          "group": "4_reveal@1"
         },
         {
           "submenu": "xpConfig.create",
@@ -287,22 +299,22 @@
         {
           "command": "ModularTestEditorView.showEditor",
           "when": "view == KnowledgebaseTree && viewItem == Correlation",
-          "group": "2_editors@2"
+          "group": "2_editors@4"
         },
         {
           "command": "MetaInfoView.showMetaInfoEditor",
           "when": "view == KnowledgebaseTree && viewItem == Correlation",
-          "group": "2_editors@3"
+          "group": "2_editors@2"
         },
         {
           "command": "LocalizationView.showLocalizationEditor",
           "when": "view == KnowledgebaseTree && viewItem == Correlation",
-          "group": "2_editors@4"
+          "group": "2_editors@3"
         },
         {
           "command": "IntegrationTestEditorView.showEditor",
           "when": "view == KnowledgebaseTree && viewItem == Aggregation",
-          "group": "2_editors@1"
+          "group": "2_editors@2"
         },
         {
           "command": "LocalizationView.showLocalizationEditor",
@@ -321,33 +333,38 @@
         },
         {
           "command": "MetaInfoView.showMetaInfoEditor",
-          "when": "view == KnowledgebaseTree && (viewItem == Normalization || viewItem == Macros)",
+          "when": "view == KnowledgebaseTree && viewItem == Normalization",
           "group": "2_editors@3"
         },
         {
           "command": "IntegrationTestEditorView.showEditor",
           "when": "view == KnowledgebaseTree && viewItem == Enrichment",
-          "group": "2_editors@1"
+          "group": "2_editors@3"
         },
         {
           "command": "ModularTestEditorView.showEditor",
           "when": "view == KnowledgebaseTree && viewItem == Enrichment",
-          "group": "2_editors@2"
+          "group": "2_editors@4"
         },
         {
           "command": "MetaInfoView.showMetaInfoEditor",
           "when": "view == KnowledgebaseTree && viewItem == Enrichment",
-          "group": "2_editors@3"
+          "group": "2_editors@1"
         },
         {
           "command": "LocalizationView.showLocalizationEditor",
           "when": "view == KnowledgebaseTree && viewItem == Enrichment",
-          "group": "2_editors@4"
+          "group": "2_editors@2"
         },
         {
           "command": "LocalizationView.showLocalizationEditor",
           "when": "view == KnowledgebaseTree && viewItem == Table",
           "group": "2_editors@2"
+        },
+        {
+          "command": "MetaInfoView.showMetaInfoEditor",
+          "when": "view == KnowledgebaseTree && (viewItem == Aggregation || viewItem == Macros || viewItem == Table)",
+          "group": "2_editors@1"
         },
         {
           "command": "xp.contentTree.verifyFolder",
@@ -363,11 +380,6 @@
           "command": "KnowledgebaseTree.unpackKbPackage",
           "when": "view == KnowledgebaseTree && viewItem == ContentRoot",
           "group": "3_build@3"
-        },
-        {
-          "command": "xp.contentTree.revealInOSCommand",
-          "when": "view == KnowledgebaseTree",
-          "group": "4_reveal@1"
         },
         {
           "command": "xp.contentTree.revealInExplorerCommand",
@@ -406,7 +418,7 @@
         },
         {
           "command": "xp.contentTree.renameItemCommand",
-          "when": "view == KnowledgebaseTree && (viewItem == Correlation || viewItem == Normalization || viewItem == Enrichment || viewItem == PackageFolder || viewItem == AuxiliaryFolder || viewItem == ContentRoot || viewItem == AnotherFolder)",
+          "when": "view == KnowledgebaseTree && (viewItem == Correlation || viewItem == Normalization || viewItem == Enrichment || viewItem == Aggregation || viewItem == Macros || viewItem == Table || viewItem == PackageFolder || viewItem == AuxiliaryFolder || viewItem == ContentRoot || viewItem == AnotherFolder)",
           "group": "7_modification@1"
         },
         {
@@ -428,6 +440,31 @@
           "command": "xp.tests.results",
           "when": "view == KnowledgebaseTree && (viewItem == Normalization || viewItem == Correlation || viewItem == Enrichment || viewItem == Aggregation || viewItem == AnotherFolder || viewItem == PackageFolder)",
           "group": "verify@4"
+        },
+        {
+          "command": "xp.contentTree.actions",
+          "when": "view == KnowledgebaseTree && (viewItem == Normalization || viewItem == Correlation || viewItem == Enrichment || viewItem == Aggregation || viewItem == Macros || viewItem == Table || viewItem == contentLoadError)",
+          "group": "inline@9"
+        },
+        {
+          "command": "xp.contentTree.actions",
+          "when": "view == KnowledgebaseTree && (viewItem == Normalization || viewItem == Correlation || viewItem == Enrichment || viewItem == Aggregation || viewItem == Macros || viewItem == Table || viewItem == contentLoadError)",
+          "group": "Common@0"
+        },
+        {
+          "command": "xp.contentTree.revealFile",
+          "when": "view == KnowledgebaseTree",
+          "group": "zzz_reveal@1"
+        },
+        {
+          "command": "xp.contentTree.relations",
+          "when": "view == KnowledgebaseTree && (viewItem == Normalization || viewItem == Correlation || viewItem == Macros || viewItem == Table || viewItem == Aggregation || viewItem == Enrichment)",
+          "group": "zz_relations@1"
+        },
+        {
+          "command": "xp.contentTree.loadIssues",
+          "when": "view == KnowledgebaseTree && viewItem == contentLoadError",
+          "group": "Common@1"
         }
       ],
       "commandPalette": [
@@ -473,6 +510,14 @@
         },
         {
           "command": "xp.contentTree.copyRelativePathCommand",
+          "when": "false"
+        },
+        {
+          "command": "xp.contentTree.relations",
+          "when": "false"
+        },
+        {
+          "command": "xp.contentTree.loadIssues",
           "when": "false"
         }
       ],
@@ -594,6 +639,110 @@
         "key": "ctrl+enter",
         "mac": "cmd+enter",
         "when": "focusedView == KnowledgebaseTree && !inputFocus"
+      },
+      {
+        "command": "xp.contentTree.actions",
+        "key": "ctrl+alt+a",
+        "when": "focusedView == KnowledgebaseTree && !inputFocus && !listMultiSelection",
+        "args": {
+          "xpTreeShortcut": true
+        }
+      },
+      {
+        "command": "MetaInfoView.showMetaInfoEditor",
+        "key": "ctrl+alt+m",
+        "when": "focusedView == KnowledgebaseTree && !inputFocus && !listMultiSelection",
+        "args": {
+          "xpTreeShortcut": true
+        }
+      },
+      {
+        "command": "ModularTestEditorView.showEditor",
+        "key": "ctrl+alt+u",
+        "when": "focusedView == KnowledgebaseTree && !inputFocus && !listMultiSelection",
+        "args": {
+          "xpTreeShortcut": true
+        }
+      },
+      {
+        "command": "IntegrationTestEditorView.showEditor",
+        "key": "ctrl+alt+i",
+        "when": "focusedView == KnowledgebaseTree && !inputFocus && !listMultiSelection",
+        "args": {
+          "xpTreeShortcut": true
+        }
+      },
+      {
+        "command": "LocalizationView.showLocalizationEditor",
+        "key": "ctrl+alt+l",
+        "when": "focusedView == KnowledgebaseTree && !inputFocus && !listMultiSelection",
+        "args": {
+          "xpTreeShortcut": true
+        }
+      },
+      {
+        "command": "xp.tests.run",
+        "key": "ctrl+alt+t",
+        "when": "focusedView == KnowledgebaseTree && !inputFocus && !listMultiSelection",
+        "args": {
+          "xpTreeShortcut": true
+        }
+      },
+      {
+        "command": "xp.contentTree.verifyFolder",
+        "key": "ctrl+alt+v",
+        "when": "focusedView == KnowledgebaseTree && !inputFocus && !listMultiSelection",
+        "args": {
+          "xpTreeShortcut": true
+        }
+      },
+      {
+        "command": "xp.tests.results",
+        "key": "ctrl+alt+r",
+        "when": "focusedView == KnowledgebaseTree && !inputFocus && !listMultiSelection",
+        "args": {
+          "xpTreeShortcut": true
+        }
+      },
+      {
+        "command": "xp.contentTree.duplicateItemCommand",
+        "key": "ctrl+alt+d",
+        "when": "focusedView == KnowledgebaseTree && !inputFocus && !listMultiSelection",
+        "args": {
+          "xpTreeShortcut": true
+        }
+      },
+      {
+        "command": "xp.contentTree.relations",
+        "key": "ctrl+alt+c",
+        "when": "focusedView == KnowledgebaseTree && !inputFocus && !listMultiSelection",
+        "args": {
+          "xpTreeShortcut": true
+        }
+      },
+      {
+        "command": "xp.contentTree.revealFile",
+        "key": "ctrl+alt+e",
+        "when": "focusedView == KnowledgebaseTree && !inputFocus && !listMultiSelection",
+        "args": {
+          "xpTreeShortcut": true
+        }
+      },
+      {
+        "command": "xp.contentTree.loadIssues",
+        "key": "ctrl+alt+p",
+        "when": "focusedView == KnowledgebaseTree && !inputFocus && !listMultiSelection",
+        "args": {
+          "xpTreeShortcut": true
+        }
+      },
+      {
+        "command": "xp.contentTree.onTableSelectionChange",
+        "key": "ctrl+alt+o",
+        "when": "focusedView == KnowledgebaseTree && !inputFocus && !listMultiSelection",
+        "args": {
+          "xpTreeShortcut": true
+        }
       }
     ],
     "commands": [
@@ -752,12 +901,14 @@
       {
         "command": "xp.contentTree.renameItemCommand",
         "title": "%xp.views.knowledgebaseTree.renameCommand%",
-        "category": "%xp.commonCommandCategory%"
+        "category": "%xp.commonCommandCategory%",
+        "icon": "$(edit)"
       },
       {
         "command": "xp.contentTree.duplicateItemCommand",
         "title": "%xp.views.knowledgebaseTree.duplicateCommand%",
-        "category": "%xp.commonCommandCategory%"
+        "category": "%xp.commonCommandCategory%",
+        "icon": "$(files)"
       },
       {
         "command": "xp.contentTree.deleteItemCommand",
@@ -792,8 +943,8 @@
       },
       {
         "command": "xp.contentTree.openToSideCommand",
-        "title": "%xp.views.knowledgebaseTree.openToSideCommand%",
-        "category": "%xp.commonCommandCategory%"
+        "title": "%xp.explorer.openToSide%",
+        "icon": "$(split-horizontal)"
       },
       {
         "command": "xp.contentTree.revealInOSCommand",
@@ -857,6 +1008,36 @@
         "title": "%xp.tests.rerunFailed%",
         "category": "XP",
         "icon": "$(debug-restart)"
+      },
+      {
+        "command": "xp.contentTree.revealFile",
+        "title": "%xp.contentTree.revealFile%",
+        "category": "XP",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "xp.contentTree.search",
+        "title": "%xp.contentTree.search%",
+        "category": "%xp.commonCommandCategory%",
+        "icon": "$(search)"
+      },
+      {
+        "command": "xp.contentTree.relations",
+        "title": "%xp.contentTree.relations%",
+        "category": "%xp.commonCommandCategory%",
+        "icon": "$(references)"
+      },
+      {
+        "command": "xp.contentTree.loadIssues",
+        "title": "%xp.contentTree.loadIssues%",
+        "category": "%xp.commonCommandCategory%",
+        "icon": "$(warning)"
+      },
+      {
+        "command": "xp.contentTree.actions",
+        "title": "%xp.contentTree.actions%",
+        "category": "XP",
+        "icon": "$(ellipsis)"
       }
     ],
     "configuration": [

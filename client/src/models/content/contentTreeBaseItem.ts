@@ -1,3 +1,4 @@
+import { contentRootFor } from '../locator/contentRoot';
 import * as path from 'path';
 import * as vscode from 'vscode';
 
@@ -5,7 +6,6 @@ import { MetaInfo } from '../metaInfo/metaInfo';
 import { Configuration } from '../configuration';
 import { KbHelper } from '../../helpers/kbHelper';
 import { ArgumentException } from '../argumentException';
-import { XpException } from '../xpException';
 
 /**
  * Базовый класс для всех item-ом дерева контента.
@@ -54,27 +54,7 @@ export abstract class ContentTreeBaseItem extends vscode.TreeItem {
       throw new ArgumentException(`Не задан путь к директории правила '${this.getName()}'.`);
     }
 
-    const pathEntities = this.getDirectoryPath().split(path.sep);
-    const rootPaths = config.getContentRoots().map((folder) => {
-      return path.basename(folder);
-    });
-    for (const rootPath of rootPaths) {
-      const packagesDirectoryIndex = pathEntities.findIndex(
-        (pe) => pe.toLocaleLowerCase() === rootPath
-      );
-      if (packagesDirectoryIndex === -1) {
-        continue;
-      }
-
-      // Удаляем лишние элементы пути и собираем результирующий путь.
-      pathEntities.splice(packagesDirectoryIndex + 1);
-      const packageDirectoryPath = pathEntities.join(path.sep);
-      return packageDirectoryPath;
-    }
-
-    throw new XpException(
-      `Путь к правилу ${this.getName()} не содержит ни одну из корневых директорий: [${rootPaths.join(', ')}]. Приведите структуру в соответствие ([пример](https://github.com/Security-Experts-Community/open-xp-rules)) и повторите`
-    );
+    return contentRootFor(this.getDirectoryPath(), config.getContentRoots());
   }
 
   /**
@@ -130,6 +110,13 @@ export abstract class ContentTreeBaseItem extends vscode.TreeItem {
 
   public setLabel(newLabel: string): void {
     this.label = newLabel;
+  }
+
+  public setHighlightsLabel(newLabel: string): void {
+    this.label = {
+      label: newLabel,
+      highlights: [[0, newLabel.length]]
+    };
   }
 
   public setParentPath(parentPath: string): void {

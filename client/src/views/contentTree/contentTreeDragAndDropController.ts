@@ -1,79 +1,31 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
-
-import { Configuration } from '../../models/configuration';
-import { ContentTreeBaseItem } from '../../models/content/contentTreeBaseItem';
-import { ExceptionHelper } from '../../helpers/exceptionHelper';
+import type { Configuration } from '../../models/configuration';
+import type { ContentTreeBaseItem } from '../../models/content/contentTreeBaseItem';
 import { ContentTreeFileOperations } from './contentTreeFileOperations';
+import { ExceptionHelper } from '../../helpers/exceptionHelper';
 
-/**
- * Перемещение элементов дерева контента перетаскиванием.
- */
-export class ContentTreeDragAndDropController
-  implements vscode.TreeDragAndDropController<ContentTreeBaseItem>
-{
-  // Формат mime-типа для дерева задан VS Code: application/vnd.code.tree.<идентификатор дерева в нижнем регистре>.
-  private static readonly TREE_MIME_TYPE = 'application/vnd.code.tree.knowledgebasetree';
-
-  public readonly dragMimeTypes = ['text/uri-list'];
-  public readonly dropMimeTypes = [ContentTreeDragAndDropController.TREE_MIME_TYPE];
-
-  constructor(
-    private config: Configuration,
-    private onItemsMoved: (paths: string[]) => void
-  ) {}
-
-  public handleDrag(source: readonly ContentTreeBaseItem[], dataTransfer: vscode.DataTransfer): void {
-    const items = source.filter(ContentTreeFileOperations.isMovable);
-    if (items.length === 0) {
-      return;
-    }
-
-    dataTransfer.set(ContentTreeDragAndDropController.TREE_MIME_TYPE, new vscode.DataTransferItem(items));
-
-    // Позволяет открыть правило, перетащив его в область редактора.
-    const uris = items.map((i) => vscode.Uri.file(i.getFilePath() ?? i.getDirectoryPath()).toString());
-    dataTransfer.set('text/uri-list', new vscode.DataTransferItem(uris.join('\r\n')));
+export class ContentTreeDragAndDropController implements vscode.TreeDragAndDropController<ContentTreeBaseItem> {
+  private readonly mime = 'application/vnd.code.tree.knowledgebasetree';
+  private readonly issued = new WeakSet<object>();
+  readonly dragMimeTypes = ['text/uri-list'];
+  readonly dropMimeTypes = [this.mime];
+  constructor(private readonly config: Configuration, private readonly refresh: () => void) {}
+  handleDrag(source: readonly ContentTreeBaseItem[], transfer: vscode.DataTransfer): void {
+    const items = source.filter(ContentTreeFileOperations.isMovable); if (!items.length) return;
+    this.issued.add(items);
+    transfer.set(this.mime, new vscode.DataTransferItem(items));
+    transfer.set('text/uri-list', new vscode.DataTransferItem(items.map(item => vscode.Uri.file(item.getFilePath() || item.getDirectoryPath()).toString()).join('\r\n')));
   }
-
-  public async handleDrop(
-    target: ContentTreeBaseItem | undefined,
-    dataTransfer: vscode.DataTransfer
-  ): Promise<void> {
-    const transferItem = dataTransfer.get(ContentTreeDragAndDropController.TREE_MIME_TYPE);
-    if (!target || !transferItem) {
-      return;
-    }
-
-    const items = transferItem.value as ContentTreeBaseItem[];
-    const targetDirPath = ContentTreeFileOperations.getTargetDirectoryPath(target);
-    if (items.every((i) => path.dirname(i.getDirectoryPath()) === targetDirPath)) {
-      return;
-    }
-
-    const message =
-      items.length === 1
-        ? this.config.getMessage(
-            'View.ObjectTree.Message.MoveConfirmation',
-            items[0].getName(),
-            path.basename(targetDirPath)
-          )
-        : this.config.getMessage(
-            'View.ObjectTree.Message.MoveManyConfirmation',
-            items.length,
-            path.basename(targetDirPath)
-          );
-    const move = this.config.getMessage('View.ObjectTree.Message.Move');
-    const answer = await vscode.window.showWarningMessage(message, { modal: true }, move);
-    if (answer !== move) {
-      return;
-    }
-
-    try {
-      const movedPaths = await ContentTreeFileOperations.move(this.config, items, targetDirPath);
-      this.onItemsMoved([...movedPaths, targetDirPath]);
-    } catch (error) {
-      ExceptionHelper.show(error, this.config.getMessage('View.ObjectTree.Message.MoveFailed'));
-    }
+  async handleDrop(target: ContentTreeBaseItem | undefined, transfer: vscode.DataTransfer, token: vscode.CancellationToken): Promise<void> {
+    const items = transfer.get(this.mime)?.value as ContentTreeBaseItem[] | undefined;
+    if (!target || !items || !this.issued.has(items) || token.isCancellationRequested) return;
+    const destination = ContentTreeFileOperations.getTargetDirectoryPath(target);
+    const answer = await vscode.window.showWarningMessage(
+      vscode.l10n.t('Move {0} item(s) to {1}?', items.length, path.basename(destination)), {modal: true}, vscode.l10n.t('Move'));
+    if (answer !== vscode.l10n.t('Move') || token.isCancellationRequested) return;
+    try {await ContentTreeFileOperations.move(this.config, items, destination);}
+    catch (error) {await ExceptionHelper.show(error);}
+    finally {this.refresh();}
   }
 }

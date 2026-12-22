@@ -2,17 +2,19 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 
 import { ContentTreeProvider } from '../contentTreeProvider';
-import { ContentTreeFileOperations } from '../contentTreeFileOperations';
-import { RuleBaseItem } from '../../../models/content/ruleBaseItem';
+import { ContentTreeBaseItem } from '../../../models/content/contentTreeBaseItem';
 import { DialogHelper } from '../../../helpers/dialogHelper';
 import { Configuration } from '../../../models/configuration';
 import { ViewCommand } from '../../../models/command/command';
 import { NameValidator } from '../../../models/nameValidator';
+import { findDirtyContentDocument, mutateContentItem } from '../../../helpers/contentItemMutation';
+import { contentMutationMessage } from '../../../helpers/contentMutationMessages';
+import { snapshotContentTextTabs, retargetContentTextTabs } from '../../../helpers/contentTextTabs';
 
 export class RenameTreeItemCommand extends ViewCommand {
   constructor(
     private config: Configuration,
-    private selectedItem: RuleBaseItem
+    private selectedItem: ContentTreeBaseItem
   ) {
     super();
   }
@@ -20,21 +22,9 @@ export class RenameTreeItemCommand extends ViewCommand {
   public async execute(): Promise<void> {
     const ruleDirPath = this.selectedItem.getDirectoryPath();
 
-    let stopExecution = false;
-    vscode.workspace.textDocuments.forEach((td) => {
-      const openFilePath = td.fileName;
-
-      // Есть несохраненные пути в переименовываемом правиле.
-      if (td.isDirty && openFilePath.includes(ruleDirPath)) {
-        const fileName = path.basename(openFilePath);
-        stopExecution = true;
-        DialogHelper.showInfo(
-          `Файл '${fileName}' не сохранен. Сохраните его и повторите действие.`
-        );
-      }
-    });
-
-    if (stopExecution) {
+    const dirty = findDirtyContentDocument(ruleDirPath);
+    if (dirty) {
+      DialogHelper.showInfo(this.config.getMessage('View.Dialogs.UnsavedFile', path.basename(dirty.fileName)));
       return;
     }
 
@@ -45,11 +35,8 @@ export class RenameTreeItemCommand extends ViewCommand {
       placeHolder: this.config.getMessage('NameOfNewRule'),
       prompt: this.config.getMessage('NameOfNewRule'),
       validateInput: (ruleName) => {
-        // Регистр имени можно менять, остальные совпадения с соседними директориями запрещены.
-        if (ruleName.trim().toLocaleLowerCase() === oldRuleName.toLocaleLowerCase()) {
-          return;
-        }
-        return NameValidator.validate(ruleName, this.config, this.selectedItem.getParentPath());
+        return NameValidator.validate(ruleName, this.config, path.dirname(ruleDirPath), ruleDirPath,
+          !this.selectedItem.isFolder() && this.selectedItem.getObjectType() !== 'NF');
       }
     });
 
@@ -59,44 +46,27 @@ export class RenameTreeItemCommand extends ViewCommand {
 
     try {
       const newRuleName = userInput.trim();
-      if (this.selectedItem.isFolder()) {
-        await this.selectedItem.rename(newRuleName);
-        await this.selectedItem.save();
-      } else {
-        await this.renameRule(newRuleName);
+      if (newRuleName === oldRuleName) return;
+      const tabs = snapshotContentTextTabs(ruleDirPath);
+      const result = await mutateContentItem(this.selectedItem, newRuleName);
+      if (result.retainedBackup) DialogHelper.showInfo(contentMutationMessage(`Резервная копия сохранена: ${result.retainedBackup}`, `Backup retained: ${result.retainedBackup}`));
+      try { await retargetContentTextTabs(tabs, ruleDirPath, result.item.getDirectoryPath()); }
+      catch (error) {
+        DialogHelper.showInfo(contentMutationMessage(
+          `Правило переименовано, но не все открытые вкладки удалось обновить: ${error.message}`,
+          `The rule was renamed, but some open tabs could not be updated: ${error.message}`
+        ));
       }
 
       // Обновить дерево и открыть корреляцию.
       await vscode.commands.executeCommand(ContentTreeProvider.refreshTreeCommand);
-      await vscode.commands.executeCommand(
-        ContentTreeProvider.onRuleClickCommand,
-        this.selectedItem
+      if (!result.item.isFolder()) await vscode.commands.executeCommand(
+        result.item.contextValue === 'Table' ? ContentTreeProvider.onTableClickCommand : ContentTreeProvider.onRuleClickCommand,
+        result.item
       );
     } catch (error) {
-      DialogHelper.showError('Не удалось переименовать объект', error);
+      DialogHelper.showError(this.config.getMessage('View.Dialogs.RenameFailed'), error);
       return;
     }
-  }
-
-  /**
-   * Переносит директорию правила целиком, чтобы сохранить файлы, о которых модель правила не знает,
-   * и открытые редакторы, после чего заменяет имя внутри файлов правила.
-   */
-  private async renameRule(newRuleName: string): Promise<void> {
-    const oldRuleDirectoryPath = this.selectedItem.getDirectoryPath();
-    const newRuleDirectoryPath = path.join(this.selectedItem.getParentPath(), newRuleName);
-
-    // Читаем код правила, пока он лежит по старому пути: после переноса rename() возьмет его из памяти.
-    await this.selectedItem.getRuleCode();
-
-    await ContentTreeFileOperations.renamePath(oldRuleDirectoryPath, newRuleDirectoryPath);
-    try {
-      await this.selectedItem.rename(newRuleName);
-    } catch (error) {
-      await ContentTreeFileOperations.renamePath(newRuleDirectoryPath, oldRuleDirectoryPath);
-      throw error;
-    }
-
-    await this.selectedItem.save();
   }
 }

@@ -7,6 +7,8 @@ import { DialogHelper } from '../../../helpers/dialogHelper';
 import { Configuration } from '../../../models/configuration';
 import { ViewCommand } from '../../../models/command/command';
 import { NameValidator } from '../../../models/nameValidator';
+import { findDirtyContentDocument, mutateContentItem } from '../../../helpers/contentItemMutation';
+import { contentMutationMessage } from '../../../helpers/contentMutationMessages';
 
 export class DuplicateTreeItemCommand extends ViewCommand {
   constructor(
@@ -19,21 +21,9 @@ export class DuplicateTreeItemCommand extends ViewCommand {
   public async execute(): Promise<void> {
     const ruleDirPath = this.selectedItem.getDirectoryPath();
 
-    let stopExecution = false;
-    vscode.workspace.textDocuments.forEach((td) => {
-      const openFilePath = td.fileName;
-
-      // Есть несохраненные пути в переименовываемом правиле.
-      if (td.isDirty && openFilePath.includes(ruleDirPath)) {
-        const fileName = path.basename(openFilePath);
-        stopExecution = true;
-        DialogHelper.showInfo(
-          `Файл '${fileName}' не сохранен. Сохраните его и повторите действие.`
-        );
-      }
-    });
-
-    if (stopExecution) {
+    const dirty = findDirtyContentDocument(ruleDirPath);
+    if (dirty) {
+      DialogHelper.showInfo(this.config.getMessage('View.Dialogs.UnsavedFile', path.basename(dirty.fileName)));
       return;
     }
 
@@ -44,7 +34,7 @@ export class DuplicateTreeItemCommand extends ViewCommand {
       placeHolder: this.config.getMessage('NameOfNewRule'),
       prompt: this.config.getMessage('NameOfNewRule'),
       validateInput: (ruleName) => {
-        return NameValidator.validate(ruleName, this.config, this.selectedItem.getDirectoryPath());
+        return NameValidator.validate(ruleName, this.config, path.dirname(ruleDirPath), undefined, true);
       }
     });
 
@@ -54,14 +44,14 @@ export class DuplicateTreeItemCommand extends ViewCommand {
 
     try {
       const newRuleName = userInput.trim();
-      const duplicate = await this.selectedItem.duplicate(newRuleName);
-      await duplicate.save();
+      const result = await mutateContentItem(this.selectedItem, newRuleName, true);
+      if (result.retainedBackup) DialogHelper.showInfo(contentMutationMessage(`Резервная копия сохранена: ${result.retainedBackup}`, `Backup retained: ${result.retainedBackup}`));
 
       // Обновить дерево и открыть корреляцию.
-      vscode.commands.executeCommand(ContentTreeProvider.refreshTreeCommand);
-      vscode.commands.executeCommand(ContentTreeProvider.onRuleClickCommand, duplicate);
+      await vscode.commands.executeCommand(ContentTreeProvider.refreshTreeCommand);
+      await vscode.commands.executeCommand(ContentTreeProvider.onRuleClickCommand, result.item);
     } catch (error) {
-      DialogHelper.showInfo('Не удалось дублировать правило');
+      DialogHelper.showError(this.config.getMessage('View.Dialogs.DuplicateFailed'), error);
       return;
     }
   }

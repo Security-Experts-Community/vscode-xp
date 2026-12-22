@@ -1,7 +1,6 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
-import * as fse from 'fs-extra';
 
 import { FileSystemHelper } from '../../helpers/fileSystemHelper';
 import { YamlHelper } from '../../helpers/yamlHelper';
@@ -37,7 +36,7 @@ export class ContentFolder extends ContentTreeBaseItem {
   }
 
   public async rename(newName: string): Promise<void> {
-    this.oldName = this.getName();
+    this.oldName ??= this.getName();
     this.setName(newName);
   }
 
@@ -63,8 +62,15 @@ export class ContentFolder extends ContentTreeBaseItem {
     }
 
     const oldPath = path.join(this.getParentPath(), this.oldName);
-    const newPath = path.join(this.getParentPath(), this.getName());
-    await fse.move(oldPath, newPath, { overwrite: true });
+    const newName = this.getName();
+    const previous = await ContentFolder.create(oldPath, this.contextValue as ContentFolderType);
+    // Keep the historical two-step API on the same guarded transaction as the tree command.
+    const { mutateContentItem } = await import('../../helpers/contentItemMutation');
+    const result = await mutateContentItem(previous, newName);
+    if (result.retainedBackup) {
+      const { Log } = await import('../../extension');
+      Log.warn('A backup of the folder was retained at ' + result.retainedBackup);
+    }
     this.oldName = undefined;
   }
 
@@ -79,7 +85,6 @@ export class ContentFolder extends ContentTreeBaseItem {
         this.iconPath = new vscode.ThemeIcon('root-folder');
         break;
       default:
-        // Иконку папки берем из темы иконок, как в стандартном проводнике.
         this.iconPath = vscode.ThemeIcon.Folder;
     }
 
@@ -91,21 +96,21 @@ export class ContentFolder extends ContentTreeBaseItem {
   public static async create(
     directoryPath: string,
     newFolderType: ContentFolderType,
-    language = vscode.env.language
+    language = vscode.env.language,
+    listing?: {
+      hasNestedElements: boolean;
+      readMetaInfo(directory: string): Promise<MetaInfo>;
+      readLabel?(directory: string): Promise<string | undefined>;
+    }
   ): Promise<ContentFolder> {
     if (!fs.existsSync(directoryPath)) {
       throw new XpException(`Директория '${directoryPath}' не существует.`);
     }
 
-    const subDirectories = FileSystemHelper.readSubDirectoryNames(directoryPath);
     const name = path.basename(directoryPath);
-
-    let contentFolder: ContentFolder;
-    if (subDirectories.length > 0) {
-      contentFolder = new ContentFolder(name, newFolderType, true);
-    } else {
-      contentFolder = new ContentFolder(name, newFolderType, false);
-    }
+    const hasNestedElements = listing?.hasNestedElements ??
+      FileSystemHelper.readSubDirectoryNames(directoryPath).length > 0;
+    const contentFolder = new ContentFolder(name, newFolderType, hasNestedElements);
 
     const parentPath = path.dirname(directoryPath);
     contentFolder.setParentPath(parentPath);
@@ -113,13 +118,17 @@ export class ContentFolder extends ContentTreeBaseItem {
     // Парсим метаданные если это пакет
     const packageMetaInfoPath = path.join(directoryPath, ContentFolder.PACKAGE_METAINFO_DIRNAME);
     if (fs.existsSync(packageMetaInfoPath)) {
-      const metaInfo = await MetaInfo.fromFile(packageMetaInfoPath);
+      const metaInfo = listing
+        ? await listing.readMetaInfo(packageMetaInfoPath)
+        : await MetaInfo.fromFile(packageMetaInfoPath);
       contentFolder.setMetaInfo(metaInfo);
 
       // У пакетов из старых версий SIEM системным именем может быть GUID.
       // Локализация меняет только подпись. Путь и имя для сборки берём с диска.
-      if (newFolderType === ContentFolderType.PackageFolder && this.guid.test(name)) {
-        const label = await this.readPackageLabel(packageMetaInfoPath, language);
+      if (newFolderType === ContentFolderType.PackageFolder && this.isGuidDirectory(directoryPath)) {
+        const label = listing?.readLabel
+          ? await listing.readLabel(directoryPath)
+          : await this.readPackageLabel(directoryPath, language);
         if (label) {
           contentFolder.setLabel(label);
           contentFolder.description = metaInfo.getObjectId();
@@ -131,6 +140,10 @@ export class ContentFolder extends ContentTreeBaseItem {
     // Задаем тип директории.
     contentFolder.contextValue = ContentFolderType[newFolderType];
     return contentFolder;
+  }
+
+  public static isGuidDirectory(directoryPath: string): boolean {
+    return this.guid.test(path.basename(directoryPath));
   }
 
   public static isPackageLocalizationFile(filePath: string): boolean {
@@ -147,20 +160,22 @@ export class ContentFolder extends ContentTreeBaseItem {
     return (
       path.basename(i18n) === Localization.LOCALIZATIONS_DIRNAME &&
       path.basename(meta) === this.PACKAGE_METAINFO_DIRNAME &&
-      this.guid.test(path.basename(path.dirname(meta)))
+      this.isGuidDirectory(path.dirname(meta))
     );
   }
 
-  private static async readPackageLabel(
-    metaPath: string,
-    language: string
+  public static async readPackageLabel(
+    directoryPath: string,
+    language = vscode.env.language
   ): Promise<string | undefined> {
+    const localizationPath = path.join(directoryPath, this.PACKAGE_METAINFO_DIRNAME,
+      Localization.LOCALIZATIONS_DIRNAME);
     const ru = Localization.RU_LOCALIZATION_FILENAME;
     const en = Localization.EN_LOCALIZATION_FILENAME;
     const files = /^ru(?:-|$)/i.test(language) ? [ru, en] : [en, ru];
 
     for (const file of files) {
-      const filePath = path.join(metaPath, Localization.LOCALIZATIONS_DIRNAME, file);
+      const filePath = path.join(localizationPath, file);
       try {
         const value = YamlHelper.parse(await FileSystemHelper.readContentFile(filePath))?.Name;
         const label = typeof value === 'string' ? value.trim() : '';
@@ -180,7 +195,7 @@ export class ContentFolder extends ContentTreeBaseItem {
     return undefined;
   }
 
-  private oldName = undefined;
+  private oldName?: string;
 
   public static PACKAGE_METAINFO_DIRNAME = '_meta';
 }

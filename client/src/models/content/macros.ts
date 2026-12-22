@@ -4,6 +4,8 @@ import * as vscode from 'vscode';
 
 import { ContentFileAdmission } from '../../helpers/contentFileAdmission';
 import { publishContentFileSet } from '../../helpers/contentFileSetTransaction';
+import { contentMutationMessage } from '../../helpers/contentMutationMessages';
+import { withContentWriteLock } from '../../helpers/resourceWriteCoordinator';
 import { ContentTreeProvider } from '../../views/contentTree/contentTreeProvider';
 import { XpException } from '../xpException';
 import { XPObjectType } from './xpObjectType';
@@ -14,39 +16,37 @@ import { BaseUnitTest } from '../tests/baseUnitTest';
 import { UnitTestOutputParser } from '../tests/unitTestOutputParser';
 import { UnitTestRunner } from '../tests/unitTestsRunner';
 import { MetaInfo } from '../metaInfo/metaInfo';
-import { YamlHelper } from '../../helpers/yamlHelper';
 
 export class Macros extends RuleBaseItem {
-  public async save(parentFullPath?: string): Promise<void> {
-    // Путь либо передан как параметр, либо он уже задан в правиле.
-    let marcoDirPath = '';
-    if (parentFullPath) {
-      marcoDirPath = path.join(parentFullPath, this.name);
-      this.setParentPath(parentFullPath);
-    } else {
-      const parentPath = this.getParentPath();
-      if (!parentPath) {
-        throw new XpException('Не задан путь для сохранения макроса');
+  public async save(parentFullPath?: string, assertNewDirectory?: () => void): Promise<void> {
+    if (parentFullPath) this.setParentPath(parentFullPath);
+    const directory = this.getDirectoryPath();
+    if (!directory) throw new XpException('Не задан путь для сохранения макроса');
+    const ruleFile = this.getRuleFilePath();
+
+    await withContentWriteLock(directory, async () => {
+      const metaInfo = this.getMetaInfo();
+      if (assertNewDirectory) {
+        assertNewDirectory();
+        const metadata = await metaInfo.serializeForSave(directory);
+        if (metadata.expectedBytes !== undefined) throw new FileSystemException(contentMutationMessage(
+          `Метаданные появились во время создания фильтра: ${metadata.file}`,
+          `Metadata appeared while creating the filter: ${metadata.file}`
+        ), metadata.file);
+        await publishContentFileSet({
+          root: directory,
+          writes: [{ file: ruleFile, content: this._ruleCode, expectedBytes: undefined }, metadata],
+          assertCanReplace: assertNewDirectory
+        });
+        metadata.markSaved();
+        return;
       }
-      marcoDirPath = this.getDirectoryPath();
-    }
 
-    if (!fs.existsSync(marcoDirPath)) {
-      await fs.promises.mkdir(marcoDirPath, { recursive: true });
-    }
-
-    const macrosFullPath = this.getRuleFilePath();
-    const macrosCode = await this.getRuleCode();
-    await FileSystemHelper.writeContentFile(macrosFullPath, macrosCode);
-
-    // // Параллельно сохраняем все данные правила.
-    let metaInfoFullPath = path.join(marcoDirPath, MetaInfo.METAINFO_FILENAME);
-    await FileSystemHelper.writeContentFileIfChanged(
-      metaInfoFullPath,
-      await YamlHelper.stringify(this.metadata)
-    );
-
-    //await this.getMetaInfo().save(marcoDirPath);
+      await fs.promises.mkdir(directory, { recursive: true });
+      // Existing source is authoritative and stays byte-for-byte unchanged on a metadata save.
+      if (!fs.existsSync(ruleFile)) await FileSystemHelper.writeContentFile(ruleFile, this._ruleCode, { bytes: undefined });
+      await metaInfo.save(directory);
+    });
   }
 
   public async saveMetaInfoAndLocalizations(admission?: ContentFileAdmission): Promise<void> {
@@ -129,7 +129,7 @@ export class Macros extends RuleBaseItem {
       arguments: [macros]
     });
 
-    macros.setRuleCode(
+    await macros.setRuleCode(
       `filter ${name}(string $name) {
 	filter::NotFromCorrelator()
 	# and (
@@ -145,14 +145,13 @@ export class Macros extends RuleBaseItem {
 	# 	)
 	# )
 	# and match(object.name, $name)
-}`
+}`,
+      false
     );
 
-    // Метаданные по умолчанию.
-    // const metaInfo = MetaInfo.create();
-
-    // marco.setMetaInfo(metaInfo);
-    // macros.metadata = metadata;
+    const metaInfo = MetaInfo.create(macros.metadata);
+    metaInfo.setName(name);
+    macros.setMetaInfo(metaInfo);
     return macros;
   }
 
@@ -200,9 +199,6 @@ export class Macros extends RuleBaseItem {
     // Args: {},
     // Tags: []
   };
-  protected getTypeIcon(): vscode.ThemeIcon {
-    return new vscode.ThemeIcon('filter', new vscode.ThemeColor('symbolIcon.functionForeground'));
-  }
-
+  iconPath = new vscode.ThemeIcon('filter');
   contextValue = 'Macros';
 }

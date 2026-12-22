@@ -25,7 +25,7 @@ export class InitKBRootCommand {
   static async execute(config: Configuration, rootFolder: string): Promise<void> {
     const requiredRootDirectories = config.getRequiredRootDirectories();
     for (const dir of requiredRootDirectories) {
-      fs.promises.mkdir(path.join(rootFolder, dir), { recursive: true });
+      await fs.promises.mkdir(path.join(rootFolder, dir), { recursive: true });
     }
 
     return ContentTreeProvider.refresh();

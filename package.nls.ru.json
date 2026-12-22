@@ -106,5 +106,11 @@
 	"xp.tests.run": "Запустить тесты правила",
 	"xp.xpConfig.graphAppendixSourceDescription": "При локальной сборке графа SIEM в доверенной рабочей области `auto` использует `contracts/xp_appendix/appendix.xp` из KB. Если его нет, используется файл KBT. В режиме `workspace` файл KB обязателен. Режим `kbt` всегда использует файл из комплекта. На отдельные тесты формул настройка не влияет.",
 	"xp.xpConfig.normalizationUnitAppendixDescription": "Применять appendix.xp из KBT в модульных тестах нормализации, если файл доступен. Отключите для проверки только формулы в редакторе и MCP. На граф интеграционных тестов и подготовку событий для локализации эта настройка не влияет.",
-	"xp.xpConfig.showSourceFileButtonsDescription": "Показывать кнопки открытия исходных файлов в редакторах метаданных, локализации, таблиц и тестов."
+	"xp.xpConfig.showSourceFileButtonsDescription": "Показывать кнопки открытия исходных файлов в редакторах метаданных, локализации, таблиц и тестов.",
+	"xp.contentTree.actions": "Действия с контентом…",
+	"xp.contentTree.loadIssues": "Ошибки загрузки / исправление",
+	"xp.contentTree.relations": "Связи",
+	"xp.contentTree.revealFile": "Показать в Проводнике",
+	"xp.contentTree.search": "Поиск контента",
+	"xp.explorer.openToSide": "Открыть сбоку"
 }

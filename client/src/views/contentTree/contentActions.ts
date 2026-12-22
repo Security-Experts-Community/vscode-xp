@@ -50,21 +50,25 @@ export function contentActions(kind:string,language:string):ContentAction[]{
   const content=[...rules,'Macros','Table'];
   if(content.includes(kind)){
     group('Editors','Редакторы');
-    if(kind==='Correlation')add('debug-alt','Integration tests','Интеграционные тесты','IntegrationTestEditorView.showEditor');
-    if(kind==='Normalization')add('beaker','Unit tests','Модульные тесты','ModularTestEditorView.showEditor');
-    if(kind==='Normalization')add('globe','Localization','Локализация','LocalizationView.showLocalizationEditor');
-    add('settings-gear','Metadata','Метаданные','MetaInfoView.showMetaInfoEditor');
-    if(kind==='Correlation')add('globe','Localization','Локализация','LocalizationView.showLocalizationEditor');
-    if(['Correlation','Enrichment'].includes(kind))add('beaker','Unit tests','Модульные тесты','ModularTestEditorView.showEditor');
-    if(['Enrichment','Aggregation'].includes(kind))add('debug-alt','Integration tests','Интеграционные тесты','IntegrationTestEditorView.showEditor');
-    if(['Enrichment','Aggregation'].includes(kind))add('globe','Localization','Локализация','LocalizationView.showLocalizationEditor');
-    if(kind==='Table')add('table','Edit table list','Редактировать табличный список','xp.contentTree.onTableSelectionChange');
+    const metadata=()=>add('settings-gear','Metadata','Метаданные','MetaInfoView.showMetaInfoEditor');
+    const localization=()=>add('globe','Localization','Локализация','LocalizationView.showLocalizationEditor');
+    const unit=()=>add('beaker','Unit tests','Модульные тесты','ModularTestEditorView.showEditor');
+    const integration=()=>add('debug-alt','Integration tests','Интеграционные тесты','IntegrationTestEditorView.showEditor');
+    if(kind==='Normalization'){unit();localization();metadata();}
+    else if(kind==='Correlation'){integration();metadata();localization();unit();}
+    else {
+      metadata();
+      if(kind==='Enrichment'){localization();integration();unit();}
+      if(kind==='Aggregation'){integration();localization();}
+      if(kind==='Table'){localization();add('table','Edit table list','Редактировать табличный список','xp.contentTree.onTableSelectionChange');}
+    }
     group('Checks','Проверки');
     if(rules.includes(kind))add('play','Run rule tests','Запустить тесты правила','xp.tests.run');
     if(['Normalization','Correlation','Enrichment'].includes(kind))add('check-all','Run validation','Запустить валидацию','xp.contentTree.verifyFolder');
     add('references','Content checks','Проверка контента','xp.diagnostics.affected');
     if(rules.includes(kind))add('list-tree','Test results','Результаты тестов','xp.tests.results');
     group('Navigation','Навигация');
+    if(kind!=='Table')add('split-horizontal','Open to the Side','Открыть сбоку','xp.contentTree.openToSideCommand');
     add('type-hierarchy','Relations','Связи','xp.contentTree.relations');
     add('files','Reveal in File Explorer','Показать в проводнике','xp.contentTree.revealFile');
     group('Files','Файлы');

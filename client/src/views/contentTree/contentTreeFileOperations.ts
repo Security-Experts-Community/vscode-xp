@@ -1,260 +1,148 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-
-import { Configuration } from '../../models/configuration';
+import type { Configuration } from '../../models/configuration';
 import { ContentTreeBaseItem } from '../../models/content/contentTreeBaseItem';
-import { ContentFolderType } from '../../models/content/contentFolder';
-import { Correlation } from '../../models/content/correlation';
-import { NameValidator } from '../../models/nameValidator';
-import { XpException } from '../../models/xpException';
 import { FileSystemHelper } from '../../helpers/fileSystemHelper';
+import { mutateContentItem } from '../../helpers/contentItemMutation';
+import { mutateContentDirectory } from '../../helpers/contentDirectoryTransaction';
+import { withContentWriteLocks } from '../../helpers/resourceWriteCoordinator';
+import { EditorDocumentSession } from '../editorDocumentSession';
+import { NameValidator } from '../../models/nameValidator';
 
-/**
- * Файловые операции над элементами дерева контента: перемещение, копирование и удаление.
- */
+const key = (value: string) => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
+const within = (root: string, file: string) => {const relative = path.relative(root, file); return !relative || !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep);};
+const exists = (file: string) => fs.promises.lstat(file).catch(error => {if (error.code === 'ENOENT') return undefined; throw error;});
+
+/** Explorer actions retain the fork's dirty-form, root and non-overwriting publication fences. */
 export class ContentTreeFileOperations {
-  private static readonly ROOT_FOLDER_TYPES: string[] = [
-    ContentFolderType.KbRoot,
-    ContentFolderType.ContentRoot
-  ];
-
-  /**
-   * Корень базы знаний и корни контента не перемещаются и не копируются.
-   */
-  public static isMovable(item: ContentTreeBaseItem): boolean {
-    return !ContentTreeFileOperations.ROOT_FOLDER_TYPES.includes(item.contextValue);
+  static isMovable(item: ContentTreeBaseItem): boolean { return !!item && !['KbRoot', 'ContentRoot'].includes(item.contextValue); }
+  static getTargetDirectoryPath(target: ContentTreeBaseItem): string { return target.isFolder() ? target.getDirectoryPath() : target.getParentPath(); }
+  static topLevel(items: readonly ContentTreeBaseItem[]): ContentTreeBaseItem[] {
+    const unique = [...new Map(items.map(item => [key(item.getDirectoryPath()), item])).values()];
+    return unique.filter(item => !unique.some(parent => parent !== item && within(key(parent.getDirectoryPath()), key(item.getDirectoryPath()))));
   }
-
-  /**
-   * Директория, в которую вставляются элементы: сама директория или директория, в которой лежит правило.
-   */
-  public static getTargetDirectoryPath(target: ContentTreeBaseItem): string {
-    return target.isFolder() ? target.getDirectoryPath() : target.getParentPath();
+  private static async contained(config: Configuration, file: string): Promise<string> {
+    const root = await fs.promises.realpath(config.getKbFullPath()), target = path.resolve(file), real = await fs.promises.realpath(target);
+    if (!within(key(root), key(target)) || !within(key(root), key(real))) throw new Error('The explorer target is outside the knowledgebase.');
+    if ((await fs.promises.lstat(target)).isSymbolicLink()) throw new Error('Explorer operations do not follow directory links.');
+    return real;
   }
-
-  /**
-   * Перемещает элементы в директорию. Открытые файлы перемещаемых элементов остаются открытыми.
-   * @returns пути, затронутые перемещением.
-   */
-  public static async move(
-    config: Configuration,
-    items: ContentTreeBaseItem[],
-    targetDirPath: string
-  ): Promise<string[]> {
-    const sources = ContentTreeFileOperations.getTopLevelItems(
-      items.filter(ContentTreeFileOperations.isMovable)
-    );
-
-    const moves: [string, string][] = [];
-    for (const item of sources) {
-      const srcPath = item.getDirectoryPath();
-      const dstPath = path.join(targetDirPath, path.basename(srcPath));
-      if (dstPath === srcPath) {
-        continue;
-      }
-
-      if (FileSystemHelper.isSubPath(targetDirPath, srcPath)) {
-        throw new XpException(
-          config.getMessage('View.ObjectTree.Message.CannotMoveIntoItself', item.getName())
-        );
-      }
-
-      if (fs.existsSync(dstPath)) {
-        throw new XpException(
-          config.getMessage(
-            'View.ObjectTree.Message.TargetAlreadyExists',
-            path.basename(srcPath),
-            path.basename(targetDirPath)
-          )
-        );
-      }
-
-      moves.push([srcPath, dstPath]);
+  private static writable(directory: string): void {
+    FileSystemHelper.assertNoDirtyDocuments(directory, true);
+    if (EditorDocumentSession.findBlockingContentEditor(directory)) throw new Error('Save the open content form before moving or copying this content.');
+  }
+  static async move(config: Configuration, items: ContentTreeBaseItem[], targetDirectory: string): Promise<string[]> {
+    const target = await this.contained(config, targetDirectory);
+    if (!(await fs.promises.stat(target)).isDirectory()) throw new Error('The paste target must be a directory.');
+    const moves: {source: string; target: string; signature: string}[] = [];
+    for (const item of this.topLevel(items)) {
+      if (!this.isMovable(item)) throw new Error('Knowledgebase and content roots cannot be moved.');
+      const source = await this.contained(config, item.getDirectoryPath()), destination = path.join(target, path.basename(source));
+      if (key(source) === key(destination)) continue;
+      if (within(key(source), key(target))) throw new Error('Cannot move content into itself.');
+      const sourceKind = /(?:^|[\\/])(normalization_formulas|correlation_rules|enrichment_rules|aggregation_rules|rules_filters|tabular_lists)(?:[\\/]|$)/.exec(source)?.[1];
+      const targetKind = /(?:^|[\\/])(normalization_formulas|correlation_rules|enrichment_rules|aggregation_rules|rules_filters|tabular_lists)(?:[\\/]|$)/.exec(target)?.[1];
+      if (sourceKind && sourceKind !== targetKind) throw new Error('Move this content into a folder of the same content type.');
+      if (!sourceKind && (!['packages', 'objects'].includes(path.basename(path.dirname(source)).toLowerCase()) || !['packages', 'objects'].includes(path.basename(target).toLowerCase())))
+        throw new Error('Move a package only into a packages or objects root.');
+      if (await exists(destination)) throw new Error('The destination already exists: ' + destination);
+      const info = await fs.promises.lstat(source);
+      moves.push({source, target: destination, signature: `${info.dev}:${info.ino}`});
     }
-
-    for (const [srcPath, dstPath] of moves) {
-      await ContentTreeFileOperations.renamePath(srcPath, dstPath);
-    }
-
-    return moves.flat();
+    if (!moves.length) return [];
+    return withContentWriteLocks(moves.flatMap(move => [move.source, move.target]), async () => {
+      const recheck = async () => {
+        for (const move of moves) {
+          await this.contained(config, move.source); await this.contained(config, path.dirname(move.target));
+          this.writable(move.source); this.writable(move.target);
+          if (await exists(move.target)) throw new Error('The destination appeared before the move: ' + move.target);
+        }
+      };
+      await recheck();
+      const edit = new vscode.WorkspaceEdit();
+      for (const move of moves) edit.renameFile(vscode.Uri.file(move.source), vscode.Uri.file(move.target), {overwrite: false});
+      try {
+        if (!await vscode.workspace.applyEdit(edit)) throw new Error('VS Code could not complete the move.');
+        return moves.flatMap(move => [move.source, move.target]);
+      } catch (error) {
+        // WorkspaceEdit file actions need not be atomic. Undo only our exact
+        // moved directory and only into an absent source; never overwrite races.
+        const retained: string[] = [];
+        for (const move of [...moves].reverse()) {
+          const source = await exists(move.source), targetInfo = await exists(move.target);
+          if (!source && targetInfo && `${targetInfo.dev}:${targetInfo.ino}` === move.signature) {
+            const rollback = new vscode.WorkspaceEdit(); rollback.renameFile(vscode.Uri.file(move.target), vscode.Uri.file(move.source), {overwrite: false});
+            try { if (!await vscode.workspace.applyEdit(rollback)) retained.push(move.target); }
+            catch { retained.push(move.target); }
+          } else if (!source) retained.push(move.target);
+        }
+        throw new Error(String(error) + (retained.length ? '\nMoved content retained at: ' + retained.join(', ') : ''));
+      }
+    });
   }
-
-  /**
-   * Переименовывает файл или директорию, в том числе с изменением только регистра имени.
-   */
-  public static async renamePath(srcPath: string, dstPath: string): Promise<void> {
-    // Через WorkspaceEdit, чтобы открытые редакторы, в том числе с несохраненными изменениями,
-    // переехали вместе с файлами.
-    const edit = new vscode.WorkspaceEdit();
-    edit.renameFile(vscode.Uri.file(srcPath), vscode.Uri.file(dstPath));
-    if (!(await vscode.workspace.applyEdit(edit))) {
-      await vscode.workspace.fs.rename(vscode.Uri.file(srcPath), vscode.Uri.file(dstPath));
-    }
-  }
-
-  /**
-   * Копирует элементы в директорию. При вставке одного элемента запрашивает имя копии.
-   * Корреляции копируются с переименованием правила и новым ObjectId.
-   * @returns пути созданных копий.
-   */
-  public static async copy(
-    config: Configuration,
-    items: ContentTreeBaseItem[],
-    targetDirPath: string
-  ): Promise<string[]> {
-    const sources = ContentTreeFileOperations.getTopLevelItems(
-      items.filter(ContentTreeFileOperations.isMovable)
-    );
-
+  static async copy(config: Configuration, items: ContentTreeBaseItem[], targetDirectory: string): Promise<string[]> {
+    const target = await this.contained(config, targetDirectory);
+    if (!(await fs.promises.stat(target)).isDirectory()) throw new Error('The paste target must be a directory.');
+    const sources = this.topLevel(items.filter(this.isMovable));
     const created: string[] = [];
     for (const item of sources) {
-      const srcPath = item.getDirectoryPath();
-      if (FileSystemHelper.isSubPath(targetDirPath, srcPath) && item.isFolder()) {
-        throw new XpException(
-          config.getMessage('View.ObjectTree.Message.CannotCopyIntoItself', item.getName())
-        );
+      const source = await this.contained(config, item.getDirectoryPath());
+      if (item.isFolder() && within(key(source), key(target))) {
+        throw new Error(config.getMessage('View.ObjectTree.Message.CannotCopyIntoItself', item.getName()));
       }
-
-      // Имена правил должны быть уникальны в базе знаний, поэтому копия правила всегда получает новое имя.
-      let newName = ContentTreeFileOperations.getFreeName(
-        targetDirPath,
-        path.basename(srcPath),
-        !item.isFolder()
-      );
+      const basename = path.basename(source);
+      let name = basename;
+      if (!item.isFolder() || await exists(path.join(target, name))) {
+        let index = 1;
+        name = basename + '_copy';
+        while (await exists(path.join(target, name))) name = basename + '_copy' + (++index);
+      }
       if (sources.length === 1) {
-        const userInput = await vscode.window.showInputBox({
+        const suggested = await vscode.window.showInputBox({
+          value: name,
           ignoreFocusOut: true,
-          value: newName,
-          prompt: config.getMessage(
-            item.isFolder() ? 'NameOfNewFolder' : 'NameOfNewRule'
-          ),
-          validateInput: (name) =>
-            ContentTreeFileOperations.validateName(config, item, name, targetDirPath)
+          prompt: config.getMessage(item.isFolder() ? 'NameOfNewFolder' : 'NameOfNewRule'),
+          validateInput: value => this.validateCopyName(config, item, value, target)
         });
-
-        if (!userInput) {
-          return created;
+        if (!suggested) return created;
+        name = suggested.trim();
+      }
+      const validation = this.validateCopyName(config, item, name, target);
+      if (validation) throw new Error(validation);
+      const destination = path.join(target, name);
+      const copied = await withContentWriteLocks([source, destination], async () => {
+        await this.contained(config, item.getDirectoryPath());
+        await this.contained(config, targetDirectory);
+        this.writable(source);
+        this.writable(destination);
+        if (item.getObjectType() === 'CR') {
+          return (await mutateContentItem(item, name, true, target)).item.getDirectoryPath();
         }
-        newName = userInput.trim();
-      }
-
-      const dstPath = path.join(targetDirPath, newName);
-      if (item instanceof Correlation) {
-        const duplicate = await item.duplicate(newName, targetDirPath);
-        await duplicate.save();
-      } else {
-        await vscode.workspace.fs.copy(vscode.Uri.file(srcPath), vscode.Uri.file(dstPath), {
-          overwrite: false
+        const result = await mutateContentDirectory({
+          source,
+          newName: name,
+          duplicate: true,
+          rawDirectoryCopy: true,
+          destinationParent: target,
+          transform: async () => {},
+          assertCanReplace: directory => this.writable(directory)
         });
-      }
-      created.push(dstPath);
+        return result.directory;
+      });
+      created.push(copied);
     }
-
     return created;
   }
 
-  /**
-   * Удаляет элементы в корзину после подтверждения пользователя.
-   * @returns пути удаленных элементов.
-   */
-  public static async delete(
-    config: Configuration,
-    items: ContentTreeBaseItem[]
-  ): Promise<string[]> {
-    const targets = ContentTreeFileOperations.getTopLevelItems(
-      items.filter((i) => i.contextValue !== ContentFolderType.KbRoot)
-    );
-    if (targets.length === 0) {
-      return [];
-    }
-
-    const message =
-      targets.length === 1
-        ? config.getMessage('View.ObjectTree.Message.DeleteConfirmation', targets[0].getName())
-        : config.getMessage('View.ObjectTree.Message.DeleteManyConfirmation', targets.length);
-    const detail = targets.map((t) => t.getName()).join('\n');
-    const moveToTrash = config.getMessage('View.ObjectTree.Message.MoveToTrash');
-    const answer = await vscode.window.showWarningMessage(
-      message,
-      { modal: true, detail },
-      moveToTrash
-    );
-    if (answer !== moveToTrash) {
-      return [];
-    }
-
-    const deleted: string[] = [];
-    for (const item of targets) {
-      const uri = vscode.Uri.file(item.getDirectoryPath());
-      try {
-        await vscode.workspace.fs.delete(uri, { recursive: true, useTrash: true });
-      } catch {
-        const deletePermanently = config.getMessage('View.ObjectTree.Message.DeletePermanently');
-        const permanentAnswer = await vscode.window.showWarningMessage(
-          config.getMessage('View.ObjectTree.Message.MoveToTrashFailed', item.getName()),
-          { modal: true },
-          deletePermanently
-        );
-        if (permanentAnswer !== deletePermanently) {
-          break;
-        }
-        await vscode.workspace.fs.delete(uri, { recursive: true, useTrash: false });
-      }
-      deleted.push(uri.fsPath);
-    }
-
-    return deleted;
-  }
-
-  private static validateName(
-    config: Configuration,
-    item: ContentTreeBaseItem,
-    name: string,
-    targetDirPath: string
-  ): string | undefined {
-    if (!item.isFolder()) {
-      return NameValidator.validate(name, config, targetDirPath);
-    }
-
-    const trimmed = name.trim();
-    if (trimmed === '') {
-      return config.getMessage('EmptyName');
-    }
-    if (/[<>:"/\\|?*]/.test(trimmed)) {
+  private static validateCopyName(config: Configuration, item: ContentTreeBaseItem, name: string, target: string): string | undefined {
+    const value = name.trim();
+    if (!value) return config.getMessage('EmptyName');
+    if (!item.isFolder()) return NameValidator.validate(value, config, target);
+    if (/[<>:"/\\|?*]|[. ]$/.test(value) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(value)) {
       return config.getMessage('NameContainsInvalidCharacters');
     }
-    if (fs.existsSync(path.join(targetDirPath, trimmed))) {
-      return config.getMessage('AlreadyExists');
-    }
-  }
-
-  private static getFreeName(targetDirPath: string, name: string, forceSuffix: boolean): string {
-    if (!forceSuffix && !fs.existsSync(path.join(targetDirPath, name))) {
-      return name;
-    }
-
-    for (let index = 1; ; index++) {
-      const candidate = index === 1 ? `${name}_copy` : `${name}_copy${index}`;
-      if (!fs.existsSync(path.join(targetDirPath, candidate))) {
-        return candidate;
-      }
-    }
-  }
-
-  /**
-   * Оставляет только элементы, которые не вложены в другие элементы из списка.
-   */
-  private static getTopLevelItems(items: ContentTreeBaseItem[]): ContentTreeBaseItem[] {
-    const paths = items.map((i) => i.getDirectoryPath());
-    return items.filter((item, index) =>
-      paths.every(
-        (p, otherIndex) =>
-          otherIndex === index ||
-          (p !== paths[index] && !FileSystemHelper.isSubPath(paths[index], p)) ||
-          // Один и тот же элемент оставляем в единственном экземпляре.
-          (p === paths[index] && otherIndex > index)
-      )
-    );
+    if (fs.existsSync(path.join(target, value))) return config.getMessage('AlreadyExists');
+    return undefined;
   }
 }

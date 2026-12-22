@@ -18,6 +18,11 @@ const enum Mark {
   Conflict
 }
 
+interface MarkedDirectory {
+  path: string;
+  mark: Mark;
+}
+
 function decoration(badge: string, color: string): vscode.FileDecoration {
   return new vscode.FileDecoration(
     badge,
@@ -91,7 +96,7 @@ export class ContentTreeGitDecorations implements vscode.FileDecorationProvider,
       this.changes.fire(undefined);
     }
   });
-  private marks = new Map<string, Mark>();
+  private marks = new Map<string, MarkedDirectory>();
   private enablementSubscription?: vscode.Disposable;
   private apiSubscriptions?: vscode.Disposable;
   private repositorySubscriptions?: vscode.Disposable;
@@ -130,7 +135,7 @@ export class ContentTreeGitDecorations implements vscode.FileDecorationProvider,
       return undefined;
     }
 
-    const mark = this.marks.get(this.pathKey(uri.fsPath));
+    const mark = this.marks.get(this.pathKey(uri.fsPath))?.mark;
     if (
       mark === undefined ||
       !vscode.workspace.getConfiguration('git').get('decorations.enabled', true)
@@ -168,7 +173,7 @@ export class ContentTreeGitDecorations implements vscode.FileDecorationProvider,
   }
 
   private update(repositories: Repository[]): void {
-    const next = new Map<string, Mark>();
+    const next = new Map<string, MarkedDirectory>();
     const add = (filePath: string, mark: Mark) => {
       if (!isWithinHostPath(filePath, this.knowledgebasePath)) {
         return;
@@ -179,10 +184,11 @@ export class ContentTreeGitDecorations implements vscode.FileDecorationProvider,
         directory !== '.';
         directory = path.dirname(directory)
       ) {
-        const key = this.pathKey(path.join(this.knowledgebasePath, directory));
+        const directoryPath = path.join(this.knowledgebasePath, directory);
+        const key = this.pathKey(directoryPath);
         const previous = next.get(key);
-        if (previous === undefined || mark > previous) {
-          next.set(key, mark);
+        if (previous === undefined || mark > previous.mark) {
+          next.set(key, { path: directoryPath, mark });
         }
       }
     };
@@ -207,16 +213,23 @@ export class ContentTreeGitDecorations implements vscode.FileDecorationProvider,
       }
     }
 
-    const changed = [...new Set([...this.marks.keys(), ...next.keys()])].filter(
-      (key) => this.marks.get(key) !== next.get(key)
-    );
+    const changed = new Set<string>();
+    for (const key of new Set([...this.marks.keys(), ...next.keys()])) {
+      const previous = this.marks.get(key);
+      const current = next.get(key);
+      if (previous?.mark === current?.mark && previous?.path === current?.path) {
+        continue;
+      }
+      if (previous) changed.add(previous.path);
+      if (current) changed.add(current.path);
+    }
     this.marks = next;
-    if (changed.length) {
+    if (changed.size) {
       // Для больших списков VS Code ограничивает число URI в событии.
       this.changes.fire(
-        changed.length > ContentTreeGitDecorations.maxChangedUris
+        changed.size > ContentTreeGitDecorations.maxChangedUris
           ? undefined
-          : changed.map((directory) => ContentTreeGitDecorations.ruleUri(directory))
+          : [...changed].map((directory) => ContentTreeGitDecorations.ruleUri(directory))
       );
     }
   }

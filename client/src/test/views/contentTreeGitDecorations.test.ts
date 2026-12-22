@@ -136,14 +136,27 @@ suite('Content tree Git decorations', () => {
     assert.equal(provider.provideFileDecoration(uri(mainRule)), undefined);
   });
 
-  test('updates on staging and clears colors when Git reports a clean rule', async () => {
+  test('updates and clears the same rule URI as Git status changes', async () => {
     const { provider, state, statusChanged } = createFixture();
-    state.workingTreeChanges = [change(`${mainRule}/rule.co`, Status.MODIFIED)];
     await Promise.resolve();
 
     const rule = ruleUri(mainRule);
     const events: (vscode.Uri[] | undefined)[] = [];
     subscriptions.push(provider.onDidChangeFileDecorations((uris) => events.push(uris)));
+
+    assert.equal(provider.provideFileDecoration(rule), undefined);
+    state.workingTreeChanges = [change(`${mainRule}/rule.co`, Status.MODIFIED)];
+    statusChanged.fire();
+    assert.equal(
+      provider.provideFileDecoration(rule)?.color?.id,
+      'gitDecoration.modifiedResourceForeground'
+    );
+    if (process.platform === 'win32') {
+      assert.equal(
+        provider.provideFileDecoration(ruleUri(mainRule.toLowerCase()))?.color?.id,
+        'gitDecoration.modifiedResourceForeground'
+      );
+    }
 
     state.workingTreeChanges = [];
     state.indexChanges = [change(`${mainRule}/rule.co`, Status.INDEX_MODIFIED)];
@@ -157,7 +170,7 @@ suite('Content tree Git decorations', () => {
     statusChanged.fire();
     assert.equal(provider.provideFileDecoration(rule), undefined);
     statusChanged.fire();
-    assert.equal(events.length, 2);
+    assert.equal(events.length, 3);
     for (const changedUris of events) {
       assert.ok(changedUris?.some((changedUri) => changedUri.toString() === rule.toString()));
     }
