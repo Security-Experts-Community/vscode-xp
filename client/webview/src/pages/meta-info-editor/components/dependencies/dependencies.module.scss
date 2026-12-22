@@ -11,46 +11,74 @@
   margin: 0 auto;
 }
 
-.noDependenciesMessage {
-  padding: 0 14px;
-  font-style: italic;
-  opacity: 0.8;
-}
-
 .section {
   border-radius: 3px;
+
+  h3 { margin: 0 0 4px; font-size: 1em; }
+}
+
+.dependencies {
+  list-style: none;
+  padding: 0;
+  margin: 0;
 }
 
 .dependency {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 4px 8px;
   min-height: 26px;
   padding: 2px 0;
 }
 
-.dependencyContent {
-  display: flex;
-  align-items: center;
-  padding: 0 0 0 8px;
-
-  & > span {
-    color: var(--vscode-foreground);
-  }
-}
-
 .dependencyLink {
-  margin-left: 4px;
-  font-size: 16px;
-
-  &,
-  &:hover {
-    text-decoration: none;
-  }
+  cursor: pointer;
+  border: none;
+  padding: 2px 0;
+  background: transparent;
+  color: var(--vscode-textLink-foreground);
+  text-align: left;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
-.dependencyGoToFileButton {
-  span {
-    position: relative;
-    left: -2px;
+.dependencyLink:hover { text-decoration: underline; }
+
+.addForm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-start;
+
+  label { display: grid; gap: 4px; flex: 1 1 9rem; min-width: 0; line-height: 1.4; }
+
+  input, select, button {
+    min-width: 0;
+    padding: 4px 6px;
+    font: inherit;
+    border: 1px solid var(--vscode-input-border, transparent);
+    border-radius: 2px;
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
   }
+
+  input::placeholder { color: var(--vscode-input-foreground); opacity: 1; }
+
+  button { background: var(--vscode-button-background); color: var(--vscode-button-foreground); cursor: pointer; }
+  button:hover { background: var(--vscode-button-hoverBackground); }
+  .findButton { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
+  .findButton:hover { background: var(--vscode-button-secondaryHoverBackground); }
+  button:disabled { opacity: .6; cursor: default; }
+  :is(input, select)[aria-invalid='true'] { border-color: var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground)); }
+  :is(input, select, button):focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+}
+
+.actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: calc(1.4em + 4px); }
+
+.error, .rowError { color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
+.rowError { flex-basis: 100%; }
+
+@media (max-width: 580px) {
+  .actions { flex-basis: 100%; padding-top: 0; }
 }

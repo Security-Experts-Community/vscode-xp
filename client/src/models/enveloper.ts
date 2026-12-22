@@ -3,6 +3,8 @@ import * as xml2json_light from 'xml2json-light';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as readline from 'readline';
+import * as vscode from 'vscode';
+import { contentMutationMessage } from '../helpers/contentMutationMessages';
 
 import { EventMimeType, TestHelper } from '../helpers/testHelper';
 import { XpException } from './xpException';
@@ -225,11 +227,72 @@ export class Enveloper {
     return eventsCounter;
   }
 
+  /** Only converted EVTX is structured. Hand-entered text keeps the original MIME rules. */
+  public static async visitConvertedEvents(
+    file: string,
+    token?: vscode.CancellationToken,
+    accept?: (line: string) => Promise<void>
+  ): Promise<number> {
+    if (token?.isCancellationRequested) throw new vscode.CancellationError();
+    const input = fs.createReadStream(file);
+    const cancellation = token?.onCancellationRequested(() => input.destroy());
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    let count = 0;
+    let number = 0;
+    let tail = '';
+    function invalid(): XpException {
+      return new XpException(contentMutationMessage(
+        'Конвертер EVTX вернул некорректную запись в строке ' + (number || 1) + '.',
+        'Invalid EVTX converter output on line ' + (number || 1) + '.'));
+    }
+    const visit = async (line: string) => {
+      if (token?.isCancellationRequested) throw new vscode.CancellationError();
+      number++;
+      if (!line.trim()) return;
+      let value: unknown;
+      try { value = JSON.parse(line); } catch { throw invalid(); }
+      if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.keys(value).length)
+        throw invalid();
+      if (accept) await accept(line);
+      count++;
+    };
+    try {
+      for await (const chunk of input) {
+        let text: string;
+        try { text = decoder.decode(chunk, { stream: true }); } catch { throw invalid(); }
+        const lines = (tail + text).split('\n');
+        tail = lines.pop() ?? '';
+        for (const line of lines) await visit(line.endsWith('\r') ? line.slice(0,-1) : line);
+      }
+      if (token?.isCancellationRequested) throw new vscode.CancellationError();
+      try { tail += decoder.decode(); } catch { throw invalid(); }
+      if (tail) await visit(tail.endsWith('\r') ? tail.slice(0,-1) : tail);
+      if (token?.isCancellationRequested) throw new vscode.CancellationError();
+      if (!count) throw new XpException(contentMutationMessage(
+        'В файле после конвертации EVTX нет записей.', 'EVTX conversion produced no records.'));
+      return count;
+    } catch (error) {
+      if (token?.isCancellationRequested) throw new vscode.CancellationError();
+      throw error;
+    } finally {
+      cancellation?.dispose();
+      input.destroy();
+    }
+  }
+
   public static async streamEnvelopeJsonlEvents(
     jsonlFilePath: string,
     envelopedJsonEventsFilePath: string,
-    encoding: BufferEncoding
+    encoding: BufferEncoding,
+    cancellationToken?: vscode.CancellationToken,
+    strict = cancellationToken !== undefined
   ): Promise<number> {
+    if (strict) {
+      return this.visitConvertedEvents(jsonlFilePath, cancellationToken, async (line) => {
+        const [event] = this.addEventsToEnvelope([line], 'application/x-pt-eventlog');
+        await fs.promises.appendFile(envelopedJsonEventsFilePath, event + os.EOL, encoding);
+      });
+    }
     const fileStream = fs.createReadStream(jsonlFilePath);
     const rl = readline.createInterface({
       input: fileStream,

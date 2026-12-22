@@ -1,6 +1,6 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import clsx from 'clsx';
-import { memo, useLayoutEffect, useMemo, useRef } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSnapshot } from 'valtio';
 import { useTranslations } from '~/hooks/use-translations';
 import { DefaultsKey } from '~/types';
@@ -13,6 +13,9 @@ import { state, useActions, useEditor } from '../../store';
 import DefaultsTableRow from './defaults-table-row';
 import DefaultsTableSearchForm from './defaults-table-search-form';
 import styles from './defaults-table.module.scss';
+import RegexChecker from '../regex-checker/regex-checker';
+import { getRegexCellSelection, getRegexColumnSelection } from '../regex-checker/regex-checker.utils';
+import { DefaultsRegexContext, DefaultsRegexTarget } from './defaults-regex-context';
 
 interface DefaultsTableProps {
   defaultsKey: DefaultsKey;
@@ -25,6 +28,17 @@ function DefaultsTable({ defaultsKey }: DefaultsTableProps) {
   } = useEditor();
   const translations = useTranslations();
   const { addDefaultValue, getFilteredDefaultValueIds } = useActions();
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [selected, setSelected] = useState<{ target?: DefaultsRegexTarget; nonce: string }>();
+  const hasRegexColumns = columns.some(column => column.data.type === 'Regex');
+  const target = selected?.target;
+  const selectedRegex = target && (target.origin && target.recordId
+    ? getRegexCellSelection(state.data, target.columnId, target.origin, target.recordId, selected.nonce)
+    : getRegexColumnSelection(state.data, target.columnId, selected.nonce));
+  const selectRegex = (target?: DefaultsRegexTarget) => {
+    setSelected({ target, nonce: window.crypto.randomUUID() });
+    setInspectorOpen(true);
+  };
 
   const rootRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
@@ -55,7 +69,7 @@ function DefaultsTable({ defaultsKey }: DefaultsTableProps) {
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
           rowsRef.current
-            ?.querySelector<HTMLDivElement>(`[data-index="${recordIds.length}"] [contenteditable]`)
+            ?.querySelector<HTMLInputElement>(`[data-index="${recordIds.length}"] input`)
             ?.focus();
         });
       });
@@ -73,6 +87,7 @@ function DefaultsTable({ defaultsKey }: DefaultsTableProps) {
   };
 
   return (
+    <DefaultsRegexContext.Provider value={selectRegex}>
     <div ref={rootRef} className={styles.root}>
       <div className={styles.content}>
         <header ref={headerRef} className={styles.header}>
@@ -86,7 +101,12 @@ function DefaultsTable({ defaultsKey }: DefaultsTableProps) {
               );
               return (
                 <Tooltip key={column.id} title={renderedCell} position="top">
-                  <div className={styles.cell}>{renderedCell}</div>
+                  <div className={styles.cell}>
+                    {renderedCell}
+                    {column.data.type === 'Regex' && <button type="button" className={styles.regexCheck}
+                      title={translations.RegexCheckColumn} aria-label={`${translations.RegexCheckColumn}: ${column.name}`}
+                      onClick={() => selectRegex({ columnId: column.id })}>SDK</button>}
+                  </div>
                 </Tooltip>
               );
             })}
@@ -138,12 +158,23 @@ function DefaultsTable({ defaultsKey }: DefaultsTableProps) {
               </Button>
             </div>
           </Tooltip>
+          {hasRegexColumns && <Button variant="secondary" title={translations.RegexOpenAllHint} onClick={() => selectRegex()}>
+            {translations.RegexOpenAll}
+          </Button>}
         </div>
         <div className={styles.footerFilters}>
           <DefaultsTableSearchForm />
         </div>
       </footer>
+      {hasRegexColumns && (!target || selectedRegex) &&
+        <details className={styles.regexInspector} open={inspectorOpen}
+          onToggle={event => setInspectorOpen(event.currentTarget.open)}>
+          <summary>{translations.RegexCheckTab}</summary>
+          <RegexChecker key={selected?.nonce ?? 'all'} selected={selectedRegex || undefined}
+            columnId={selectedRegex ? target?.columnId : undefined} />
+        </details>}
     </div>
+    </DefaultsRegexContext.Provider>
   );
 }
 

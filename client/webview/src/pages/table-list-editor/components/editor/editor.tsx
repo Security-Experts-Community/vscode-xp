@@ -8,13 +8,15 @@ import DefaultsTableEditor from '../defaults-table/defaults-table-editor';
 import GeneralSettings from '../general-settings/general-settings';
 import SaveButton from '../save-button/save-button';
 import styles from './editor.module.scss';
+import SourceFiles from '~/ui/source-files/source-files';
 
 function Editor() {
   const {
     data: { fillType },
     isGeneralEditorValid,
     isColumnsEditorValid,
-    isDefaultsEditorValid
+    isDefaultsEditorValid,
+    errors
   } = useEditor();
   const translations = useTranslations();
   const isRegistry = fillType == 'Registry';
@@ -50,6 +52,9 @@ function Editor() {
       <Header title={translations.EditorTitle}>
         <SaveButton />
       </Header>
+      <SourceFiles className={styles.sourceFiles} />
+      {Object.entries(errors.general).filter(([key]) => key === 'origins' || key === 'sizeOrder').map(([key, text]) =>
+        <p key={key} role="alert">{text}</p>)}
       <div className={styles.editor}>
         <Tabs data={tabsData} />
       </div>

@@ -14,6 +14,7 @@ import { LocalToolRunner, ToolRunner } from '../../tools/toolRunner';
 import { DateHelper } from '../../helpers/dateHelper';
 import { EventMimeType } from '../../helpers/testHelper';
 import { Log } from '../../extension';
+import { createPrivateTempDirectory } from '../../helpers/privateTempDirectory';
 
 /**
  * Конвертирует EVTX-файлы в JSON (по событию на строку) встроенной утилитой evtx_converter.
@@ -51,7 +52,8 @@ export class EvtxConverter {
   public async convert(
     evtxFilePaths: string[],
     outputDirPath: string,
-    cancellationToken: vscode.CancellationToken
+    cancellationToken: vscode.CancellationToken,
+    strict = false
   ): Promise<string[]> {
     const useDocker = this.config.shouldUseDockerToolRunner();
     const evtxToJsonToolFullPath = this.config.getEvtxToJsonToolFullPath();
@@ -115,10 +117,30 @@ export class EvtxConverter {
     }
 
     if (results.some((r) => r.exitCode !== 0)) {
+      if (strict) throw new XpException('EVTX converter returned a nonzero exit status.');
       Log.warn(`Выполнение хотя бы одной команды завершилось с кодом ошибки, отличным от 0`);
     }
 
     return jsonFilePaths.filter((p) => fs.existsSync(p));
+  }
+
+  public async convertFile(source: string, output: string, token?: vscode.CancellationToken): Promise<void> {
+    if (token?.isCancellationRequested) throw new vscode.CancellationError();
+    const scratch = await createPrivateTempDirectory(path.join(path.dirname(output), '.evtx-file-'));
+    try {
+      await this.ensureAvailable();
+      const [converted] = await this.convert([source], scratch, token, true);
+      if (token?.isCancellationRequested) throw new vscode.CancellationError();
+      if (!converted || !(await fs.promises.lstat(converted)).isFile()) {
+        throw new XpException('EVTX converter did not produce a regular JSON file.');
+      }
+      await fs.promises.copyFile(converted, output, fs.constants.COPYFILE_EXCL);
+    } catch (error) {
+      if (token?.isCancellationRequested) throw new vscode.CancellationError();
+      throw error;
+    } finally {
+      await fs.promises.rm(scratch, { recursive: true, force: true });
+    }
   }
 
   /**

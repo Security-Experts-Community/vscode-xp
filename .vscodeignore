@@ -21,9 +21,11 @@
 !content_templates/**
 !mitre_attack/data/parsed/**
 
-!client/out/**/*.js
-!server/out/**/*.js
-!out/**/*.js
+
+!client/out/extension.js
+!client/out/ui.js
+!client/out/test-tables-integration.js
+!server/out/server.js
 
 !client/templates/*.html
 !client/templates/js/**

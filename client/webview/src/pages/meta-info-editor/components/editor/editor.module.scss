@@ -11,11 +11,38 @@
 }
 
 .controls {
-  font-size: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+  min-width: max-content;
+}
+
+.sourceFiles {
+  margin: 0 0 8px;
+}
+
+.validationHint {
+  margin: 8px 0;
+  color: var(--vscode-errorForeground);
+  font-size: 12px;
 }
 
 .metadata {
   margin-left: auto;
+}
+
+.header .titleRow {
+  align-items: flex-start;
+  gap: 8px 14px;
+
+  h1 {
+    margin: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    overflow: visible;
+  }
 }
 
 .content {
@@ -23,4 +50,27 @@
   display: flex;
   flex-direction: column;
   padding: 0 24px;
+}
+
+@media (max-width: 640px) {
+  .header,
+  .content {
+    padding: 0 12px;
+  }
+
+  .header .titleRow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    padding-right: 0;
+  }
+
+  .controls { min-width: 0; justify-content: flex-end; }
+
+  .metadata {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    margin-left: 0;
+    min-width: 0;
+  }
 }

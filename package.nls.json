@@ -105,5 +105,6 @@
 	"xp.tests.results": "Test results",
 	"xp.tests.run": "Run current rule tests",
 	"xp.xpConfig.graphAppendixSourceDescription": "For local SIEM normalization graphs in a trusted workspace, `auto` uses `contracts/xp_appendix/appendix.xp` from the KB when present. Otherwise it uses the KBT contract. Choose `workspace` to require the project file or `kbt` to always use the toolkit. This does not change standalone formula tests.",
-	"xp.xpConfig.normalizationUnitAppendixDescription": "Apply the KBT appendix.xp in normalization unit tests when available. Turn this off to test the formula alone in the editor and MCP. Integration graphs and localization input preparation keep their own settings."
+	"xp.xpConfig.normalizationUnitAppendixDescription": "Apply the KBT appendix.xp in normalization unit tests when available. Turn this off to test the formula alone in the editor and MCP. Integration graphs and localization input preparation keep their own settings.",
+	"xp.xpConfig.showSourceFileButtonsDescription": "Show buttons for opening source files in metadata, localization, table and test editors."
 }

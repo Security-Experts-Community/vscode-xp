@@ -2,8 +2,8 @@
   display: block;
   overflow-x: auto;
   padding: 0.5em;
-  background: #1E1E1E;
-  color: #DCDCDC;
+  background: var(--vscode-editor-background, #1E1E1E);
+  color: var(--vscode-editor-foreground, #DCDCDC);
 }
 
 .hljs-keyword,
@@ -34,7 +34,7 @@
 
 .hljs-regexp,
 .hljs-template-tag {
-  color: #9A5334;
+  color: #DF9876;
 }
 
 .hljs-subst,
@@ -42,7 +42,7 @@
 .hljs-title,
 .hljs-params,
 .hljs-formula {
-  color: #DCDCDC;
+  color: var(--vscode-editor-foreground, #DCDCDC);
 }
 
 .hljs-comment,
@@ -52,7 +52,7 @@
 }
 
 .hljs-doctag {
-  color: #608B4E;
+  color: #7AB46B;
 }
 
 .hljs-meta,
@@ -63,7 +63,7 @@
 
 .hljs-variable,
 .hljs-template-variable {
-  color: #BD63C5;
+  color: #DA93E3;
 }
 
 .hljs-attr,
@@ -97,14 +97,54 @@
   color: #D7BA7D;
 }
 
+
+body.vscode-light .hljs-attr,
+body.vscode-light .hljs-attribute,
+body.vscode-light .hljs-builtin-name { color: #005579; }
+body.vscode-light .hljs-number,
+body.vscode-light .hljs-class { color: #15583B; }
+body.vscode-light .hljs-string,
+body.vscode-light .hljs-meta-string,
+body.vscode-light .hljs-regexp,
+body.vscode-light .hljs-template-tag { color: #96310F; }
+body.vscode-light .hljs-keyword,
+body.vscode-light .hljs-literal,
+body.vscode-light .hljs-symbol,
+body.vscode-light .hljs-name,
+body.vscode-light .hljs-link { color: #144CB0; }
+body.vscode-light .hljs-built_in,
+body.vscode-light .hljs-type { color: #00716B; }
+body.vscode-light .hljs-comment,
+body.vscode-light .hljs-quote,
+body.vscode-light .hljs-doctag { color: #306A29; }
+body.vscode-light .hljs-meta,
+body.vscode-light .hljs-meta-keyword,
+body.vscode-light .hljs-tag { color: #535353; }
+body.vscode-light .hljs-variable,
+body.vscode-light .hljs-template-variable { color: #873593; }
+body.vscode-light .hljs-section,
+body.vscode-light .hljs-bullet,
+body.vscode-light .hljs-selector-tag,
+body.vscode-light .hljs-selector-id,
+body.vscode-light .hljs-selector-class,
+body.vscode-light .hljs-selector-attr,
+body.vscode-light .hljs-selector-pseudo { color: #805100; }
+body.vscode-high-contrast [class^="hljs-"],
+body.vscode-high-contrast-light [class^="hljs-"] { color: var(--vscode-editor-foreground); }
+
+.hljs-addition,
+.hljs-deletion {
+  color: var(--vscode-editor-foreground);
+  border-left: 3px solid currentColor;
+}
 .hljs-addition {
-  background-color: #144212;
+  background-color: var(--vscode-diffEditor-insertedTextBackground, transparent);
   display: inline-block;
   width: 100%;
 }
 
 .hljs-deletion {
-  background-color: #600;
+  background-color: var(--vscode-diffEditor-removedTextBackground, transparent);
   display: inline-block;
   width: 100%;
 }

@@ -4,8 +4,9 @@ import CodeSection from '../code-section/code-section';
 
 function InputEditor() {
   const translations = useTranslations();
-  const { ruleType, openedTest, openedTestIndex } = useEditor();
+  const { ruleType, openedTest, openedTestIndex, openedTestNumber, tableIssues } = useEditor();
   const { updateTest } = useActions();
+  if (!openedTest) return null;
 
   return (
     <CodeSection
@@ -14,8 +15,11 @@ function InputEditor() {
           ? translations.CorrelationNormalizedEvents
           : translations.NormalizationRawEvents
       }
-      language="json-lines"
+      language={ruleType === 'normalization' ? 'json-lines' : 'xp-test-code'}
       code={openedTest.inputData}
+      tablePhase={ruleType === 'normalization' ? undefined : 'input'}
+      testNumber={openedTestNumber}
+      tableIssues={tableIssues[openedTestNumber]?.inputIssues}
       setCode={(inputData) => {
         updateTest(openedTestIndex, { inputData });
       }}

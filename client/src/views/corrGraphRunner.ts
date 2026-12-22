@@ -8,6 +8,9 @@ import { XpException } from '../models/xpException';
 import { Log } from '../extension';
 import { DialogHelper } from '../helpers/dialogHelper';
 import { SiemjManager } from '../models/siemj/siemjManager';
+import { RuntimeQueue } from '../models/siemj/runtimeQueue';
+import { OperationCanceledException } from '../models/operationCanceledException';
+import { hasPipelineSdkErrors } from './correlationGraph/pipelineDiagnostics';
 
 export class CorrGraphRunnerOptions {
   config: Configuration;
@@ -31,6 +34,15 @@ export class CorrGraphRunner {
    * @returns корреляционные события
    */
   public async run(contentFullPath: string, rawEventsFilePath: string): Promise<string> {
+    return RuntimeQueue.run(this.options.config.getBaseOutputDirectoryPath(), () =>
+      this.runCore(contentFullPath, rawEventsFilePath)
+    );
+  }
+
+  private async runCore(contentFullPath: string, rawEventsFilePath: string): Promise<string> {
+    if (this.options.cancellationToken?.isCancellationRequested) {
+      throw new OperationCanceledException(this.options.config.getMessage('OperationWasAbortedByUser'));
+    }
     if (!fs.existsSync(rawEventsFilePath)) {
       throw new XpException(`Файл сырых событий '${rawEventsFilePath}' недоступен`);
     }
@@ -69,7 +81,12 @@ export class CorrGraphRunner {
         configBuilder.outputFolder,
         this.options.config.getCorrelatedEventsFileName()
       );
-      if (result.exitCode || result.parsed.statusMessage || !fs.existsSync(corrEventsFilePath)) {
+      if (result.isInterrupted || this.options.cancellationToken?.isCancellationRequested) {
+        throw new OperationCanceledException(this.options.config.getMessage('OperationWasAbortedByUser'));
+      }
+      if (result.exitCode || result.parsed.statusMessage ||
+          hasPipelineSdkErrors(result.output, result.parsed.fileDiagnostics) ||
+          !fs.existsSync(corrEventsFilePath)) {
         throw new XpException('Ошибка корреляции событий из файлов');
       }
 

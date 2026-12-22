@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { serializeJsonForInlineScript } from '../helpers/inlineScriptJson';
 
 type PageName =
   | 'meta-info-editor'
@@ -34,10 +35,10 @@ class WebviewHtmlProvider {
           <meta name="viewport" content="width=device-width, initial-scale=1.0" />
           <script type="module">
             window.__webview = {
-              extensionRootUri: ${JSON.stringify(extensionBaseUri)},
-              initialPage: ${JSON.stringify(pageName)},
-              translations: ${JSON.stringify(translations)},
-              monacoEditorConfiguration: ${JSON.stringify(configuration.editor)},
+              extensionRootUri: ${serializeJsonForInlineScript(extensionBaseUri)},
+              initialPage: ${serializeJsonForInlineScript(pageName)},
+              translations: ${serializeJsonForInlineScript(translations)},
+              monacoEditorConfiguration: ${serializeJsonForInlineScript(configuration.editor)},
               getChunkPath: (filename) => window.__webview.webviewRootUri + "/out/" + filename
             };
           </script>
@@ -67,7 +68,7 @@ class WebviewHtmlProvider {
     `;
   }
 
-  private _getProductionModeHeadTags(extensionBaseUri) {
+  private _getProductionModeHeadTags(extensionBaseUri: string) {
     const assetsUri = `${extensionBaseUri}/client/webview/out/assets`;
     const baseUri = `${extensionBaseUri}/client/webview/out`;
 
@@ -76,7 +77,7 @@ class WebviewHtmlProvider {
       <link rel="stylesheet" href="${assetsUri}/index.css" />
       <script type="module" src="${assetsUri}/index.js" defer></script>
       <script type="module">
-        window.__webview.webviewRootUri = "${extensionBaseUri}/client/webview";
+        window.__webview.webviewRootUri = ${serializeJsonForInlineScript(`${extensionBaseUri}/client/webview`)};
       </script>
     `;
   }

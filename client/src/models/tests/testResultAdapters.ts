@@ -8,6 +8,7 @@ import type { RuleBaseItem } from '../content/ruleBaseItem';
 import type { IndexedTestCase } from '../diagnostics/repositoryIndex';
 import type { ReplayCaseResult } from '../diagnostics/sdkTestReplay';
 import type { BaseUnitTest } from './baseUnitTest';
+import { CorrelationUnitTest } from './correlationUnitTest';
 import type { IntegrationTest } from './integrationTest';
 import type { SiemjExecutionResult } from '../siemj/siemJOutputParser';
 import { TestScenario } from '../../helpers/testScenario';
@@ -138,7 +139,7 @@ export function integrationTestCase(rule: RuleBaseItem, test: IntegrationTest): 
 
 async function capture(
   config: Configuration, test: IndexedTestCase, input: string, expected: string, rule: RuleBaseItem,
-  token?: CancellationToken, preparedIntegration?: PreparedIntegrationHistorySource
+  token?: CancellationToken, preparedIntegration?: PreparedIntegrationHistorySource, unit?: BaseUnitTest
 ): Promise<SavedTestResultSnapshot> {
   const snapshot: SavedTestResultSnapshot = { test, input, expected, ownerName: rule.getName?.() };
   const files = [...new Set([test.rulePath, test.rawPath, test.expectationPath].filter(Boolean))];
@@ -157,9 +158,12 @@ async function capture(
       throw new Error('The rule in the editor differs from the saved source.');
     if (test.kind === 'correlation-unit') {
       snapshot.scenario = sources.get(test.expectationPath);
-      const scenario = new TestScenario(snapshot.scenario);
-      if (TestScenario.canonical(scenario.getInput()) !== TestScenario.canonical(input) ||
-        TestScenario.canonical(scenario.getExpectation()) !== TestScenario.canonical(expected))
+      const matches = unit instanceof CorrelationUnitTest ? unit.matchesSavedScenario(snapshot.scenario) : (() => {
+        const scenario = new TestScenario(snapshot.scenario, true);
+        return TestScenario.canonical(scenario.getInput()) === TestScenario.canonical(input) &&
+          TestScenario.canonical(scenario.getExpectation()) === TestScenario.canonical(expected);
+      })();
+      if (!matches)
         throw new Error('The test in the editor differs from the saved scenario.');
     } else if (sources.get(test.rawPath) !== input || sources.get(test.expectationPath) !== expected) {
       throw new Error('The test in the editor differs from the saved inputs.');
@@ -176,7 +180,8 @@ export async function captureUnitTestResult(config: Configuration, test: BaseUni
   try {
     const descriptor = unitTestCase(test);
     testRepositoryRoot(descriptor.rulePath);
-    return await capture(config, descriptor, test.getTestInputData(), test.getTestExpectation(), test.getRule());
+    return await capture(config, descriptor, test.getTestInputData(), test.getTestExpectation(), test.getRule(),
+      undefined, undefined, test);
   } catch (error) { reportObserverError(config, error); return undefined; }
 }
 

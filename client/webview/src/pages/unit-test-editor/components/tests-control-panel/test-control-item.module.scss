@@ -31,6 +31,10 @@
   &.isFailed .icon {
     color: var(--vscode-charts-red);
   }
+
+  &.isWarning .icon {
+    color: var(--vscode-editorWarning-foreground, var(--vscode-charts-yellow));
+  }
 }
 
 .controls {

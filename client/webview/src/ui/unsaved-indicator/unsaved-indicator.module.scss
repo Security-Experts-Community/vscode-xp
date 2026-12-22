@@ -1,0 +1,8 @@
+.root {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--vscode-problemsWarningIcon-foreground, var(--vscode-descriptionForeground));
+  overflow-wrap: anywhere;
+}
+
+.root[hidden] { display: none; }

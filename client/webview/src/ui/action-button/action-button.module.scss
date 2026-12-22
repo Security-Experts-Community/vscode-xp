@@ -18,6 +18,11 @@
     background-color: var(--vscode-toolbar-hoverBackground);
   }
 
+  &:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: -1px;
+  }
+
   &.isDisabled {
     opacity: 0.4;
     cursor: default;

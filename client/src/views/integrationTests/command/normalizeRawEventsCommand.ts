@@ -5,6 +5,7 @@ import { Command, RuleCommandParams } from '../../../models/command/command';
 import { SiemjManager } from '../../../models/siemj/siemjManager';
 import { IntegrationTest } from '../../../models/tests/integrationTest';
 import { ExceptionHelper } from '../../../helpers/exceptionHelper';
+import { getNormalizationCacheContext } from '../../../helpers/normalizationCache';
 
 export interface NormalizeRawEventsParams extends RuleCommandParams {
   isEnrichmentRequired: boolean;
@@ -18,6 +19,7 @@ export class NormalizeRawEventsCommand extends Command {
 
   public async execute(): Promise<boolean> {
     const rawEventsFilePath = this.params.test.getRawEventsFilePath();
+    let updated = false;
 
     await vscode.window.withProgress(
       {
@@ -26,6 +28,8 @@ export class NormalizeRawEventsCommand extends Command {
       },
       async (progress, cancellationToken: vscode.CancellationToken) => {
         try {
+          const revision = this.params.config.getContentRevision();
+          const snapshot = this.params.test.createRunSnapshot(revision);
           const siemjManager = new SiemjManager(this.params.config, cancellationToken);
           let normEvents: string;
           if (this.params.isEnrichmentRequired) {
@@ -46,14 +50,30 @@ export class NormalizeRawEventsCommand extends Command {
             normEvents = await siemjManager.normalize(this.params.rule, rawEventsFilePath);
           }
 
-          this.params.test.setNormalizedEvents(normEvents);
+          const context = await getNormalizationCacheContext(this.params.config, this.params.rule);
+          const currentTest = this.params.rule.getIntegrationTests().find(
+            (test) => test.getNumber() === snapshot.number
+          );
+          if (
+            currentTest !== this.params.test ||
+            !this.params.test.matchesRunSnapshot(snapshot, this.params.config.getContentRevision())
+          ) {
+            throw new Error(vscode.env.language.startsWith('ru')
+              ? 'Входные данные изменились во время нормализации. Устаревший результат не применён; текущие данные сохранены. Повторите действие.'
+              : 'Inputs changed during normalization. The stale result was not applied; current data is kept. Try again.');
+          }
+          this.params.test.setNormalizedEvents(
+            normEvents,
+            this.params.isEnrichmentRequired ? 'enriched' : 'normalized',
+            context
+          );
         } catch (error) {
           const handled = await ExceptionHelper.showToolBackendUnavailableError(
             error,
             this.params.config
           );
           if (!handled) {
-            ExceptionHelper.show(
+            await ExceptionHelper.show(
               error,
               this.params.config.getMessage(
                 'View.IntegrationTests.Message.DefaultErrorEventsNormalization'
@@ -69,7 +89,7 @@ export class NormalizeRawEventsCommand extends Command {
           (it) => it.getNumber() == this.params.test.getNumber()
         );
         if (ruleTestIndex == -1) {
-          DialogHelper.showError('Не удалось обновить интеграционный тест');
+          DialogHelper.showError(vscode.env.language.startsWith('ru') ? 'Не удалось обновить интеграционный тест' : 'Could not update the integration test');
           return;
         }
 
@@ -92,9 +112,10 @@ export class NormalizeRawEventsCommand extends Command {
 
         // Обновляем правило.
         tests[ruleTestIndex] = this.params.test;
+        updated = true;
       }
     );
 
-    return Promise.resolve(true);
+    return updated;
   }
 }

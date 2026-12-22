@@ -1,3 +1,4 @@
+import { readIntegrationOutput } from '../../../models/tests/integrationOutputIdentity';
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as os from 'os';
@@ -6,12 +7,12 @@ import * as fs from 'fs';
 import { Command, IntegrationTestParams } from '../../../models/command/command';
 import { DialogHelper } from '../../../helpers/dialogHelper';
 import { FileSystemHelper } from '../../../helpers/fileSystemHelper';
-import { RegExpHelper } from '../../../helpers/regExpHelper';
+import { integrationViewAssertion } from './integrationViewAssertion';
+import { integrationResultFilePath } from './integrationResultFile';
 import { TestHelper } from '../../../helpers/testHelper';
 import { XpException } from '../../../models/xpException';
 import { Log } from '../../../extension';
 import { VsCodeApiHelper } from '../../../helpers/vsCodeApiHelper';
-import { IntegrationTest } from '../../../models/tests/integrationTest';
 
 export class ShowActualEventCommand extends Command {
   constructor(private params: IntegrationTestParams) {
@@ -26,7 +27,8 @@ export class ShowActualEventCommand extends Command {
 
     // Получаем ожидаемое событие.
     const tests = this.params.rule.getIntegrationTests();
-    if (tests.length < this.params.testNumber) {
+    const matches = tests.filter(test => test.getNumber() === this.params.testNumber);
+    if (matches.length !== 1 || matches[0] !== this.params.test) {
       // TODO: внутренняя ошибка
       DialogHelper.showError(
         `Запрашиваемый интеграционный тест №${this.params.testNumber} правила ${ruleName} не найден`
@@ -42,7 +44,7 @@ export class ShowActualEventCommand extends Command {
     }
 
     // Получаем путь к файлу с фактическим (корреляционным) событием.
-    const actualEventsFilePath = this.getActualEventsFilePath(this.params.test, ruleName);
+    const actualEventsFilePath = integrationResultFilePath(this.params, ruleName);
     if (!actualEventsFilePath) {
       throw new XpException(
         `Результаты интеграционного теста №${this.params.testNumber} правила ${ruleName} не найдены`
@@ -50,7 +52,7 @@ export class ShowActualEventCommand extends Command {
     }
 
     // Событие может прилетать не одно
-    const actualEventsString = await this.params.config.readTextFile(actualEventsFilePath);
+    const actualEventsString = await readIntegrationOutput(this.params.test.getResultFiles(), actualEventsFilePath, this.params.config);
     if (!actualEventsString) {
       throw new XpException(
         `Фактическое событий интеграционного теста №${this.params.testNumber} правила ${ruleName} пусто`
@@ -65,7 +67,9 @@ export class ShowActualEventCommand extends Command {
 
     // В результаты теста попадают события всех этапов конвейера, показываем только проверяемый этап.
     // Если таких событий нет, показываем все, что отработало.
-    const testCondition = RegExpHelper.getSingleExpectEvent(this.params.test.getTestCode());
+    let testCondition: string | undefined;
+    try { testCondition = integrationViewAssertion(this.params.test.getTestCode()).event; }
+    catch { /* Without a reliable stage, display all reported events. */ }
     let stageEvents = TestHelper.filterEventsByExpectedStage(actualEvents, testCondition, ruleName);
     if (stageEvents.length === 0) {
       stageEvents = actualEvents;
@@ -86,25 +90,7 @@ export class ShowActualEventCommand extends Command {
 
     Log.info(`Фактическое событие сохранено в файле по пути ${actualEventTestFilePath}`);
 
-    VsCodeApiHelper.open(vscode.Uri.file(actualEventTestFilePath));
+    await VsCodeApiHelper.open(vscode.Uri.file(actualEventTestFilePath));
     return true;
-  }
-
-  private getActualEventsFilePath(test: IntegrationTest, ruleName: string): string | undefined {
-    const resultFiles = test.getResultFiles();
-    if (resultFiles?.actualEventsFilePath) {
-      return resultFiles.actualEventsFilePath;
-    }
-
-    if (resultFiles?.detailedReportFilePath) {
-      return resultFiles.detailedReportFilePath;
-    }
-
-    return TestHelper.getEnrichedCorrEventFilePath(
-      this.params.config,
-      this.params.tmpDirPath,
-      ruleName,
-      this.params.testNumber
-    );
   }
 }

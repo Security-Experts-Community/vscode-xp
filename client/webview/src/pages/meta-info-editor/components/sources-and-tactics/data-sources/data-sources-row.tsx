@@ -55,6 +55,8 @@ function DataSourcesRow({ index }: DataSourcesRowProps) {
             <ActionButton
               iconId="add"
               className={styles.addEventButton}
+              title={translations.AddEvent}
+              aria-label={translations.AddEvent}
               onClick={() => {
                 setIsEditing(true);
               }}
@@ -62,11 +64,13 @@ function DataSourcesRow({ index }: DataSourcesRowProps) {
           </Tooltip>
         )}
       </div>
-      <div>
+      <div className={styles.rowActions}>
         <Tooltip title={translations.Delete} position="top">
           <ActionButton
             className={styles.deleteButton}
             iconId="trash"
+            title={`${translations.DeleteDataSource}: ${provider}`}
+            aria-label={`${translations.DeleteDataSource}: ${provider}`}
             onClick={() => {
               state.data.dataSources.splice(index, 1);
             }}

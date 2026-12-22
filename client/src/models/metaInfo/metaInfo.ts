@@ -754,6 +754,14 @@ export class MetaInfo {
     return write;
   }
 
+  /** A separate draft keeps the same original file revision for conflict checks. */
+  public copyForEdit(): MetaInfo {
+    const copy = this.copyForSave();
+    const source = MetaInfo.sources.get(this);
+    if (source) MetaInfo.sources.set(copy, source);
+    return copy;
+  }
+
   private filePath(directory?: string): string {
     return path.join(directory ?? this.getDirectoryPath(), MetaInfo.METAINFO_FILENAME);
   }

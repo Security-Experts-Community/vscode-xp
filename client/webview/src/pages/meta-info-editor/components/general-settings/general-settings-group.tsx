@@ -19,12 +19,14 @@ function GeneralSettingsGroup({ title, dataField, isMultiline }: GeneralSettings
   const translations = useTranslations();
   const { addFieldValue } = useActions();
   const { data } = useEditor();
+  const rows = Object.keys(data[dataField]);
+  const emptyAuthors = dataField === 'knowledgeHolders' && rows.length === 0;
 
   return (
     <SettingBox className={styles.root}>
       <Label>{title}</Label>
       <div ref={itemsRef} className={styles.items}>
-        {Object.keys(data[dataField]).map((index) => (
+        {(emptyAuthors ? ['0'] : rows).map((index) => (
           <GeneralSettingsItem
             key={index}
             dataField={dataField}
@@ -33,7 +35,7 @@ function GeneralSettingsGroup({ title, dataField, isMultiline }: GeneralSettings
           />
         ))}
       </div>
-      <div className={styles.controls}>
+      {!emptyAuthors && <div className={styles.controls}>
         <Button
           onClick={() => {
             addFieldValue(dataField);
@@ -48,7 +50,7 @@ function GeneralSettingsGroup({ title, dataField, isMultiline }: GeneralSettings
         >
           {translations.Add}
         </Button>
-      </div>
+      </div>}
     </SettingBox>
   );
 }

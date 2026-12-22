@@ -9,6 +9,7 @@ import { ContentTreeProvider } from '../../../views/contentTree/contentTreeProvi
 import { MetaInfo } from '../../../models/metaInfo/metaInfo';
 import { RuleBaseItem } from '../../../models/content/ruleBaseItem';
 import { Configuration } from '../../../models/configuration';
+import { CorrelationUnitTest } from '../../../models/tests/correlationUnitTest';
 
 suite('Корреляции', () => {
   test('Проверка корректности создания дубликата корреляционного правила', async () => {
@@ -141,16 +142,37 @@ suite('Корреляции', () => {
     const rule = Correlation.create('SavedOnDiskCorrelation', tmpPath);
 
     const modTest = rule.createNewUnitTest();
-    modTest.setTestExpectation('expect 1 {"code": "test code"}');
+    const expected = '# Проверка результата\nexpect 1 {"code": "test code"}';
+    modTest.setTestExpectation(expected);
     rule.addUnitTests([modTest]);
     await rule.save();
     const readedRule = await Correlation.parseFromDirectory(rule.getDirectoryPath());
     const modularTests = readedRule.getUnitTests();
 
-    assert.ok(modularTests.length == 1);
-    assert.strictEqual(modularTests[0].getTestExpectation(), 'expect 1 {"code": "test code"}');
-    assert.strictEqual(modularTests[0].getTestInputData(), modularTests[0].getDefaultInputData());
-    assert.strictEqual(modularTests[0].getNumber(), 1);
+    assert.strictEqual(modularTests.length, 1);
+    const test = modularTests[0];
+    assert.strictEqual(test.getTestExpectation(), expected);
+    assert.strictEqual(test.getTestInputData(), modTest.getDefaultInputData().trimEnd());
+    assert.strictEqual(test.getNumber(), 1);
+    const file = test.getTestExpectationPath();
+    const source = await fs.promises.readFile(file);
+    await test.save();
+    assert.deepStrictEqual(await fs.promises.readFile(file), source);
+    test.setTestExpectation(expected.replace('test code', 'edited code'));
+    await test.save();
+    assert.strictEqual(await fs.promises.readFile(file, 'utf8'), source.toString('utf8').replace('test code', 'edited code'));
+
+    // The pane boundary uses the serialized separator, including with another
+    // comment language, CRLF and a UTF-8 signature.
+    const input = '# normalized events for this case';
+    const commentSource = '\uFEFF' + input + '\r\n\r\n\r\n# expectation\r\nexpect 1 {"code":"original"}\r\n';
+    await fs.promises.writeFile(file, commentSource);
+    const readBack = CorrelationUnitTest.readFromFile(file, readedRule);
+    assert.strictEqual(readBack.getTestInputData(), input);
+    assert.strictEqual(readBack.getTestExpectation(), '# expectation\r\nexpect 1 {"code":"original"}');
+    readBack.setTestExpectation(readBack.getTestExpectation().replace('original', 'changed').replace(/\r\n/g, '\n'));
+    await readBack.save();
+    assert.strictEqual(await fs.promises.readFile(file, 'utf8'), commentSource.replace('original', 'changed'));
   });
 
   test('Корректное сохранение добавленного модульного теста на диск с некорректным условием', async () => {
@@ -164,11 +186,36 @@ suite('Корреляции', () => {
     const readedRule = await Correlation.parseFromDirectory(rule.getDirectoryPath());
     const unitTests = readedRule.getUnitTests();
 
-    assert.ok(unitTests.length == 1);
+    assert.strictEqual(unitTests.length, 1);
     const unitTest = unitTests[0];
-    assert.strictEqual(unitTest.getTestExpectation(), unitTest.getDefaultExpectation());
-    assert.strictEqual(unitTest.getTestInputData(), unitTest.getDefaultInputData());
+    assert.ok(unitTest instanceof CorrelationUnitTest);
     assert.strictEqual(unitTest.getNumber(), 1);
+    const file = unitTest.getTestExpectationPath();
+    const original = await fs.promises.readFile(file, 'utf8');
+    assert.ok(original.endsWith('test code'));
+    for (const source of [original, 'expect 1 {"status":"ok"}\nunknown command\n', 'expect 1 {"unfinished":\n']) {
+      await fs.promises.writeFile(file, source);
+      const readBack = CorrelationUnitTest.readFromFile(file, readedRule);
+      assert.strictEqual(readBack.getUnrecognizedSource(), source);
+      assert.strictEqual(readBack.getTestExpectation(), '');
+      assert.strictEqual(readBack.getTestInputData(), '');
+      await readBack.save();
+      assert.deepStrictEqual(await fs.promises.readFile(file), Buffer.from(source));
+      readBack.setTestExpectation('expect 1 {}');
+      await assert.rejects(readBack.save(), /неизвестные директивы/);
+      assert.deepStrictEqual(await fs.promises.readFile(file), Buffer.from(source));
+    }
+    const stale = CorrelationUnitTest.readFromFile(file, readedRule);
+    await fs.promises.writeFile(file, '# changed in the source editor');
+    await assert.rejects(stale.save(), /File changed after it was read/);
+    assert.strictEqual(await fs.promises.readFile(file, 'utf8'), '# changed in the source editor');
+
+    const unknownEncoding = Buffer.from([0xff, 0x7b, 0x7d]);
+    await fs.promises.writeFile(file, unknownEncoding);
+    const undecodable = CorrelationUnitTest.readFromFile(file, readedRule);
+    assert.notStrictEqual(undecodable.getUnrecognizedSource(), undefined);
+    await assert.rejects(undecodable.save(), /UTF-8/);
+    assert.deepStrictEqual(await fs.promises.readFile(file), unknownEncoding);
   });
 
   test('Изменение кода правила в памяти и на диске', async () => {

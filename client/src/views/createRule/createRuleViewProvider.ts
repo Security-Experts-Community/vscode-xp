@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { Log } from '../../extension';
 import * as path from 'path';
 import * as fs from 'fs';
 
@@ -11,6 +12,8 @@ import { FileSystemHelper } from '../../helpers/fileSystemHelper';
 import { ContentHelper } from '../../helpers/contentHelper';
 import { RegExpHelper } from '../../helpers/regExpHelper';
 import { NameValidator } from '../../models/nameValidator';
+import { EditorPanelRegistry } from '../editorPanelRegistry';
+import { showWebviewLoading } from '../webviewLoading';
 
 enum CreateType {
   createCorrelation = 'createCorrelation',
@@ -20,6 +23,7 @@ enum CreateType {
 }
 
 export class CreateRuleViewProvider {
+  private readonly editors = new EditorPanelRegistry();
   public static viewId = 'CreateCorrelationView';
 
   public static showCreateCorrelationViewCommand = 'xp.contentTree.showCreateCorrelationView';
@@ -48,6 +52,7 @@ export class CreateRuleViewProvider {
       config,
       new MustacheFormatter(createCorrelationTemplateContent)
     );
+    config.getContext().subscriptions.push(createViewProvider.editors);
 
     config.getContext().subscriptions.push(
       vscode.commands.registerCommand(
@@ -165,6 +170,17 @@ export class CreateRuleViewProvider {
     ruleFullPath: string,
     templateNames?: string[]
   ) {
+    return this.editors.show(path.join(ruleFullPath, '.create-' + commandName), async () => {
+      const editor = new CreateRuleViewProvider(this.config, this.formatter);
+      editor.openCreateRuleView(viewTitle, commandName, createNewRule, ruleFullPath, templateNames);
+      return editor.view;
+    });
+  }
+
+  private openCreateRuleView(
+    viewTitle: string, commandName: string, createNewRule: string,
+    ruleFullPath: string, templateNames?: string[]
+  ) {
     // Создать и показать панель.
     this.view = vscode.window.createWebviewPanel(
       CreateRuleViewProvider.viewId,
@@ -172,12 +188,14 @@ export class CreateRuleViewProvider {
       vscode.ViewColumn.One,
       { retainContextWhenHidden: true }
     );
+    showWebviewLoading(this.view);
 
     this.view.webview.options = {
       enableScripts: true
     };
 
     this.view.webview.onDidReceiveMessage(this.receiveMessageFromWebView, this);
+    this.view.onDidDispose(() => { this.view = undefined; });
 
     const resourcesUri = this.config.getExtensionUri();
     const extensionBaseUri = this.view.webview.asWebviewUri(resourcesUri);
@@ -190,6 +208,8 @@ export class CreateRuleViewProvider {
         NameLabel: this.config.getMessage('View.CreateRule.NameLabel'),
         Template: this.config.getMessage('View.CreateRule.Template'),
         Create: this.config.getMessage('Create'),
+        NameHint: this.config.getMessage('View.CreateRule.NameHint'),
+        Creating: this.config.getMessage('View.CreateRule.Creating'),
 
         extensionBaseUri: extensionBaseUri,
         templateNames: templateNames
@@ -198,7 +218,7 @@ export class CreateRuleViewProvider {
       const htmlContent = this.formatter.format(templateDefaultContent);
       this.view.webview.html = htmlContent;
     } catch (error) {
-      DialogHelper.showError('Не удалось отобразить шаблон правила корреляции', error);
+      DialogHelper.showError(this.config.getMessage('View.CreateRule.Message.DisplayFailed'), error);
     }
   }
 
@@ -220,24 +240,39 @@ export class CreateRuleViewProvider {
   }
 
   async receiveMessageFromWebView(message: any): Promise<void> {
+    if (this.isCreating) return;
+    this.isCreating = true;
+    try {
+      await this.createRuleFromMessage(message);
+    } catch (error) {
+      DialogHelper.showError(this.config.getMessage('View.CreateRule.Message.CreationFailed'), error);
+    } finally {
+      this.isCreating = false;
+      await this.view?.webview.postMessage({ command: 'CreateRule.createFinished' });
+    }
+  }
+
+  private async createRuleFromMessage(message: any): Promise<void> {
     // Парсим и проверяем полученные параметры.
-    const [ruleName, templateName, ruleParentPath] = this.parseMessageFromFrontEnd(message);
+    const parsed = this.parseMessageFromFrontEnd(message);
+    if (!parsed) return;
+    const [ruleName, templateName, ruleParentPath] = parsed;
 
     if (!ruleName) {
-      DialogHelper.showError('Не задано название правила корреляции');
+      DialogHelper.showError(this.config.getMessage('EmptyName'));
       return;
     }
 
     if (!templateName) {
       DialogHelper.showError(
-        'Не задана информация о типе шаблона. Выберите шаблон и повторите действие'
+        this.config.getMessage('View.CreateRule.Message.TemplateRequired')
       );
       return;
     }
 
     if (!fs.existsSync(ruleParentPath)) {
       DialogHelper.showError(
-        'Путь для создания правила корреляции не найден. Возможно репозиторий поврежден'
+        this.config.getMessage('View.CreateRule.Message.ParentMissing')
       );
       return;
     }
@@ -250,19 +285,31 @@ export class CreateRuleViewProvider {
     }
 
     // Проверка пути родительской директории и директории корреляции.
-    const ruleFullPath = RuleBaseItem.getRuleDirectoryPath(ruleParentPath, ruleName);
+    const directories = {
+      [CreateType.createCorrelation]: ContentHelper.CORRELATIONS_DIRECTORY_NAME,
+      [CreateType.createEnrichment]: ContentHelper.ENRICHMENTS_DIRECTORY_NAME,
+      [CreateType.createNormalization]: ContentHelper.NORMALIZATIONS_DIRECTORY_NAME,
+      [CreateType.createAggregation]: ContentHelper.AGGREGATIONS_DIRECTORY_NAME
+    };
+    if (!directories[message.command]) return;
+    const ruleFullPath = RuleBaseItem.getRuleDirectoryPath(
+      this.getPath(ruleParentPath, directories[message.command]), ruleName
+    );
     if (fs.existsSync(ruleFullPath)) {
-      const overwriteResult = await DialogHelper.showInfo(
-        `Правило с именем '${ruleName}' уже есть. Перезаписать его?`,
-        ...[this.config.getMessage('Yes'), this.config.getMessage('No')]
-      );
-
-      if (overwriteResult === this.config.getMessage('No')) {
+      DialogHelper.showError(this.config.getMessage('View.CreateRule.Message.AlreadyExists', ruleName));
+      return;
+    }
+    // Reserve the directory exclusively (like Create macros): a rule that appeared meanwhile
+    // (another window, git pull) must not be overwritten by the template, ObjectId included.
+    try {
+      await fs.promises.mkdir(path.dirname(ruleFullPath), { recursive: true });
+      await fs.promises.mkdir(ruleFullPath);
+    } catch (error) {
+      if (error.code === 'EEXIST') {
+        DialogHelper.showError(this.config.getMessage('View.CreateRule.Message.AlreadyExists', ruleName));
         return;
       }
-
-      // Удаляем старое правило.
-      await fs.promises.unlink(ruleFullPath);
+      throw error;
     }
 
     // Создаем шаблон нужного правила.
@@ -323,8 +370,12 @@ export class CreateRuleViewProvider {
         }
       }
     } catch (error) {
-      DialogHelper.showError(`Не удалось создать и сохранить правило '${ruleName}'`, error);
+      // Release the reservation only if nothing was written into it.
+      await fs.promises.rmdir(ruleFullPath).catch(() => undefined);
+      DialogHelper.showError(this.config.getMessage('View.CreateRule.Message.SaveFailed', ruleName), error);
       return;
+    } finally {
+      await ContentHelper.releaseTemplateScratch(rule).catch(error => Log.warn('Template scratch cleanup failed', error));
     }
 
     // Обновить дерево и открыть в редакторе созданную корреляцию.
@@ -332,10 +383,14 @@ export class CreateRuleViewProvider {
     await ContentTreeProvider.selectItem(rule);
 
     DialogHelper.showInfo(this.config.getMessage('View.CreateRule.Message.RuleCreated', ruleName));
-    this.view.dispose();
+    this.view?.dispose();
   }
 
-  private parseMessageFromFrontEnd(message: any): [string, string, string] {
+  private parseMessageFromFrontEnd(message: any): [string, string, string] | undefined {
+    if (typeof message?.rule?.Name !== 'string' || typeof message.rule.Path !== 'string') {
+      DialogHelper.showError(this.config.getMessage('EmptyName'));
+      return;
+    }
     // Проверка имени корреляции.
     let ruleName = message.rule.Name as string;
     ruleName = ruleName.trim();
@@ -355,4 +410,5 @@ export class CreateRuleViewProvider {
   }
 
   private view: vscode.WebviewPanel;
+  private isCreating = false;
 }

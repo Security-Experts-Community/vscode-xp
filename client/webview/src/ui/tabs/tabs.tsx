@@ -14,6 +14,8 @@ interface TabsProps<T> {
 
 function Tabs<T extends string>({ data }: TabsProps<T>) {
   const [openedTab, setOpenedTab] = useState(0);
+  const selectedTab = data[openedTab] && !data[openedTab].isDisabled
+    ? openedTab : Math.max(0, data.findIndex(tab => !tab.isDisabled));
 
   const handleTabOpen = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
     setOpenedTab(Number(e.currentTarget.dataset.index));
@@ -22,11 +24,15 @@ function Tabs<T extends string>({ data }: TabsProps<T>) {
   const renderedButtons = useMemo(
     () =>
       data.map(({ label, isInvalid, isDisabled }, i) => {
-        const isSelected = i === openedTab;
+        const isSelected = i === selectedTab;
         return (
           <button
             key={i}
             data-index={i}
+            type="button"
+            role="tab"
+            aria-selected={isSelected}
+            disabled={isDisabled}
             className={clsx(
               styles.button,
               isSelected && styles.isSelected,
@@ -39,13 +45,13 @@ function Tabs<T extends string>({ data }: TabsProps<T>) {
           </button>
         );
       }),
-    [openedTab, data, handleTabOpen]
+    [selectedTab, data, handleTabOpen]
   );
 
   return (
     <div className={styles.root}>
-      <div className={styles.buttons}>{renderedButtons}</div>
-      <div className={styles.content}>{data[openedTab].element}</div>
+      <div className={styles.buttons} role="tablist">{renderedButtons}</div>
+      <div className={styles.content} role="tabpanel">{data[selectedTab]?.element}</div>
     </div>
   );
 }

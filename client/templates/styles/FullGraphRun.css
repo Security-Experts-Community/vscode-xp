@@ -161,6 +161,11 @@ textarea {
 	overflow-wrap: anywhere;
 }
 
+#event-text::placeholder {
+	color: var(--vscode-input-foreground, var(--vscode-foreground));
+	opacity: 1;
+}
+
 textarea.no-wrap {
 	white-space: pre;
 	overflow-x: auto;

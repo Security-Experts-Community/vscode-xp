@@ -1,6 +1,7 @@
 import clsx from 'clsx';
 import { memo } from 'react';
 import { DefaultsKey } from '~/types';
+import { useTranslations } from '~/hooks/use-translations';
 import ActionButton from '~/ui/action-button/action-button';
 import { useActions, useEditor } from '../../store';
 import DefaultsTableCell from './defaults-table-cell';
@@ -12,6 +13,7 @@ interface DefaultsTableRowProps {
 }
 
 function DefaultsTableRow({ defaultsKey, recordId }: DefaultsTableRowProps) {
+  const translations = useTranslations();
   const { deleteDefaultValue } = useActions();
   const {
     data: { columns }
@@ -28,12 +30,13 @@ function DefaultsTableRow({ defaultsKey, recordId }: DefaultsTableRowProps) {
           key={column.id}
           defaultsKey={defaultsKey}
           recordId={recordId}
-          columnName={column.name}
+          columnId={column.id}
           isPrimary={column.data.primaryKey}
         />
       ))}
       <div className={clsx(styles.cell, styles.controlsCell)}>
-        <ActionButton iconId="trash" onClick={handleRowDelete} />
+        <ActionButton iconId="trash" aria-label={translations.DeleteRow} title={translations.DeleteRow}
+          tabIndex={0} onClick={handleRowDelete} />
       </div>
     </div>
   );

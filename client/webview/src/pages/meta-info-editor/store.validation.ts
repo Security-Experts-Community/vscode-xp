@@ -33,7 +33,8 @@ export const validation = {
       'references',
       'usecases'
     ];
-    dataFields.forEach((dataField) => {
+    dataFields.push('contentLabels', 'tags');
+    dataFields.filter(field => state.profile.generalFields.includes(field)).forEach((dataField) => {
       validation.validateDataFieldErrors(dataField);
     });
   },

@@ -31,7 +31,7 @@ function ColumnsTableRow({ itemId: columnId, dragHandleListeners }: ColumnsTable
       [
         { value: 'String', label: translations.String },
         { value: 'Number', label: translations.Number },
-        { value: 'DateTime', label: translations.DateTime },
+        { value: 'Datetime', label: translations.DateTime },
         { value: 'Regex', label: translations.Regex }
       ] satisfies { value: TableListColumnType; label: string }[],
     [] // eslint-disable-line react-hooks/exhaustive-deps
@@ -45,7 +45,8 @@ function ColumnsTableRow({ itemId: columnId, dragHandleListeners }: ColumnsTable
   return (
     <>
       <div className={styles.cell}>
-        <button className={clsx(styles.button, styles.resize)} {...dragHandleListeners}>
+        <button aria-label={translations.MoveColumn} title={translations.MoveColumn}
+          className={clsx(styles.button, styles.resize)} {...dragHandleListeners}>
           <Icon id="gripper" size={14} />
         </button>
       </div>
@@ -66,7 +67,7 @@ function ColumnsTableRow({ itemId: columnId, dragHandleListeners }: ColumnsTable
       </div>
       <div className={styles.cell}>
         <Select
-          selectedValue={column.data.type}
+          selectedValue={column.data.type === 'DateTime' ? 'Datetime' : column.data.type}
           items={columnTypes}
           onSelect={(columnType) => {
             updateColumn(columnId, column.name, { type: columnType });
@@ -107,6 +108,9 @@ function ColumnsTableRow({ itemId: columnId, dragHandleListeners }: ColumnsTable
         <ActionButton
           className={styles.deleteButton}
           iconId="trash"
+          aria-label={translations.DeleteColumn}
+          title={translations.DeleteColumn}
+          tabIndex={0}
           size={14}
           isDisabled={columns.length === 1}
           onClick={() => deleteColumn(columnId)}

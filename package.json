@@ -238,6 +238,11 @@
           "group": "dots@1"
         },
         {
+          "command": "xp.contentTree.normalizeEventsFromFiles",
+          "when": "view == KnowledgebaseTree",
+          "group": "dots@1.5"
+        },
+        {
           "command": "xp.contentTree.buildLocalizations",
           "when": "view == KnowledgebaseTree",
           "group": "dots@2"
@@ -246,6 +251,11 @@
           "command": "xp.contentTree.buildWld",
           "when": "view == KnowledgebaseTree",
           "group": "dots@3"
+        },
+        {
+          "command": "xp.retroCorrelationShow",
+          "when": "view == KnowledgebaseTree",
+          "group": "dots_a@4"
         },
         {
           "command": "xp.commonCommands.showOutputChannel",
@@ -310,6 +320,11 @@
           "group": "2_editors@2"
         },
         {
+          "command": "MetaInfoView.showMetaInfoEditor",
+          "when": "view == KnowledgebaseTree && (viewItem == Normalization || viewItem == Macros)",
+          "group": "2_editors@3"
+        },
+        {
           "command": "IntegrationTestEditorView.showEditor",
           "when": "view == KnowledgebaseTree && viewItem == Enrichment",
           "group": "2_editors@1"
@@ -323,6 +338,11 @@
           "command": "MetaInfoView.showMetaInfoEditor",
           "when": "view == KnowledgebaseTree && viewItem == Enrichment",
           "group": "2_editors@3"
+        },
+        {
+          "command": "LocalizationView.showLocalizationEditor",
+          "when": "view == KnowledgebaseTree && viewItem == Enrichment",
+          "group": "2_editors@4"
         },
         {
           "command": "LocalizationView.showLocalizationEditor",
@@ -1000,6 +1020,12 @@
             "type": "string",
             "markdownDescription": "%xp.xplang_ls.schema_pathDescription%",
             "order": 6
+          },
+          "xpConfig.showSourceFileButtons": {
+            "type": "boolean",
+            "scope": "window",
+            "default": false,
+            "description": "%xp.xpConfig.showSourceFileButtonsDescription%"
           }
         }
       },

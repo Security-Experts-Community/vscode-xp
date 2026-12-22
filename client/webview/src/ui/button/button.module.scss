@@ -1,3 +1,8 @@
 .root {
-  height: 26px;
+  min-height: 26px;
+  height: auto;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
 }

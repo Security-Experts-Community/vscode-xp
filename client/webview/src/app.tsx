@@ -1,6 +1,5 @@
-import { lazy, useEffect } from 'react';
+import { lazy } from 'react';
 import { createMemoryRouter, RouterProvider, type RouteObject } from 'react-router-dom';
-import { usePostMessage } from './hooks/use-post-message';
 import { ThemeProvider } from './providers/theme-provider';
 import { TranslationsProvider } from './providers/translations-provider';
 import { type PageName } from './types';
@@ -20,12 +19,6 @@ const routes: ({ path: `/${PageName}` } & RouteObject)[] = [
 const router = createMemoryRouter(routes, { initialEntries: [`/${window.__webview.initialPage}`] });
 
 function App() {
-  const postMessage = usePostMessage();
-
-  useEffect(() => {
-    postMessage({ command: 'documentIsReady' });
-  }, [postMessage]);
-
   return (
     <TranslationsProvider>
       <ThemeProvider>

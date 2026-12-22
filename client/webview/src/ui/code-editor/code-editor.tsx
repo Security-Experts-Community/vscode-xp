@@ -6,22 +6,16 @@ import { Language } from '~/types';
 import styles from './code-editor.module.scss';
 import {
   createMonacoThemeFromCSSVariables,
-  getMonacoThemeByVSCodeThemeKind,
   initMonaco
 } from './monaco';
 
-// Build worker into a separate chunk and get the path inside of the `out` folder
-import mainWorker from '../../../node_modules/monaco-editor/min/vs/base/worker/workerMain.js?raw';
+import { createLocalMonacoWorker } from './monaco-worker';
 
 // In production mode we need to tell Monaco the paths to workers, otherwise
 // VSCode won't load them correctly
 if (!import.meta.env.DEV) {
   window.MonacoEnvironment = {
-    getWorker: () => {
-      const blob = new Blob([mainWorker]);
-      const uri = URL.createObjectURL(blob);
-      return new Worker(uri);
-    }
+    getWorker: (_moduleId, label) => createLocalMonacoWorker(label)
   };
 }
 
@@ -58,6 +52,7 @@ function CodeEditor({
     () => ({
       // Defined in the WebviewHtmlProvider.ts
       ...window.__webview.monacoEditorConfiguration,
+      automaticLayout: true,
       lineNumbersMinChars: 3,
       wordWrap: wordWrap ? 'on' : 'off',
       readOnly
@@ -104,7 +99,7 @@ function CodeEditor({
         <MonacoEditor
           width="100%"
           height="100%"
-          theme={getMonacoThemeByVSCodeThemeKind(themeKind)}
+          theme="vscode-theme"
           language={language}
           value={code}
           loading={null}

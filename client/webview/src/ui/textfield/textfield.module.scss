@@ -11,7 +11,7 @@
   outline-offset: -1px;
   color: var(--vscode-input-foreground);
 
-  &.isFocused {
+  &.isFocused, &:focus-within {
     color: var(--vscode-input-foreground);
     outline: 1px solid var(--vscode-focusBorder);
   }
@@ -46,6 +46,7 @@
 
 .input {
   width: 100%;
+  min-width: 0;
   height: 20px;
   margin: 0;
   padding: 0;

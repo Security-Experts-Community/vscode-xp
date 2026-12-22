@@ -4,6 +4,7 @@ import styles from './textfield.module.scss';
 
 interface TextfieldProps extends React.PropsWithChildren {
   className?: string;
+  'aria-label'?: string;
   type?: 'number' | 'text';
   min?: number;
   max?: number;
@@ -22,6 +23,8 @@ const Textfield = forwardRef<HTMLDivElement, TextfieldProps>(
   (
     {
       className,
+      children,
+      'aria-label': ariaLabel,
       type = 'text',
       min,
       max,
@@ -86,6 +89,7 @@ const Textfield = forwardRef<HTMLDivElement, TextfieldProps>(
         <input
           title=""
           ref={inputRef}
+          aria-label={ariaLabel}
           className={styles.input}
           disabled={isDisabled}
           value={innerValue}
@@ -98,6 +102,7 @@ const Textfield = forwardRef<HTMLDivElement, TextfieldProps>(
           onFocus={handleFocus}
           onBlur={handleBlur}
         />
+        {children}
       </div>
     );
   }

@@ -1,15 +1,76 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{Language}}">
 <head>
 	<meta charset="UTF-8">
 
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
 	<!-- <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-DGSADGASDHRYASDG';"> -->
-	<title>Тесты</title>
+	<title>{{Locale.Title}}</title>
 
 	<link rel="stylesheet" href="{{{ExtensionBaseUri}}}/client/templates/styles/main.css">
 	<link rel="stylesheet" href="{{{ExtensionBaseUri}}}/client/templates/styles/tests.css">
 	<link rel="stylesheet" href="{{{ExtensionBaseUri}}}/client/templates/styles/hljs.css">
+	<link rel="stylesheet" href="{{{ExtensionBaseUri}}}/client/templates/styles/test-tables.css">
+	<link rel="stylesheet" href="{{{ExtensionBaseUri}}}/client/templates/styles/integration-trace.css">
+	<link rel="stylesheet" href="{{{ExtensionBaseUri}}}/client/templates/styles/test-result-visuals.css">
+	<style>
+		.test-field-warning, .tablinks-wrap .tablinks.warning, .tablinks-wrap .tablinks.warning.active { color: var(--xp-warning-text); }
+		.test-field-warning { overflow-wrap: anywhere; }
+		#navigation { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+		#navigation input { float: none; width: auto; }
+		.file-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+		.unsaved-state { font-size: 12px; color: var(--vscode-foreground); font-weight: 600; overflow-wrap: anywhere; }
+		input[type=button] { max-width: 100%; min-height: 28px; height: auto; padding: 4px 10px; cursor: pointer; background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); }
+		input[type=button]:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); }
+		input[type=button]:disabled { opacity: .6; cursor: default; }
+		#run_tests, #save_all_tests { padding: 4px 10px; border: 1px solid var(--vscode-button-border, transparent); background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+		#run_tests:hover, #save_all_tests:hover { background: var(--vscode-button-hoverBackground); }
+		.integration-run-feedback { display: flex; align-items: center; gap: 8px; padding: 8px 0; color: var(--vscode-descriptionForeground); }
+		.integration-run-feedback[hidden] { display: none; }
+		.integration-run-feedback::before { content: ''; width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: integration-run-spin 1s linear infinite; }
+		@keyframes integration-run-spin { to { transform: rotate(360deg); } }
+		@media (prefers-reduced-motion: reduce) { .integration-run-feedback::before { animation: none; } }
+		.test_block { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; margin-bottom: 16px; }
+		.block_header { float: none; width: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+		.block_header > .label { float: none; overflow-wrap: anywhere; }
+		.manage_buttons { float: none; width: auto; min-width: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+		.read-actions, .update-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+		.update-actions { border-inline-start: 1px solid var(--vscode-panel-border); margin-inline-start: 4px; padding-inline-start: 8px; }
+		.tabs input[type=button] { float: none; margin: 0; background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); }
+		.dropdown { float: none; position: relative; }
+		.dropdown:not(.is-open) .dropdown-content { display: none; }
+		.dropdown.is-open .dropdown-content { display: block; position: absolute; inset-inline-end: 0; min-width: max-content; z-index: 5; }
+		.dropdown-content button[name="add_envelope"] {
+			display: block; text-align: start; width: 100%; padding: 6px 10px; cursor: pointer; border: 0;
+			background: var(--vscode-menu-background, var(--vscode-editor-background));
+			color: var(--vscode-menu-foreground, var(--vscode-editor-foreground));
+		}
+		.dropdown-content button:is(:hover, :focus-visible) {
+			background: var(--vscode-menu-selectionBackground, var(--vscode-list-activeSelectionBackground));
+			color: var(--vscode-menu-selectionForeground, var(--vscode-list-activeSelectionForeground));
+			outline: 1px solid var(--vscode-focusBorder); outline-offset: -2px;
+		}
+		.text { grid-column: 1 / -1; clear: both; min-width: 0; margin: 0; }
+		.xp_code { overflow-wrap: anywhere; }
+		#integration-error { color: var(--vscode-errorForeground); overflow-wrap: anywhere; padding: 8px; }
+		.field-differences { border: 1px solid var(--vscode-panel-border); border-radius: 3px; padding: 10px; margin: 14px 0; overflow: auto; }
+		.field-differences h3 { margin: 0 0 8px; font-size: 14px; }
+		.field-differences [hidden] { display:none!important; }
+		.field-difference-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+		.field-difference-header h3 { margin: 0; }
+		[data-normalization-result][hidden] { display: none; }
+		.field-differences, .xp_code[contenteditable=false] { user-select: text; -webkit-user-select: text; }
+		.copy-differences-status { font-size: 12px; color: var(--vscode-descriptionForeground); }
+		.test_block { padding: 10px 0 16px; border-bottom: 1px solid var(--vscode-panel-border); }
+		.test-result-extra { display: block; padding: 7px 0; }
+		.test-result-extra summary { cursor: pointer; font-weight: 600; }
+		.test-result-extra .text { float: none; margin-top: 6px; }
+		input:focus-visible, button:focus-visible, summary:focus-visible, [contenteditable]:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+		@media (max-width: 680px) {
+			.test_block { grid-template-columns: minmax(0, 1fr); }
+			.manage_buttons { justify-content: flex-start; }
+		}
+	</style>
 
 </head>
 	<body>
@@ -17,8 +78,15 @@
 		<div id="header">
 			<div id="navigation">
 				<input id="run_tests" class="run" name="full_test" type="button" value="{{Locale.RunAllTests}}">			
-				<input id="save_all_tests" class="save" type="button" value="{{Locale.SaveAll}}">
+				<div class="file-actions">
+					<input id="show_test_results" type="button" value="{{Locale.Results}}" onclick="vscode.postMessage({command: 'showResults'})">
+					<input id="replace_all_expectations" type="button" value="{{Locale.ReplaceAll}}" title="{{Locale.ReplaceAllHint}}" onclick="vscode.postMessage({command: 'replaceAllExpectations'})">
+					<input id="open_rule_code" data-source-files type="button" value="{{Locale.OpenRuleCode}}" title="{{Locale.OpenRuleCode}}" onclick="vscode.postMessage({command: 'openRuleCode'})">
+					<input id="save_all_tests" class="save" type="button" value="{{Locale.SaveAll}}" data-editor-save>
+					<span data-editor-unsaved class="unsaved-state" hidden role="status" aria-live="polite">{{Locale.Unsaved}}</span>
+				</div>
 			</div>
+			<div id="integration-run-status" class="integration-run-feedback" role="status" aria-live="polite" hidden>{{Locale.StartingRun}}</div>
 			<!-- Tab links -->
 			<div class="tab">
 				<div class = 'tablinks-wrap'>
@@ -42,6 +110,7 @@
 				</div>
 			</div>
 	    </div>
+		<p id="integration-error" role="alert" hidden data-raw-message="{{Locale.RawUpdateFailed}}" data-test-message="{{Locale.TestUpdateFailed}}" data-newer-message="{{Locale.NewerExpectationDraftKept}}"></p>
 
 		<!-- Tab content -->
 		<div id="main-body" class="tabs">
@@ -64,14 +133,14 @@
 				</div>
 				
 				<div class="manage_buttons">				
+					<input name="normalize" type="button" value="{{Locale.Normalize}}">
+					<input name="normalize_and_enrich" type="button" value="{{Locale.NormalizeAndEnrich}}">
 					<div class="dropdown">
-						<input class="dropbtn" type="button" value="{{Locale.WrapRawEvents}}">
+						<input class="dropbtn" type="button" aria-expanded="false" value="{{Locale.WrapRawEvents}}">
 						<div class="dropdown-content">
-							{{#MimeTypes}}<div name="add_envelope">{{.}}</div>{{/MimeTypes}}
+							{{#MimeTypes}}<button type="button" name="add_envelope">{{.}}</button>{{/MimeTypes}}
 						</div>
 					</div>
-					<input name="normalize_and_enrich" type="button" value="{{Locale.NormalizeAndEnrich}}">
-					<input name="normalize" type="button" value="{{Locale.Normalize}}">
 				</div>
 
 				<div class="text">
@@ -82,9 +151,10 @@
 				</div>	
 			</div>
 
+			<section class="integration-execution-trace" data-execution-trace="{{ExecutionTraceJson}}" data-execution-language="{{ExecutionTraceLanguage}}" hidden></section>
+
 			<!-- Norm Events -->
-			{{#NormEvents}}
-			<div class="test_block">
+			<div class="test_block" data-normalization-result {{^NormEvents}}hidden{{/NormEvents}}>
 				<div class="block_header">
 					<div class="scrolldown" onclick="toggleTextarea(this)">ᐯ</div>
 					<label for="norm_event" class="label">{{Locale.NormalizedEvents}}:</label>
@@ -93,77 +163,66 @@
 				</div>
 				<div class="text">
 					<div 
-						contenteditable="true" 
-						oncut="return false"
-						onpaste="return false"
-						onkeydown="if(event.metaKey) return true; return false;"
+						contenteditable="false" tabindex="0"
 						class="xp_code json_highlight" 
 						name="norm_event">{{NormEvents}}</div>
 				</div>
 			</div>
-			{{/NormEvents}}
 
 			<!-- TL State -->
 			{{#TLState}}
-			<div class="test_block">
-				<div class="block_header">
-					<div class="scrolldown" onclick="toggleTextarea(this)">ᐯ</div>
-					<label for="tl_state" class="label">TL State:</label>
-				</div>
-				<div class="manage_buttons">
-				</div>
-				<div class="text" style="display: none;">
+			<details class="test_block test-result-extra">
+				<summary>{{Locale.TableListState}}</summary>
+				<div class="text">
 					<div 
-						contenteditable="true" 
-						oncut="return false"
-						onpaste="return false"
-						onkeydown="if(event.metaKey) return true; return false;"
+						contenteditable="false" tabindex="0"
 						class="xp_code json_highlight" 
 						name="tl_state">{{TLState}}</div>
 				</div>
-			</div>
+			</details>
 			{{/TLState}}
 
 			<!-- Diff -->
+			{{#FieldCoverageWarning}}<p class="test-field-warning" role="status">{{FieldCoverageWarning}}</p>{{/FieldCoverageWarning}}
+			{{#HasFieldDifferences}}
+			<section class="field-differences{{#AggregateHashWarning}} aggregate-hash-warning{{/AggregateHashWarning}}" tabindex="0" aria-label="{{Locale.ResultsDiff}}" data-missing-field="{{Locale.MissingField}}">
+				{{#FieldDifferenceNotice}}<p data-field-limit>{{FieldDifferenceNotice}}</p>{{/FieldDifferenceNotice}}
+				<div class="field-difference-header">
+					<h3>{{Locale.ResultsDiff}}</h3>
+					<input type="button" name="copy_result_differences" data-result-clipboard="{{ResultClipboardToken}}" value="{{Locale.CopyDifferences}}" title="{{Locale.CopyDifferencesHint}}">
+					{{#HasMoreFieldDifferences}}<input type="button" name="show_all_differences" value="{{Locale.ShowAllChanges}}">{{/HasMoreFieldDifferences}}
+				</div>
+				<table class="field-comparison"><thead><tr><th scope="col">{{Locale.Field}}</th><th scope="col">{{Locale.ExpectedValue}}</th><th scope="col">{{Locale.ActualValue}}</th></tr></thead><tbody>
+				{{#FieldDifferences}}<tr><th scope="row">{{field}}</th><td class="field-before{{#BeforeMissing}} field-missing{{/BeforeMissing}}">{{#BeforeMissing}}{{Locale.MissingField}}{{/BeforeMissing}}{{^BeforeMissing}}{{before}}{{/BeforeMissing}}</td><td class="field-after{{#AfterMissing}} field-missing{{/AfterMissing}}">{{#AfterMissing}}{{Locale.MissingField}}{{/AfterMissing}}{{^AfterMissing}}{{after}}{{/AfterMissing}}</td></tr>{{/FieldDifferences}}
+				</tbody></table>
+				{{#FullFieldDifferencesJson}}<textarea hidden readonly data-full-differences>{{FullFieldDifferencesJson}}</textarea>{{/FullFieldDifferencesJson}}
+				<span class="copy-differences-status" role="status" aria-live="polite"></span>
+			</section>
+			{{/HasFieldDifferences}}
+			{{#ResultDescription}}<p class="test-result-note" role="status">{{ResultDescription}}</p>{{/ResultDescription}}
 			{{#Diff}}
-			<div class="test_block">
-				<div class="block_header">
-					<div class="scrolldown" onclick="toggleTextarea(this)">ᐯ</div>
-					<label for="events_diff" class="label">Diff:</label>
-				</div>
-				<div class="manage_buttons">
-				</div>
-				<div class="text" style="display: none;">
+			<details class="test_block test-result-extra">
+				<summary>{{Locale.ResultsDiffRaw}}</summary>
+				<div class="text">
 					<div 
-						contenteditable="true" 
-						oncut="return false"
-						onpaste="return false"
-						onkeydown="if(event.metaKey) return true; return false;"
+						contenteditable="false" tabindex="0"
 						class="xp_code json_highlight" 
 						name="events_diff">{{Diff}}</div>
 				</div>
-			</div>
+			</details>
 			{{/Diff}}
 
 			<!-- NormState -->
 			{{#NormState}}
-			<div class="test_block">
-				<div class="block_header">
-					<div class="scrolldown" onclick="toggleTextarea(this)">ᐯ</div>
-					<label for="norm_state" class="label">Final Event State:</label>
-				</div>
-				<div class="manage_buttons">
-				</div>
-				<div class="text" style="display: none;">
+			<details class="test_block test-result-extra">
+				<summary>{{Locale.FinalEventState}}</summary>
+				<div class="text">
 					<div 
-						contenteditable="true" 
-						oncut="return false"
-						onpaste="return false"
-						onkeydown="if(event.metaKey) return true; return false;"
+						contenteditable="false" tabindex="0"
 						class="xp_code json_highlight" 
 						name="norm_state">{{NormState}}</div>
 				</div>
-			</div>
+			</details>
 			{{/NormState}}
 
 			
@@ -174,16 +233,21 @@
 					<div class="scrolldown" onclick="toggleTextarea(this)">ᐯ</div>
 					<label for="expect" class="label">{{Locale.TestCondition}}:</label>
 				</div>
-				<div class="manage_buttons">
-					{{#CanGetExpectedEvent}}
-						<input name="update_expect_event" type="button" value="{{Locale.GetExpectedEvent}}">
-					{{/CanGetExpectedEvent}}
+				<div class="manage_buttons expectation-actions">
+					<div class="read-actions" role="group" aria-label="{{Locale.ResultsDiff}}">
 					{{#CanShowActualEvent}}
-						<input name="show_actual_event" type="button" value="{{Locale.ShowActualEvent}}">
+						<input name="show_actual_event" type="button" value="{{Locale.ShowActualShort}}" title="{{Locale.ShowActualEvent}}">
 					{{/CanShowActualEvent}}
 					{{#CanCompareResults}}
-						<input id="open_result_diff" type="button" value="{{Locale.CompareResults}}">
+						<input id="open_result_diff" type="button" value="{{Locale.CompareShort}}" title="{{Locale.CompareResults}}">
 					{{/CanCompareResults}}
+					</div>
+					{{#CanGetExpectedEvent}}
+					<div class="update-actions">
+						<input name="update_expect_event" type="button" value="{{Locale.UpdateExpectedShort}}" title="{{Locale.GetExpectedEvent}}">
+						<input name="update_expect_event_save" type="button" value="{{Locale.ReplaceAndSave}}" title="{{Locale.ReplaceAndSaveHint}}">
+					</div>
+					{{/CanGetExpectedEvent}}
 					<!-- <input id="clean_test_button" type="button" value="{{Locale.ClearExpectedEvent}}" alt="Исключает из кода теста технические поля события"> -->
 				</div>
 
@@ -192,7 +256,6 @@
 						contenteditable="true"
 						class='xp_code xp-test_highlight' 
 						name="expect" 
-						placeholder="expect 1 {&quot;correlation_name&quot; : &quot;{{RuleName}}&quot;}"
 						id="expect{{TestNumber}}"
 						>{{TestCode}}</div>
 				</div>
@@ -205,19 +268,32 @@
 		<input id="active_test_number" type="hidden" value="{{ActiveTestNumber}}">
 		<input id="active_test_result" type="hidden" value="{{ActiveTestResult}}">
 		
-		<!-- Для отладки в браузере добавляю прямую ссылку на JQuery. -->
-		<script	src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
 		<script src="{{{ExtensionBaseUri}}}/client/templates/js/jquery-3.6.0.min.js"></script>
+		<script src="{{{ExtensionBaseUri}}}/client/templates/js/editor-sync.js"></script>
 		<script src="{{{ExtensionBaseUri}}}/client/templates/js/highlight-11.7.0.min.js"></script>
+		<script src="{{{ExtensionBaseUri}}}/client/out/test-tables-integration.js"></script>
+		<script src="{{{ExtensionBaseUri}}}/client/templates/shared/integration-trace.js"></script>
+		<script src="{{{ExtensionBaseUri}}}/client/templates/shared/test-output-color.js"></script>
 
 		<!-- Для работоспособности vscode ui toolkit -->
-		<script type="module" src="{{WebviewUri}}"></script>
 
 		<script>
 			// Глобальное определение переменных.
-			const redos = [];
-			const undos = [];
+			const boundEditors = new WeakSet();
+			const boundDeleteButtons = new WeakSet();
 			const isMacOS = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
+			const testTablesBootstrap = {{{TestTablesBootstrap}}};
+			let testTables;
+			let pendingIntegrationRun;
+			function finishIntegrationRun(requestToken) {
+				if (pendingIntegrationRun !== requestToken) return;
+				pendingIntegrationRun = undefined;
+				document.getElementById('integration-run-status').hidden = true;
+				for (const button of document.querySelectorAll('[name="full_test"]')) {
+					button.disabled = false;
+					button.removeAttribute('aria-busy');
+				}
+			}
 
 			function hasPrimaryModifier(event) {
 				return isMacOS ? event.metaKey : event.ctrlKey;
@@ -232,29 +308,22 @@
 					return hasPrimaryModifier(event) && event.shiftKey && event.code == 'KeyZ';
 				}
 
-				return hasPrimaryModifier(event) && event.code == 'KeyY';
+				return hasPrimaryModifier(event) && (event.code === 'KeyY' || (event.shiftKey && event.code === 'KeyZ'));
 			}
 
 			function isSelectAllShortcut(event) {
 				return hasPrimaryModifier(event) && event.code == 'KeyA';
 			}
 
-			function normalizeTestCode (testCode) {
-				if (!testCode || typeof testCode !== 'string') return testCode;
-
-				const pattern = /(expect.*$)/m;
-				const pos = testCode.search(pattern)
-
-				if (pos > 1 && testCode.charAt(pos - 1) !== '\n') {
-					// встявляем перенос строки перед expect
-					return testCode.substr(0, pos) + '\n' + testCode.substr(pos)
-				}
-				
-				return testCode;
+			function normalizeTestCode(testCode) {
+				// Only normalize the transport line ending. Words in values and
+				// comments are never implicit new directives.
+				return typeof testCode === 'string' ? testCode.replace(/\r\n/g, '\n') : testCode;
 			}
 
 			// Сохраняем все тесты.
-			function saveAllTests() {	
+			async function saveAllTests() {
+				if (testTables && !await testTables.validateAll()) return;
 				const tests = [];
 				$(document).find("[name='test']").each(function () {
 					// Получаем поля теста.
@@ -266,9 +335,9 @@
 						return;
 					}
 
-					const rawEvents = $(this).find('[name="raw_events"]').text();
-					const testCode = normalizeTestCode($(this).find('[name="expect"]').text());
-					const normEvents = $(this).find('[name="norm_event"]').text();
+					const rawEvents = XpIntegrationTestTables.readEditorText(this.querySelector('[name="raw_events"]'));
+					const testCode = normalizeTestCode(XpIntegrationTestTables.readTestCode(this.querySelector('[name="expect"]')));
+					const normEvents = XpIntegrationTestTables.readEditorText(this.querySelector('[name="norm_event"]'));
 
 					tests.push({
 						"number" : id,
@@ -288,116 +357,160 @@
 				});
 			};
 
-			const undo = (redos, undos, currentHtml) => {
-				if (undos.length) {
-					redos.push(currentHtml);
-					return undos.pop();
-				} else {
-					return null;
-				}
-			};
-
-			const redo = (redos, undos, currentHtml) => {
-				if (redos.length) {
-					undos.push(currentHtml);
-					return redos.pop();
-				} else {
-					return null;
-				}
-			};
-			
-			const editor = (el, language, redos, undos, tab = '    ') => {
-					const caret = () => {
-						const range = window.getSelection().getRangeAt(0);
-						const prefix = range.cloneRange();
-						prefix.selectNodeContents(el);
-						prefix.setEnd(range.endContainer, range.endOffset);
-						return prefix.toString().length;
-					};
-
-					const setCaret = (pos, parent = el) => {
-						for (const node of parent.childNodes) {
-						if (node.nodeType == Node.TEXT_NODE) {
-							if (node.length >= pos) {
-							const range = document.createRange();
-							const sel = window.getSelection();
-							range.setStart(node, pos);
-							range.collapse(true);
-							sel.removeAllRanges();
-							sel.addRange(range);
-							return -1;
-							} else {
-							pos = pos - node.length;
-							}
-						} else {
-							pos = setCaret(pos, node);
-							if (pos < 0) {
-							return pos;
-							}
-						}
-						}
-						return pos;
-					};
-
-					el.innerHTML = hljs.highlight(el.innerText ? el.innerText : '', {language: language}).value
-
-					// событие перед вводом символа
-					el.addEventListener('beforeinput', e=> {
-						undos.push(el.innerHTML)
-					})
-
-					// Особая обработка специальных клавиш
-					el.addEventListener('keydown', e => {
-						// Обработка символа табуляции
-						if (e.which === 9) {
-							undos.push(el.innerHTML)
-							const pos = caret() + tab.length;
-							const range = window.getSelection().getRangeAt(0);
-							range.deleteContents();
-							document.execCommand("InsertHTML", false, tab);
-							el.innerHTML = hljs.highlight(el.innerText ? el.innerText : '', {language: language}).value
-							setCaret(pos);
-							e.preventDefault();
-							return;
-						} else if (isUndoShortcut(e)) {
-							const prevHTML = undo(redos, undos, el.innerHTML)
-							if (prevHTML) {
-								const difference = (el.innerHTML.length - prevHTML.length) || 0;
-								const pos = caret();
-								el.innerHTML = prevHTML;
-								setCaret(pos - difference < 0 ? pos : pos - difference);
-							}
-						} else if (isRedoShortcut(e)) {
-							const prevHTML = redo(redos, undos, el.innerHTML)
-							if (prevHTML) {
-								const difference = (prevHTML.length - el.innerHTML.length) || 0;
-								const pos = caret();
-								el.innerHTML = prevHTML;
-								setCaret(pos + difference < 0 ? pos : pos + difference);
-							}
-						} else if (e.key === 'Enter') {
-							const newLine = '\n';
-							undos.push(el.innerHTML)
-							const pos = caret() + newLine.length;
-							const range = window.getSelection().getRangeAt(0);
-							range.deleteContents();
-							document.execCommand("InsertHTML", false, newLine);
-							el.innerHTML = hljs.highlight(el.innerText ? el.innerText : '', {language: language}).value
-							setCaret(pos);
-							e.preventDefault();
-    					}
-					});
-
-					// Обработка вставки символа с поддержкой выделения на Ctrl+A.
-					el.addEventListener('keyup', e => {
-						if ((e.keyCode >= 0x30 || e.keyCode == 0x20 || e.code === 'Delete' || e.code === 'Backspace') && !isSelectAllShortcut(e) && !isUndoShortcut(e) && !isRedoShortcut(e)) {
-							const pos = caret();
-							el.innerHTML = hljs.highlight(el.innerText ? el.innerText : '', {language: language}).value
-							setCaret(pos);
-    					}
-					});
-					
+			const editor = (el, language, tab = '    ') => {
+				// A trailing newline in a single text node is not a valid typing position
+				// in Chromium. Give the empty last line a caret, never a data character.
+				const ensureCaret = () => {
+					if (!el.isContentEditable || !el.textContent.endsWith('\n') || el.lastChild?.nodeName === 'BR') return;
+					const br = document.createElement('br');
+					br.setAttribute('data-xp-caret', '');
+					el.appendChild(br);
 				};
+				const render = text => { el.innerHTML = hljs.highlight(text, {language}).value; ensureCaret(); };
+				if (language === 'json' && el.getAttribute('contenteditable') !== 'true' && window.XpTestOutput) {
+					window.XpTestOutput.highlight(el, el.textContent || '');
+					return;
+				}
+				render(el.textContent || '');
+				if (el.getAttribute('contenteditable') !== 'true') return;
+				// One history per actual editable field. Never keep shared HTML between cases.
+				const past = [], future = [];
+				let composing = false;
+				const text = () => XpIntegrationTestTables.readEditorText(el);
+				function capture() {
+					const value = text();
+					const selection = window.getSelection();
+					if (!selection?.rangeCount) return { value, start: value.length, end: value.length };
+					const range = selection.getRangeAt(0);
+					if (!el.contains(range.commonAncestorContainer)) return { value, start: value.length, end: value.length };
+					const prefix = range.cloneRange();
+					prefix.selectNodeContents(el);
+					prefix.setEnd(range.startContainer, range.startOffset);
+					const start = prefix.toString().length;
+					return { value, start, end: start + range.toString().length };
+				}
+				function remember(stack, entry) {
+					if (stack[stack.length - 1]?.value !== entry.value) stack.push(entry);
+					let size = 0;
+					for (let i = stack.length - 1; i >= 0; i--) {
+						size += stack[i].value.length;
+						if ((size > 2000000 && i < stack.length - 1) || stack.length - i > 100) {
+							stack.splice(0, i + 1);
+							break;
+						}
+					}
+				}
+				function restore({ value, start, end }, notify = false) {
+					render(value);
+					const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+					const locate = offset => {
+						walker.currentNode = el;
+						for (let node; (node = walker.nextNode());) {
+							if (node.length >= offset) return [node, offset];
+							offset -= node.length;
+						}
+						return [el, el.childNodes.length];
+					};
+					const r = document.createRange();
+					r.setStart(...locate(start)); r.setEnd(...locate(end));
+					const selection = window.getSelection();
+					selection.removeAllRanges();
+					selection.addRange(r);
+					if (notify) el.dispatchEvent(new Event('input', {bubbles:true}));
+				}
+				function replace(value) {
+					const entry = capture();
+					const offset = entry.start + value.length;
+					remember(past, entry);
+					future.length = 0;
+					restore({ value: entry.value.slice(0, entry.start) + value + entry.value.slice(entry.end),
+						start: offset, end: offset }, true);
+				}
+				function travel(event, undo) {
+					event.preventDefault();
+					event.stopPropagation();
+					const from = undo ? past : future, to = undo ? future : past;
+					const entry = from.pop();
+					if (entry) {
+						remember(to, capture());
+						restore(entry, true);
+					}
+				}
+				el.addEventListener('compositionstart', () => {
+					remember(past, capture()); future.length = 0; composing = true;
+				});
+				el.addEventListener('compositionend', () => { composing = false; restore(capture()); });
+				el.addEventListener('beforeinput', event => {
+					if (composing || event.isComposing) return;
+					if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
+						travel(event, event.inputType === 'historyUndo'); return;
+					}
+					if (event.cancelable && (event.inputType === 'insertParagraph' || event.inputType === 'insertLineBreak')) {
+						event.preventDefault(); replace('\n'); return;
+					}
+					if (event.cancelable && typeof event.data === 'string' && /[\r\n]/.test(event.data) &&
+						event.inputType === 'insertText') {
+						event.preventDefault(); replace(event.data.replace(/\r\n?/g, '\n')); return;
+					}
+					remember(past, capture());
+					future.length = 0;
+				});
+				el.addEventListener('paste', event => {
+					if (!event.clipboardData) return;
+					event.preventDefault();
+					if (Array.from(event.clipboardData.types).includes('text/plain'))
+						replace(event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n'));
+				});
+				el.addEventListener('input', event => {
+					if (event.isComposing || composing) return;
+					if (!event.isTrusted) { ensureCaret(); return; }
+					// Chromium inserts a final DIV with a placeholder BR for a newline.
+					// The boundary already accounts for that break. Keep intermediate empty blocks.
+					if (el.querySelector('br,div,p')) {
+						let value = text();
+						const last = el.lastChild;
+						if (last?.nodeName === 'BR' && !last.hasAttribute('data-xp-caret') &&
+							(!last.previousSibling || el.textContent.endsWith('\n')) && value.endsWith('\n')) value = value.slice(0, -1);
+						if ((last?.nodeName === 'DIV' || last?.nodeName === 'P') && last.childNodes.length === 1 &&
+							last.firstChild?.nodeName === 'BR' && value.endsWith('\n')) value = value.slice(0, -1);
+						const previous = past[past.length - 1];
+						// A forward delete keeps the beginning of the selection. Only a
+						// backward delete shortens the prefix preceding the caret.
+						const forward = event.inputType?.startsWith('delete') && event.inputType.endsWith('Forward');
+						const pos = forward && previous ? Math.min(value.length, previous.start) :
+							Math.max(0, value.length - (previous ? previous.value.length - previous.end : 0));
+						restore({value, start:pos, end:pos});
+					}
+				});
+				el.addEventListener('keydown', event => {
+					if (event.defaultPrevented || event.isComposing || composing || event.altKey) return;
+					if (isSelectAllShortcut(event) && !event.shiftKey) {
+						// Browser Select All may stop just before the last newline in a PRE-like field.
+						const range = document.createRange();
+						range.selectNodeContents(el);
+						const selection = window.getSelection();
+						selection.removeAllRanges();
+						selection.addRange(range);
+						event.preventDefault();
+						event.stopPropagation();
+						return;
+					}
+					if (isUndoShortcut(event) || isRedoShortcut(event)) return travel(event, isUndoShortcut(event));
+					if (hasPrimaryModifier(event)) return;
+					if (event.key === 'Enter' || (event.key === 'Tab' && !event.shiftKey)) {
+						event.preventDefault();
+						event.stopPropagation();
+						replace(event.key === 'Tab' ? tab : '\n');
+					}
+				});
+				el.addEventListener('keyup', event => {
+					if (hasPrimaryModifier(event) || event.altKey || event.isComposing || composing ||
+						(event.key?.length !== 1 && event.key !== 'Backspace' && event.key !== 'Delete')) return;
+					const state = capture();
+					if (state.start === state.end) restore(state);
+				});
+			};
+
 
 			function toggleTextarea(arrow) {
 				labels = arrow.parentNode.parentNode.children[1];
@@ -453,7 +566,7 @@
 				// После выполнения тестов у теста может поменяться id - id активного теста не будет соответствовать новому id теста
 				// В этой ситуации по умолчанию открываем первую вкладку
 				if (nonHiddenTabs.length > 0 && !currentTab) {
-					openTest(1)
+					openTest(extractNumberFromString(nonHiddenTabs[0].id))
 				}
 			}
 		
@@ -493,8 +606,10 @@
 					}
 					
 					// удаляем из dom вкладку и содержимое вкладки
+					invalidateExecutionTrace(jQueryTest[0]);
 					jQueryTab.remove()
 					jQueryTest.remove();
+					testTables?.sync();
 					return
 				}
 			}
@@ -502,7 +617,9 @@
 			// предотвращает ситуацию, когда при нажатии на иконку удаления активируется нажатие с переходом на вкладку
 			function addEventListenerOnClickForStopPropaginationAndDeleteTest() {
 				$.each($('.delete-tablink'), function(i) {
-					const testNumber = extractNumberFromString($(this)[0].id)
+					if (boundDeleteButtons.has(this)) return;
+					boundDeleteButtons.add(this);
+					const testNumber = extractNumberFromString(this.id);
 					$(this)[0].addEventListener("click", (e) => {
 						e.stopPropagation()
   						deleteTest(testNumber)
@@ -524,7 +641,90 @@
 				}
 			}
 
-			var vscode = acquireVsCodeApi();
+			var vscode = XpEditorSync.create(acquireVsCodeApi(), () =>
+				Array.from(document.querySelectorAll('[name="test"]')).filter(el => el.id !== '0').map(el => ({
+					number: el.id,
+					raw: XpIntegrationTestTables.readEditorText(el.querySelector('[name="raw_events"]')),
+					expectation: XpIntegrationTestTables.readTestCode(el.querySelector('[name="expect"]'))
+				})));
+
+			function showUpdateError(message) {
+				const notice = document.getElementById('integration-error');
+				notice.textContent = message || '';
+				notice.hidden = !message;
+			}
+			const expectationRequests = new Map();
+			function clearResultDetails(owner) {
+				$(owner).find('.field-differences, .test-field-warning, .test-result-note').remove();
+				$(owner).find('[name="events_diff"],[name="tl_state"],[name="norm_state"]').closest('.test_block').remove();
+				renderExecutionTrace(owner);
+			}
+			function pendingResult(owner) {
+				$('#tab' + owner.id).removeClass('success failure warning').children('div').remove();
+				clearResultDetails(owner);
+			}
+			const normalizationRequests = new Map();
+			const envelopeRequests = new WeakMap();
+			const executionHandles = new WeakMap();
+			function renderExecutionTrace(owner, trace) {
+				const target = owner?.querySelector('.integration-execution-trace');
+				if (!target) return;
+				if (trace?.token) executionHandles.set(owner, trace.token);
+				else executionHandles.delete(owner);
+				window.XpIntegrationTrace?.render(target, trace, target.dataset.executionLanguage, token => {
+					vscode.postMessage({ command: 'openExecutionPath', token, number: Number(owner.id) });
+				});
+			}
+			function invalidateExecutionTrace(owner) {
+				const token = executionHandles.get(owner);
+				if (token) vscode.postMessage({ command: 'invalidateExecutionPath', token, number: Number(owner.id) });
+				renderExecutionTrace(owner);
+			}
+			document.addEventListener('input', event => {
+				if (!event.target.closest?.('[name="raw_events"],[name="expect"]')) return;
+				const owner = event.target.closest('[name="test"]');
+				if (owner) {
+					invalidateExecutionTrace(owner);
+					expectationRequests.delete(owner.id);
+					pendingResult(owner);
+				}
+				if (owner && event.target.closest?.('[name="raw_events"]')) {
+					normalizationRequests.delete(owner.id);
+					envelopeRequests.delete(owner);
+					const block = owner.querySelector('[data-normalization-result]');
+					if (block) {
+						block.hidden = true;
+						block.querySelector('[name="norm_event"]').textContent = '';
+					}
+				}
+			}, true);
+			document.addEventListener('keydown', event => {
+				// Read-only divs have no native editing boundary: Select All otherwise
+				// reaches the page (or selects nothing). Keep their output immutable.
+				if (isSelectAllShortcut(event) && !event.altKey && !event.shiftKey && !event.defaultPrevented) {
+					const target = event.target;
+					if (!target.closest?.('input, textarea, select, [contenteditable="true"]')) {
+						const output = target.closest?.('.xp_code[contenteditable="false"]');
+						const region = output || target.closest?.('.field-differences')?.querySelector('table');
+						if (region) {
+							const range = document.createRange();
+							range.selectNodeContents(region);
+							const selection = window.getSelection();
+							selection.removeAllRanges();
+							selection.addRange(range);
+							event.preventDefault();
+							// VS Code forwards window keydown even when defaultPrevented,
+							// then sends execCommand('selectAll') back. Do not forward this
+							// locally handled shortcut and overwrite the bounded selection.
+							event.stopPropagation();
+						}
+					}
+				}
+				if (hasPrimaryModifier(event) && ['KeyZ', 'KeyY'].includes(event.code) &&
+					event.target.closest?.('[name="raw_events"],[name="expect"]'))
+					invalidateExecutionTrace(event.target.closest('[name="test"]'));
+			}, true);
+			window.addEventListener('TestTables.focusTest', event => openTest(String(event.detail)));
 
 			// Получение команд от расширения.
 			window.addEventListener(
@@ -534,30 +734,72 @@
 
 					const message = event.data; 
 					switch (message.command) {
-						case 'updateRawEvents': {
-							const newRawEvents = message.rawEvents;
-							if(!newRawEvents) {
-								// TODO: вернуть ошибку через backend, такая не отработает.
-								alert("Ошибка обновления сырых событий.");
-								return;
+						case 'IntegrationTests.clearExecutionPaths': {
+							for (const owner of document.querySelectorAll('[name="test"]')) renderExecutionTrace(owner);
+							break;
+						}
+						case 'IntegrationTests.runFinished': {
+							finishIntegrationRun(message.requestToken);
+							break;
 							}
-
-							// Получаем текущий тест.
-							const activeTestNumber = $("#active_test_number").val();
-							var baseTestElement = $("#" + activeTestNumber); 
-							
-							// Раскрашиваем новый код и обновляем его.
-							const rawEventsElement = baseTestElement.find('[name="raw_events"]');
-							const highlightNormEvent = hljs.highlight(newRawEvents, {language: 'json'}).value;
-							rawEventsElement.html(highlightNormEvent);
+						case 'IntegrationTests.normalized': {
+							const owner = document.getElementById(String(message.number));
+							if (!owner || !message.requestToken || normalizationRequests.get(owner.id) !== message.requestToken ||
+								XpIntegrationTestTables.readEditorText(owner.querySelector('[name="raw_events"]')) !== message.rawEvents) break;
+							normalizationRequests.delete(owner.id);
+							const block = owner.querySelector('[data-normalization-result]');
+							if (!block) break;
+							block.querySelector('[name="norm_event"]').innerHTML = hljs.highlight(message.text, { language: 'json' }).value;
+							block.hidden = false;
+							break;
+						}
+						case 'IntegrationTests.statuses': {
+							for (const test of message.tests) {
+								const owner = document.getElementById(String(test.number));
+								if (!owner) continue;
+								const payload = Object.prototype.hasOwnProperty.call(test, 'executionTrace');
+								const matches = !payload || (typeof test.rawEvents === 'string' && typeof test.testCode === 'string' &&
+									normalizeTestCode(XpIntegrationTestTables.readEditorText(owner.querySelector('[name="raw_events"]'))) === normalizeTestCode(test.rawEvents) &&
+									normalizeTestCode(XpIntegrationTestTables.readTestCode(owner.querySelector('[name="expect"]'))) === normalizeTestCode(test.testCode));
+								const style = matches ? test.style : '';
+								const tab = $('#tab' + test.number).removeClass('success failure warning').addClass(style);
+								tab.children('div').remove();
+								if (style === 'failure') tab.prepend($('<div>').text('\u26A0'));
+								if (style !== 'failure') clearResultDetails(owner);
+								if (test.cleared || payload) {
+									const toggle = (selector, available) => $(owner).find(selector).prop('disabled', !available);
+									toggle('[name="update_expect_event"], [name="update_expect_event_save"]', test.canReplace);
+									toggle('[name="show_actual_event"]', test.canShow);
+									toggle('[id="open_result_diff"]', test.canCompare);
+									renderExecutionTrace(owner, matches ? test.executionTrace : undefined);
+								}
+							}
+							break;
+						}
+						case 'updateRawEvents': {
+							const owner = document.getElementById(String(message.testNumber));
+							const request = owner && envelopeRequests.get(owner);
+							if (!request || request.token !== message.requestToken) break;
+							envelopeRequests.delete(owner);
+							const target = owner.querySelector('[name="raw_events"]');
+							if (!target || request.raw !== XpIntegrationTestTables.readEditorText(target)) break;
+							if (!message.rawEvents) {
+								showUpdateError(document.getElementById('integration-error').dataset.rawMessage);
+								break;
+							}
+							showUpdateError('');
+							target.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, inputType: 'insertReplacementText' }));
+							target.innerHTML = hljs.highlight(message.rawEvents, { language: 'json' }).value;
+							target.dispatchEvent(new Event('input', { bubbles: true }));
 							break;
 						}
 						case 'updateTestCode': {
 							const newTestCode = message.newTestCode;
 							if(!newTestCode) {
-								alert("Ошибка обновления кода теста событий.");
+								showUpdateError(document.getElementById('integration-error').dataset.testMessage);
 								return;
 							}
+							showUpdateError('');
 
 							let baseTestElement;
 							const testNumberString = message.testNumber;
@@ -570,35 +812,99 @@
 								baseTestElement = $("#" + testNumberString);
 							}
 
-							// Задаем новое значение сырых событий.
-							const rawEventsElement = baseTestElement.find('[name="expect"]');
-							const highlightNormEvent = hljs.highlight(newTestCode, {language: 'xp-test-code'}).value;
-							rawEventsElement.html(highlightNormEvent);
+							const owner = baseTestElement[0];
+							if (!owner) return;
+							const raw = XpIntegrationTestTables.readEditorText(owner.querySelector('[name="raw_events"]'));
+							const code = XpIntegrationTestTables.readEditorText(owner.querySelector('[name="expect"]'));
+							if ((message.requestToken && expectationRequests.get(owner.id) !== message.requestToken) ||
+								(message.resultRawEvents !== undefined && raw !== message.resultRawEvents) ||
+								(message.resultTestCode !== undefined && code !== message.resultTestCode)) {
+								showUpdateError(document.getElementById('integration-error').dataset.newerMessage);
+								return;
+							}
+							const apply = () => {
+								const target = owner.querySelector('[name="expect"]');
+								target.dispatchEvent(new InputEvent('beforeinput', {bubbles:true, inputType:'insertReplacementText'}));
+								target.innerHTML = hljs.highlight(newTestCode, {language: 'xp-test-code'}).value;
+								target.dispatchEvent(new Event('input', {bubbles: true}));
+								void testTables?.refresh(owner);
+								return true;
+							};
+							if (message.expectationSaved) vscode.acceptSavedChange(apply);
+							else apply();
 							break;
 						}
 					}
 			});
 
-			$('textarea').on('focusin', function() {
+			$('textarea:not(.test-tables-value)').on('focusin', function() {
 				$(this).height(this.scrollHeight);
 			});
 
-			function addEditorEvents(redos, undos) {
-				// Добавляем автоподстветку для каждого из полей кода тестов.
-				const xpTestElements = document.querySelectorAll(".xp-test_highlight");
-				for(el of xpTestElements) {
-					// el.innerHTML = hljs.highlight(el.innerText ? el.innerText : '', {language: 'xp-test-code'}).value
-					editor(el, 'xp-test-code', redos, undos);
-				}
-
-				const jsonElements = document.querySelectorAll(".json_highlight");
-				for(el of jsonElements) {
-					// el.innerHTML = hljs.highlight(el.innerText ? el.innerText : '', {language: 'json'}).value
-					editor(el, 'json', redos, undos);
+			function addEditorEvents() {
+				for (const el of document.querySelectorAll('.xp-test_highlight,.json_highlight')) {
+					if (boundEditors.has(el)) continue;
+					boundEditors.add(el);
+					editor(el, el.classList.contains('xp-test_highlight') ? 'xp-test-code' : 'json');
 				}
 			}
 
+			function setEnvelopeOpen(menu, open) {
+				menu.classList.toggle('is-open', open);
+				menu.querySelector('.dropbtn').setAttribute('aria-expanded', String(open));
+			}
+			$(document).on('mouseenter', '.dropdown', function () { setEnvelopeOpen(this, true); });
+			$(document).on('mouseleave', '.dropdown', function () {
+				if (!this.contains(document.activeElement)) setEnvelopeOpen(this, false);
+			});
+			$(document).on('focusout', '.dropdown', function (event) {
+				if (!this.contains(event.relatedTarget)) setEnvelopeOpen(this, false);
+			});
+			$(document).on('click', '.dropdown .dropbtn', function () {
+				setEnvelopeOpen(this.closest('.dropdown'), true);
+			});
+			$(document).on('keydown', '.dropdown', function (event) {
+				if (event.key !== 'Escape' || !this.classList.contains('is-open')) return;
+				event.preventDefault();
+				event.stopPropagation();
+				this.querySelector('.dropbtn').focus();
+				setEnvelopeOpen(this, false);
+			});
 			$(document).ready(function() {
+				for (const target of document.querySelectorAll('[data-execution-trace]')) {
+					let trace;
+					try { trace = JSON.parse(target.dataset.executionTrace || 'null'); } catch { /* A missing trace cannot break the editor. */ }
+					renderExecutionTrace(target.closest('[name="test"]'), trace);
+					target.removeAttribute('data-execution-trace');
+				}
+				$(document).on('click', '[name="show_all_differences"]', function() {
+					const section=this.closest('.field-differences');
+					const data=section.querySelector('[data-full-differences]');if(!data)return;
+					const fields=JSON.parse(data.value);if(!Array.isArray(fields))return;
+					const body=section.querySelector('tbody'),fragment=document.createDocumentFragment();
+					for(const field of fields){const row=document.createElement('tr');
+						for(const [index,value] of [field.field,field.before,field.after].entries()){
+							const cell=document.createElement(index ? 'td' : 'th');
+							if (!index) cell.scope = 'row';
+							const missing=index>0&&value==='<missing>';
+							cell.textContent=missing?section.dataset.missingField:String(value);
+							if(index)cell.className=index===1?'field-before':'field-after';
+							cell.classList.toggle('field-missing',missing);
+							row.append(cell);
+						}fragment.append(row);
+					}body.replaceChildren(fragment);data.remove();
+					section.querySelector('[data-field-limit]')?.remove();this.hidden=true;
+				});
+				$(document).on('click', '[name="copy_result_differences"]', function() {
+					vscode.postMessage({command:'copyResultDifferences',token:this.dataset.resultClipboard});
+				});
+				window.addEventListener('message', event => {
+					if (event.data?.command !== 'IntegrationTests.differencesCopied') return;
+					for (const button of document.querySelectorAll('[name="copy_result_differences"]')) {
+						if (button.dataset.resultClipboard === event.data.token)
+							button.closest('.field-differences').querySelector('.copy-differences-status').textContent = event.data.text || '';
+					}
+				});
 				addEventListenerOnClickForStopPropaginationAndDeleteTest()
 
 				const activeTestNumber = $("#active_test_number").val();
@@ -627,11 +933,15 @@
 					const test = baseTestElement.data("test");
 					
 					// Получаем актуальные сырые события.
-					const rawEvents = baseTestElement.find('[name="raw_events"]').text();
+					const rawEvents = XpIntegrationTestTables.readEditorText(baseTestElement[0].querySelector('[name="raw_events"]'));
 
 					// Передает тест как параметр запроса.
+					const requestToken = crypto.randomUUID();
+					normalizationRequests.set(String(activeTestNumber), requestToken);
 					vscode.postMessage({
 						command: 'NormalizeRawEventsCommand',
+						selectedTestNumber: activeTestNumber,
+						requestToken,
 						test: test,
 						rawEvents : rawEvents,
 						isEnrichmentRequired: false
@@ -647,11 +957,15 @@
 					const test = baseTestElement.data("test");
 					
 					// Получаем актуальные сырые события.
-					const rawEvents = baseTestElement.find('[name="raw_events"]').text();
+					const rawEvents = XpIntegrationTestTables.readEditorText(baseTestElement[0].querySelector('[name="raw_events"]'));
 
 					// Передает тест как параметр запроса.
+					const requestToken = crypto.randomUUID();
+					normalizationRequests.set(String(activeTestNumber), requestToken);
 					vscode.postMessage({
 						command: 'NormalizeRawEventsCommand',
+						selectedTestNumber: activeTestNumber,
+						requestToken,
 						test: test,
 						rawEvents : rawEvents,
 						isEnrichmentRequired: true
@@ -666,26 +980,32 @@
 
 					// Передает тест как параметр запроса.
 					const test = baseTestElement.data("test");
-					const rawEvents = baseTestElement.find('[name="raw_events"]').text();
+					const rawEvents = XpIntegrationTestTables.readEditorText(baseTestElement[0].querySelector('[name="raw_events"]'));
 					vscode.postMessage({
 						selectedTestNumber : selectedTestNumber,
 						command: 'ShowActualEventCommand',
+						testCode: XpIntegrationTestTables.readEditorText(baseTestElement[0].querySelector('[name="expect"]')),
 						rawEvents : rawEvents,
 						test: test
 					});
 				});
 
 				// Получение и обновление ожидаемого события
-				$(document).on("click",'[name="update_expect_event"]', function () {
+				$(document).on("click",'[name="update_expect_event"],[name="update_expect_event_save"]', function () {
 					// Получаем текущий тест.
 					const selectedTestNumber = $("#active_test_number").val();
 					var baseTestElement = $("#" + selectedTestNumber); 
 
 					// Передает тест как параметр запроса.
 					const test = baseTestElement.data("test");
-					const rawEvents = baseTestElement.find('[name="raw_events"]').text();
+					const rawEvents = XpIntegrationTestTables.readEditorText(baseTestElement[0].querySelector('[name="raw_events"]'));
+					const requestToken = crypto.randomUUID();
+					expectationRequests.set(String(selectedTestNumber), requestToken);
 					vscode.postMessage({
 						command: 'GetExpectedEventCommand',
+						saveExpectation: this.name === 'update_expect_event_save',
+						requestToken,
+						testCode: XpIntegrationTestTables.readEditorText(baseTestElement[0].querySelector('[name="expect"]')),
 						selectedTestNumber : selectedTestNumber,
 						rawEvents : rawEvents,
 						test: test
@@ -699,10 +1019,11 @@
 
 					// Передает тест как параметр запроса.
 					const test = baseTestElement.data("test");
-					const rawEvents = baseTestElement.find('[name="raw_events"]').text();
+					const rawEvents = XpIntegrationTestTables.readEditorText(baseTestElement[0].querySelector('[name="raw_events"]'));
 
 					vscode.postMessage({
 						command: 'ShowTestResultsDiffCommand',
+						testCode: XpIntegrationTestTables.readEditorText(baseTestElement[0].querySelector('[name="expect"]')),
 						selectedTestNumber : selectedTestNumber,
 						rawEvents : rawEvents,
 						test: test
@@ -710,7 +1031,24 @@
 				});
 
 				// Полный тест
-				$(document).on("click",'[name="full_test"]', function () {
+				$(document).on("click",'[name="full_test"]', async function () {
+					if (pendingIntegrationRun) return;
+					const requestToken = crypto.randomUUID();
+					pendingIntegrationRun = requestToken;
+					showUpdateError('');
+					document.getElementById('integration-run-status').hidden = false;
+					for (const button of document.querySelectorAll('[name="full_test"]')) {
+						button.disabled = true;
+						button.setAttribute('aria-busy', 'true');
+					}
+					let submitted = false;
+					try {
+						// Paint feedback before table validation / serializing a potentially large form.
+						await new Promise(resolve => {
+							const fallback = setTimeout(resolve, 50);
+							requestAnimationFrame(() => { clearTimeout(fallback); setTimeout(resolve, 0); });
+						});
+						if (testTables && !await testTables.validateAll()) return;
 
 					// Находим все тесты.
 					const tests = [];
@@ -723,9 +1061,9 @@
 							return;
 						}
 
-						const rawEvents = $(this).find('[name="raw_events"]').text();
-						const testCode = $(this).find('[name="expect"]').text();
-						const normEvents = $(this).find('[name="norm_event"]').text();
+						const rawEvents = XpIntegrationTestTables.readEditorText(this.querySelector('[name="raw_events"]'));
+						const testCode = XpIntegrationTestTables.readTestCode(this.querySelector('[name="expect"]'));
+						const normEvents = XpIntegrationTestTables.readEditorText(this.querySelector('[name="norm_event"]'));
 
 						tests.push({
 							"number" : id,
@@ -740,9 +1078,16 @@
 
 					vscode.postMessage({
 						command: 'RunIntegrationTestsCommand',
+						requestToken,
 						activeTestNumber : activeTestNumber,
 						tests: tests
 					});
+						submitted = true;
+					} catch (error) {
+						showUpdateError(String(error?.message || error));
+					} finally {
+						if (!submitted) finishIntegrationRun(requestToken);
+					}
 				});
 
 				// Добавить конверт
@@ -753,12 +1098,18 @@
 					
 					// Получаем значения.
 					const testObject = baseTestElement.data("test");
-					const rawEvents = baseTestElement.find('[name="raw_events"]').text();
+					const rawEvents = XpIntegrationTestTables.readEditorText(baseTestElement[0].querySelector('[name="raw_events"]'));
 
 					// Передает тест как параметр запроса.
 					const test = baseTestElement.data("test");
+					const token = crypto.randomUUID();
+					envelopeRequests.set(baseTestElement[0], { token, raw: rawEvents });
+					this.closest('.dropdown').querySelector('.dropbtn').focus({ preventScroll: true });
+					setEnvelopeOpen(this.closest('.dropdown'), false);
 					vscode.postMessage({
 						command: 'addEnvelope',
+						testNumber: activeTestNumber,
+						requestToken: token,
 						test: test,
 						rawEvents : rawEvents,
 						mimeType : $(this).text(),
@@ -770,14 +1121,6 @@
 					saveAllTests();
 				});
 
-				// Сохраняем все тесты по хот кею Cmd+S на macOS и Ctrl+S на остальных платформах
-				$(document).on("keydown", e => {
-					if (hasPrimaryModifier(e) && e.code == 'KeyS') {
-						e.preventDefault();
-						saveAllTests();
-					}
-				});
-
 				// Очищаем код тестов он лишних полей.
 				$(document).on("click",'#clean_test_button', function () {
 
@@ -787,7 +1130,7 @@
 					
 					// Получаем значения.
 					const testObject = baseTestElement.data("test");
-					const testCode = baseTestElement.find('[name="expect"]').text();
+					const testCode = XpIntegrationTestTables.readTestCode(baseTestElement[0].querySelector('[name="expect"]'));
 					console.log('testCode:', testCode);
 
 
@@ -813,18 +1156,36 @@
 				);
 
 				// Добавляем автоподсветку для каждого из полей кода тестов.
-				addEditorEvents(redos, undos);
+				addEditorEvents();
+				for (const source of document.querySelectorAll('[name="expect"]')) {
+					const host = document.createElement('div'); host.className = 'test-tables-host';
+					source.before(host);
+				}
+				testTables = XpIntegrationTestTables.attach(message => vscode.postMessage(message), testTablesBootstrap);
+				window.addEventListener('unload', () => testTables.dispose(), { once: true });
 			});
 
 			function createTest() {	
-				new_id = extractNumberFromString($('.tablinks').last()[0].id) + 1;
+				const lastId = extractNumberFromString($('.tablinks').last()[0].id);
+                const reserved = new Set(testTablesBootstrap.reservedTestNumbers || []);
+                let new_id = lastId + 1;
+                while (reserved.has(new_id)) new_id++;
 
 				// клонируем тест слева от нового (последний тест до создания нового теста)
-				tab_contect = $("#" + (new_id - 1))
+				const tab_contect = $("#" + lastId)
 					.clone()
 					.attr('id', new_id )
 					.removeAttr('data-test')
 					.appendTo('.tabs')
+
+				// A new case has no SDK result. Do not inherit the previous case's
+				// differences, clipboard token, output or expectation-update actions.
+				tab_contect.find('.field-differences, .test-result-note, .test-field-warning').remove();
+				const trace = tab_contect[0].querySelector('.integration-execution-trace');
+				window.XpIntegrationTrace?.render(trace);
+				tab_contect.find('[name="norm_event"], [name="tl_state"], [name="events_diff"], [name="norm_state"]')
+					.closest('.test_block').remove();
+				tab_contect.find('.expectation-actions .read-actions, .expectation-actions .update-actions').remove();
 
 				// Очищаем нужные поля и добавляем подсветку.
 				const rawEvent = $(`#${new_id} [name=raw_events]`);
@@ -834,8 +1195,10 @@
 				normEvent.text('');
 				
 				const expect = $(`#${new_id} [name=expect]`);
-				expect.text("# test comment\ntable_list default\nexpect 1 {\"correlation_name\" : \"{{RuleName}}\"}");
+				expect.text(testTablesBootstrap.defaultTestCode);
+				expect.prop('hidden', false);
 				expect.attr('id', 'expect' + new_id)
+				tab_contect.find('.test-tables-host').empty();
 
 				// Клонируем вкладку
 				$('.tablinks').slice(0,1)
@@ -847,12 +1210,16 @@
 					.children('.delete-tablink')
 					.attr('id', 'test' + new_id )
 
-				$('.tablinks').last().children('span').text("Тест №" + new_id)
+				// A new test has no result: do not inherit the cloned tab's failure marker.
+				$('.tablinks').last().children('div').remove();
+
+				$('.tablinks').last().children('span').text(testTablesBootstrap.testCaption + ' №' + new_id)
 				$('.tablinks-wrap').append($('#add-test')).scrollLeft(9999);
 
 				// Добавляем обработчик для удаления вкладки и подсвечиваем содержимое 
 				addEventListenerOnClickForStopPropaginationAndDeleteTest()
-				addEditorEvents(redos, undos);
+				addEditorEvents();
+				testTables?.sync();
 
 				// Переходим на созданную вкладку
 				openTest(new_id);

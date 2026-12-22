@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import { Correlation } from '../../../models/content/correlation';
 import { TestFixture } from '../../helper';
 import { StringHelper } from '../../../helpers/stringHelper';
+import { CorrelationUnitTest } from '../../../models/tests/correlationUnitTest';
 
 suite('Correlations.parseFromDirectory', () => {
   test('Попытка парсинга несуществующей корреляции', async () => {
@@ -162,21 +163,28 @@ expect not {"correlation_name": "Active_Directory_Snapshot"}`;
   });
 
   test('Парсинг корреляции с модульным тестом без коррелируемых событий', async () => {
+    const { readFile } = await import('fs/promises');
     const rulePath = TestFixture.getCorrelationPath('unit_test_without_input_events');
     const correlation = await Correlation.parseFromDirectory(rulePath);
     const unitTests = correlation.getUnitTests();
     assert.strictEqual(unitTests.length, 1);
     const unitTest = unitTests[0];
+    assert.ok(unitTest instanceof CorrelationUnitTest);
 
-    const expectedInputData = `# Comment 1
-# Comment 2
-# Comment 3
-table_list default
-table_list {"tl_name":[{"rule": "unit_test_without_input_events","specific_value": "pushkin|172.16.222.132"}]}`;
-    assert.strictEqual(unitTest.getTestInputData(), expectedInputData);
-
+    const bytes = await readFile(unitTest.getTestExpectationPath());
+    const source = bytes.toString('utf8');
     const expectedCondition = `expect 1 {"correlation_name": "unit_test_without_input_events","subject.account.name":"username"}`;
-    assert.strictEqual(unitTest.getTestExpectation(), expectedCondition);
+    const conditionStart = source.indexOf(expectedCondition);
+    assert.ok(conditionStart > 0);
+    assert.deepStrictEqual(unitTest.getTestInputData().split(/\r?\n/).filter(line => !line.startsWith('#') && line.trim()), [
+      'table_list default',
+      'table_list {"tl_name":[{"rule": "unit_test_without_input_events","specific_value": "pushkin|172.16.222.132"}]}'
+    ]);
+    assert.strictEqual(unitTest.getTestInputData(), source.slice(0, conditionStart).trim());
+    assert.strictEqual(unitTest.getTestExpectation(), source.slice(conditionStart).trim());
+    assert.deepStrictEqual(Buffer.from(unitTest.prepareSave().content), bytes);
+    unitTest.setTestExpectation(unitTest.getTestExpectation().replace('"username"', '"updated"'));
+    assert.strictEqual(unitTest.prepareSave().content, source.replace('"username"', '"updated"'));
   });
 
   test('Парсинг корреляции с пустым модульным тестом', async () => {
@@ -187,11 +195,20 @@ table_list {"tl_name":[{"rule": "unit_test_without_input_events","specific_value
     assert.strictEqual(unitTests.length, 1);
 
     const unitTest = unitTests[0];
-    assert.strictEqual(unitTest.getTestInputData(), unitTest.getDefaultInputData());
-    assert.strictEqual(unitTest.getTestExpectation(), unitTest.getDefaultExpectation());
+    assert.ok(unitTest instanceof CorrelationUnitTest);
+    assert.strictEqual(unitTest.getTestInputData(), '');
+    assert.strictEqual(unitTest.getTestExpectation(), '');
+    assert.strictEqual(unitTest.prepareSave().content, '');
+    const newTest = correlation.createNewUnitTest();
+    assert.strictEqual(newTest.getNumber(), 2);
+    assert.strictEqual(newTest.getTestInputData(), newTest.getDefaultInputData());
+    assert.strictEqual(newTest.getTestExpectation(), newTest.getDefaultExpectation());
+    unitTest.setTestExpectation('expect 1 {}');
+    assert.strictEqual(unitTest.prepareSave().content, 'expect 1 {}');
   });
 
   test('Парсинг корреляции с закомментированным модульным тестом', async () => {
+    const { readFile } = await import('fs/promises');
     const rulePath = TestFixture.getCorrelationPath('with_commented_unit_test');
     const correlation = await Correlation.parseFromDirectory(rulePath);
     const unitTests = correlation.getUnitTests();
@@ -199,7 +216,18 @@ table_list {"tl_name":[{"rule": "unit_test_without_input_events","specific_value
     assert.strictEqual(unitTests.length, 1);
 
     const unitTest = unitTests[0];
-    assert.strictEqual(unitTest.getTestInputData(), unitTest.getDefaultInputData());
-    assert.strictEqual(unitTest.getTestExpectation(), unitTest.getDefaultExpectation());
+    assert.ok(unitTest instanceof CorrelationUnitTest);
+    const bytes = await readFile(unitTest.getTestExpectationPath());
+    const source = bytes.toString('utf8');
+    assert.ok(source.includes('#expect 1'));
+    assert.strictEqual(unitTest.getTestInputData(), source.trim());
+    assert.strictEqual(unitTest.getTestExpectation(), '');
+    assert.strictEqual(unitTest.getUnrecognizedSource(), undefined);
+    assert.deepStrictEqual(Buffer.from(unitTest.prepareSave().content), bytes);
+    unitTest.setTestExpectation('expect not {"status":"success"}');
+    assert.strictEqual(unitTest.prepareSave().content, source + 'expect not {"status":"success"}');
+    unitTest.setTestInputData(unitTest.getDefaultInputData());
+    assert.throws(() => unitTest.prepareSave(), /исходные комментарии/);
+    assert.deepStrictEqual(await readFile(unitTest.getTestExpectationPath()), bytes);
   });
 });

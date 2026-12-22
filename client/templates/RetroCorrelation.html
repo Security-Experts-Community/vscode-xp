@@ -9,14 +9,25 @@
 	-->
 	
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
-	<title>Тесты</title>
+	<title>{{Title}}</title>
 
 	<link rel="stylesheet" href="{{{ExtensionBaseUri}}}/client/templates/styles/main.css">
 	<link rel="stylesheet" href="{{{ExtensionBaseUri}}}/client/templates/styles/tests.css">
 	<link rel="stylesheet" href="{{{ExtensionBaseUri}}}/client/templates/styles/hljs.css">
+	<style>
+		#navigation { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+		#navigation input { float: none; max-width: 100%; min-height: 28px; }
+		.block_header { width: 100%; display: flex; align-items: center; gap: 6px; }
+		.block_header .label { float: none; overflow-wrap: anywhere; }
+		.text { min-width: 0; }
+		#correlated_events { overflow-wrap: anywhere; }
+		#retro-previous, #retro-limit { color: var(--vscode-editor-foreground); overflow-wrap: anywhere; padding: 8px; }
+		#retro-previous { border-left: 3px solid var(--vscode-editorWarning-foreground); }
+		#retro-error { color: var(--vscode-errorForeground); overflow-wrap: anywhere; padding: 8px; }
+		input:disabled { cursor: default; opacity: .6; }
+		input:focus-visible, .scrolldown:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+	</style>
 
-	<!-- Для отладки в браузере добавляю прямую ссылку на JQuery. -->
-	<script	src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
 	<script src="{{{ExtensionBaseUri}}}/client/templates/js/jquery-3.6.0.min.js"></script>
 	<script src="{{{ExtensionBaseUri}}}/client/templates/js/highlight-10.0.1.min.js"></script>
 
@@ -29,12 +40,15 @@
 				<input id="runFullGraph" class="run" name="full_test" type="button" value="&#9654;   {{CorrelateEvents}}  ">
 			</div>
 	    </div>
+		<p id="retro-previous" role="status" hidden>{{PreviousResults}}</p>
+		<p id="retro-limit" role="status" hidden></p>
+		<p id="retro-error" role="alert" hidden data-raw-message="{{RawUpdateFailed}}"></p>
 
 		<div id="main-body">
 			<!-- Raw Events -->
 			<div class="test_block">
 				<div class="block_header">
-					<div class="scrolldown" onclick="toggleTextarea(this)">ᐯ</div>
+					<div class="scrolldown" role="button" tabindex="0" aria-expanded="true" aria-label="{{ToggleResults}}" onclick="toggleTextarea(this)" onkeydown="if(event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleTextarea(this); }">ᐯ</div>
 					<label for="norm_event" class="label">{{CorrelationEvents}}:</label>
 				</div>
 				<div class="text">
@@ -47,17 +61,23 @@
 		<script>
 
 			function toggleTextarea(arrow) {
-				labels = arrow.parentNode.parentNode.children[1];
-				txt = arrow.parentNode.parentNode.children[2];
-				if (txt.hidden == true) {
-					txt.hidden = false;
-					labels.hidden = false;
-					arrow.innerHTML = "ᐯ";
-				} else {
-					txt.hidden = true;
-					labels.hidden = true;
-					arrow.innerHTML = "❯";
-				}
+				const text = arrow.closest('.test_block').querySelector('.text');
+				text.hidden = !text.hidden;
+				text.style.display = text.hidden ? 'none' : '';
+				arrow.textContent = text.hidden ? '❯' : 'ᐯ';
+				arrow.setAttribute('aria-expanded', String(!text.hidden));
+			}
+
+			function setBusy(busy) {
+				document.getElementById('addEventFiles').disabled = busy;
+				document.getElementById('runFullGraph').disabled = busy;
+				if (busy) showUpdateError('');
+			}
+
+			function showUpdateError(message) {
+				const notice = document.getElementById('retro-error');
+				notice.textContent = message || '';
+				notice.hidden = !message;
 			}
 
 			// word wrap/unwrap with button
@@ -81,7 +101,21 @@
 				(event) => {
 					const message = event.data; 
 					switch (message.command) {
+						case 'retroBusy': {
+							setBusy(message.busy);
+							break;
+						}
+						case 'retroPrevious': {
+							const visible = document.getElementById('correlated_events').textContent.trim();
+							document.getElementById('retro-previous').hidden = !visible;
+							break;
+						}
 						case 'correlatedEvents': {
+							document.getElementById('retro-previous').hidden = true;
+							const limit = document.getElementById('retro-limit');
+							limit.textContent = message.limit || '';
+							limit.hidden = !message.limit;
+							showUpdateError('');
 							
 							// Очищаем предыдущий вывод событий.
 							$('#correlated_events').html('');
@@ -96,9 +130,10 @@
 						case 'updateRawEvents': {
 							const rawEvents = message.rawEvents;
 							if(!rawEvents) {
-								alert("Ошибка обновления сырых событий.");
+								showUpdateError(document.getElementById('retro-error').dataset.rawMessage);
 								return;
 							}
+							showUpdateError('');
 
 							$("#raw_events").val(rawEvents);
 							break;
@@ -113,6 +148,7 @@
 				}
 
 				$(document).on("click",'#addEventFiles', function () {
+					setBusy(true);
 					vscode.postMessage({
 						cmdName: 'AppendEventsCommand'
 					});
@@ -120,12 +156,9 @@
 
 				// Полный тест
 				$(document).on("click",'#runFullGraph', function () {
-					$('#correlated_events').html('');
-
-					const rawEvents = $('#raw_events').val();
+					setBusy(true);
 					vscode.postMessage({
-						cmdName: 'CorrelateEventsCommand',
-						rawEvents : rawEvents
+						cmdName: 'CorrelateEventsCommand'
 					});
 				});
 

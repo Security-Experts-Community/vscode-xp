@@ -10,3 +10,59 @@
   height: 100%;
   margin: 0 auto;
 }
+
+.languages {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 16px;
+  align-items: start;
+
+  label { display: grid; gap: 6px; min-width: 0; }
+}
+
+.readOnly {
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+  color: var(--vscode-editor-foreground);
+
+  code { color: var(--vscode-textPreformat-foreground, inherit); white-space: pre-wrap; }
+}
+
+.properties {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+
+  > div {
+    display: grid;
+    grid-template-columns: minmax(0, 9.5em) minmax(0, 1fr);
+    gap: 8px;
+    padding: 3px 0;
+  }
+
+  dt { color: var(--vscode-descriptionForeground); font-weight: 600; }
+  dd { min-width: 0; margin: 0; }
+
+  .properties { border-left: 1px solid var(--vscode-panel-border); padding-left: 10px; }
+}
+
+.properties > div:has(> dd > .properties) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+.values {
+  display: grid;
+  gap: 10px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+
+  > li { padding: 6px 10px; border-left: 2px solid var(--vscode-panel-border); }
+}
+
+.empty { color: var(--vscode-descriptionForeground); }
+
+@media (max-width: 540px) {
+  .properties > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}

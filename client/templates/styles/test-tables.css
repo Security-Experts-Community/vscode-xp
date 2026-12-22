@@ -1,0 +1,133 @@
+.test-tables-editor {
+    color: var(--vscode-foreground, #ddd);
+    font-family: var(--vscode-font-family, sans-serif);
+    font-size: var(--vscode-font-size, 13px);
+    min-width: 0;
+    max-width: 100%;
+    margin-block: 8px;
+}
+.test-tables-editor *, .test-tables-editor *::before, .test-tables-editor *::after { box-sizing: border-box; }
+.test-tables-editor [hidden] { display: none !important; }
+.test-tables-editor[data-mode="text"] .test-tables-status { display: none; }
+.test-tables-editor button {
+    font: inherit;
+    cursor: pointer;
+    color: var(--vscode-button-secondaryForeground, #fff);
+    background: var(--vscode-button-secondaryBackground, #3a3d41);
+    border: 1px solid transparent;
+    border-radius: 3px;
+    padding: 5px 9px;
+    min-height: 28px;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+.test-tables-editor button:hover { background: var(--vscode-button-secondaryHoverBackground, #45494e); }
+.test-tables-editor button:disabled { opacity: .6; cursor: default; }
+.test-tables-editor button:focus-visible, .test-tables-editor input:focus-visible, .test-tables-editor textarea:focus-visible,
+.test-tables-editor select:focus-visible, .test-tables-grid-scroll:focus-visible, .test-tables-remaining pre:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder, #007fd4); outline-offset: 2px;
+}
+.test-tables-toolbar, .test-tables-modes, .test-tables-form-actions, .test-tables-card-actions {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+}
+.test-tables-toolbar { margin-bottom: 8px; }
+.test-tables-modes { gap: 0; flex: 0 0 auto; }
+.test-tables-modes button { border-radius: 0; }
+.test-tables-modes button:first-child { border-radius: 3px 0 0 3px; }
+.test-tables-modes button:last-child { border-radius: 0 3px 3px 0; }
+.test-tables-modes button[aria-pressed="true"] {
+    background: var(--vscode-button-background, #0e639c); color: var(--vscode-button-foreground, white);
+}
+.test-tables-toolbar-separator { align-self: stretch; border-left: 1px solid var(--vscode-panel-border, #555); margin-inline: 3px; }
+.test-tables-whitelist { margin-left: auto; }
+.test-tables-add-form {
+    display: flex; align-items: end; flex-wrap: wrap; gap: 8px; margin-block: 8px;
+    padding: 10px; border: 1px solid var(--vscode-panel-border, #555); border-radius: 3px;
+}
+.test-tables-field { display: flex; flex-direction: column; gap: 4px; flex: 1 1 150px; min-width: 0; }
+.test-tables-editor input[type="text"], .test-tables-editor textarea, .test-tables-editor select {
+    color: var(--vscode-input-foreground, #ddd); background: var(--vscode-input-background, #3c3c3c);
+    border: 1px solid var(--vscode-input-border, #666); border-radius: 2px; padding: 5px 6px; font: inherit; min-width: 0; max-width: 100%;
+}
+.test-tables-editor input:disabled, .test-tables-editor textarea:disabled { opacity: .55; }
+.test-tables-editor input:autofill, .test-tables-editor input:-webkit-autofill {
+    -webkit-text-fill-color: var(--vscode-input-foreground, #ddd);
+    caret-color: var(--vscode-input-foreground, #ddd);
+    box-shadow: 0 0 0 1000px var(--vscode-input-background, #3c3c3c) inset;
+}
+.test-tables-editor input[type="checkbox"] { margin: 0; accent-color: var(--vscode-button-background, #0e639c); }
+.test-tables-content { min-width: 0; }
+.test-tables-card { border: 1px solid var(--vscode-panel-border, #555); border-radius: 3px; margin-block: 10px; overflow: hidden; min-width: 0; }
+.test-tables-card-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 9px; }
+.test-tables-card-title { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; overflow-wrap: anywhere; align-items: baseline; }
+.test-tables-card-title strong { overflow-wrap: anywhere; }
+.test-tables-phase, .test-tables-column-type { color: var(--vscode-descriptionForeground, #aaa); font-size: .9em; }
+.test-tables-grid-scroll { max-width: 100%; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; }
+/* Fill the available width. Column minima, rather than entire value lengths,
+   determine when a table needs its own horizontal scrollbar. */
+.test-tables-grid { border-collapse: collapse; width: 100%; font-size: inherit; }
+.test-tables-grid th, .test-tables-grid td { border: 1px solid var(--vscode-panel-border, #555); padding: 7px; vertical-align: top; text-align: left; }
+.test-tables-grid th { max-width: 240px; overflow-wrap: anywhere; }
+.test-tables-grid tr > :last-child { width: 1%; }
+.test-tables-grid td:last-child > button {
+    min-width: min-content; white-space: normal; overflow-wrap: normal; word-break: normal;
+}
+.test-tables-column-name, .test-tables-column-type, .test-tables-required { display: block; }
+.test-tables-required { color: var(--vscode-descriptionForeground, #aaa); font-size: .85em; font-weight: normal; }
+.test-tables-grid .test-tables-small-action { font-size: .85em; padding: 2px 4px; margin-top: 4px; }
+.test-tables-value-sizing {
+    position: relative;
+    min-width: min(var(--test-tables-value-width), max(10ch, 52vw));
+    font-family: var(--vscode-editor-font-family, monospace);
+}
+.test-tables-grid-single .test-tables-value-sizing { min-width: 0; }
+.test-tables-editor .test-tables-value-sizing > .test-tables-value, .test-tables-value-mirror {
+    box-sizing: border-box; width: 100%; margin: 0; padding: 5px 6px;
+    min-height: 29px; font: inherit; line-height: 1.45; tab-size: 4;
+}
+.test-tables-opaque-value { display: block; max-width: min(46ch, 52vw); white-space: pre-wrap; overflow-wrap: anywhere; }
+.test-tables-editor textarea.test-tables-value, .test-tables-value-mirror {
+    max-height: 18em; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal;
+}
+.test-tables-editor textarea.test-tables-value { position: absolute; inset: 0; height: 100%; resize: none; overflow: auto; }
+.test-tables-value-mirror { visibility: hidden; overflow: hidden; border: 1px solid transparent; pointer-events: none; }
+.test-tables-cell-states { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.test-tables-cell-states label { display: inline-flex; align-items: center; gap: 4px; font-size: .9em; white-space: nowrap; }
+.test-tables-cell-error { background: var(--vscode-inputValidation-errorBackground, #5a1d1d); outline: 1px solid var(--vscode-inputValidation-errorBorder, #be1100); outline-offset: -1px; }
+.test-tables-cell-warning { outline: 1px solid var(--vscode-inputValidation-warningBorder, #cca700); outline-offset: -1px; }
+.test-tables-card-actions { padding: 8px; }
+.test-tables-hint, .test-tables-status { color: var(--vscode-descriptionForeground, #aaa); font-size: .92em; margin: 8px; line-height: 1.45; }
+.test-tables-warning, .test-tables-issues { padding: 8px; margin-block: 8px; border: 1px solid var(--vscode-inputValidation-warningBorder, #cca700); overflow-wrap: anywhere; }
+.test-tables-issues.test-tables-has-errors { border-color: var(--vscode-inputValidation-errorBorder, #be1100); }
+.test-tables-issue-error { color: var(--vscode-errorForeground, #f48771); }
+.test-tables-issues ul { padding-left: 20px; margin-block: 5px; max-height: 180px; overflow: auto; }
+.test-tables-remaining { min-width: 0; margin-block: 12px; }
+.test-tables-remaining h4 { font-size: inherit; margin-block: 8px; }
+.test-tables-remaining pre {
+    margin: 0; padding: 8px; max-width: 100%; overflow: auto; max-height: 240px;
+    background: var(--vscode-textCodeBlock-background, #202020); color: var(--vscode-editor-foreground, #ddd);
+    font-family: var(--vscode-editor-font-family, monospace); font-size: var(--vscode-editor-font-size, 13px);
+    white-space: pre-wrap; overflow-wrap: anywhere;
+    font-weight: normal;
+}
+/* Match the integration code palette (hljs.css), also in the shared React widget. */
+.test-tables-remaining .hljs-comment { color: #57a64a; font-style: italic; }
+.test-tables-remaining .hljs-literal { color: #569cd6; }
+.test-tables-remaining .hljs-attr { color: #9cdcfe; }
+.test-tables-remaining .hljs-string { color: #d69d85; }
+.test-tables-remaining .hljs-number { color: #b8d7a3; }
+body.vscode-light .test-tables-remaining .hljs-attr { color: #005579; }
+body.vscode-light .test-tables-remaining .hljs-number { color: #15583B; }
+body.vscode-light .test-tables-remaining .hljs-string { color: #96310F; }
+body.vscode-light .test-tables-remaining .hljs-literal { color: #144CB0; }
+body.vscode-light .test-tables-remaining .hljs-comment { color: #306A29; }
+body.vscode-high-contrast .test-tables-remaining [class^="hljs-"],
+body.vscode-high-contrast-light .test-tables-remaining [class^="hljs-"] { color: var(--vscode-editor-foreground); }
+@media (max-width: 420px) {
+    .test-tables-add-form { flex-direction: column; align-items: stretch; }
+    .test-tables-field { flex-basis: auto; }
+    .test-tables-card-header { align-items: stretch; flex-direction: column; }
+    .test-tables-card-header > button { align-self: flex-start; }
+    .test-tables-toolbar-separator { display: none; }
+    .test-tables-whitelist { margin-left: 0; }
+}

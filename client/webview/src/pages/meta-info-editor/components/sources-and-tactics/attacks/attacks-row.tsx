@@ -26,7 +26,7 @@ function AttacksRow({ index }: AttacksRowProps) {
   );
 
   const techniquesList = useMemo(() => {
-    return getMitreAttackData().techniques[tactic].map((technique) => ({
+    return (getMitreAttackData().techniques[tactic] || []).map((technique) => ({
       value: technique,
       label: `${technique} - ${getMitreTechniqueMetadata(technique).name}`
     }));
@@ -80,6 +80,8 @@ function AttacksRow({ index }: AttacksRowProps) {
             <ActionButton
               className={styles.addButton}
               iconId="add"
+              title={translations.AddTechnique}
+              aria-label={translations.AddTechnique}
               onClick={() => {
                 setIsEditing(true);
               }}
@@ -91,6 +93,8 @@ function AttacksRow({ index }: AttacksRowProps) {
         <ActionButton
           className={styles.deleteButton}
           iconId="trash"
+          title={`${translations.DeleteTactic}: ${tactic}`}
+          aria-label={`${translations.DeleteTactic}: ${tactic}`}
           onClick={() => {
             state.data.attacks.splice(index, 1);
           }}

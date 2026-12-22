@@ -3,6 +3,7 @@ import { useTranslations } from '~/hooks/use-translations';
 import { Language } from '~/types';
 import Checkbox from '~/ui/checkbox/checkbox';
 import CodeEditor from '~/ui/code-editor/code-editor';
+import TestTablesControls, { type TestTableIssue, type TestTablePhase } from '~/ui/test-tables/test-tables-controls';
 import styles from './code-section.module.scss';
 
 interface CodeSectionProps {
@@ -11,11 +12,15 @@ interface CodeSectionProps {
   language?: Language;
   readOnly?: boolean;
   setCode(code: string): void;
+  tablePhase?: TestTablePhase;
+  testNumber?: number;
+  tableIssues?: readonly TestTableIssue[];
 }
 
-function CodeSection({ title, code, language, readOnly, setCode }: CodeSectionProps) {
+function CodeSection({ title, code, language, readOnly, setCode, tablePhase, testNumber, tableIssues }: CodeSectionProps) {
   const translations = useTranslations();
   const [wordWrap, setWordWrap] = useState(false);
+  const [mode, setMode] = useState<'text' | 'tables'>('text');
 
   return (
     <section className={styles.root}>
@@ -23,7 +28,12 @@ function CodeSection({ title, code, language, readOnly, setCode }: CodeSectionPr
         <span>{title}</span>
         <Checkbox label={translations.WordWrap} isChecked={wordWrap} onChange={setWordWrap} />
       </header>
-      <div className={styles.editor}>
+      {tablePhase && testNumber !== undefined && (
+        <TestTablesControls code={code} setCode={setCode} phase={tablePhase} testNumber={testNumber}
+          issues={tableIssues} onModeChange={setMode}
+          className={`${styles.tableControls} ${mode === 'tables' ? styles.tableControlsExpanded : ''}`} />
+      )}
+      <div className={styles.editor} hidden={!!tablePhase && mode === 'tables'}>
         <CodeEditor
           code={code}
           language={language}

@@ -5,13 +5,14 @@
   flex-direction: column;
   width: 100%;
   min-width: min(100%, 800px);
-  max-width: min-content;
+  max-width: 1100px;
   margin: 0 auto;
   padding: 16px 0;
 }
 
 .content {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
   border: 1px solid var(--vscode-quickInput-background);
@@ -44,6 +45,7 @@
 
 .rows {
   position: relative;
+  flex: 1 1 auto;
   min-height: 130px;
   overflow-x: scroll;
   overflow-y: scroll;
@@ -122,8 +124,71 @@
 
 .footer {
   display: flex;
-  column-gap: 8px;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
   margin-top: 12px;
+}
+
+.footerControls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.footerFilters { margin-left: auto; }
+
+.regexInspector {
+  flex-shrink: 0;
+  margin-top: 12px;
+  max-height: min(48vh, 420px);
+  overflow: auto;
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 3px;
+  min-height: 32px;
+  min-width: 0;
+
+  > summary { padding: 6px 8px; cursor: pointer; color: var(--vscode-foreground); }
+}
+
+.regexCheck {
+  flex-shrink: 0;
+  margin: 2px 4px;
+  padding: 2px 5px;
+  border: 1px solid var(--vscode-button-border, transparent);
+  border-radius: 2px;
+  color: var(--vscode-button-secondaryForeground);
+  background: var(--vscode-button-secondaryBackground);
+  cursor: pointer;
+
+  &:hover { background: var(--vscode-button-secondaryHoverBackground); }
+  &:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+}
+
+.nullToggle {
+  flex-shrink: 0;
+  margin: 2px 4px;
+  padding: 2px 5px;
+  border: 1px solid var(--vscode-input-border, var(--vscode-descriptionForeground));
+  border-radius: 2px;
+  background-color: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  cursor: pointer;
+
+  &:hover {
+    background-color: var(--vscode-button-secondaryHoverBackground, var(--vscode-input-background));
+  }
+
+  &[aria-pressed='true'] {
+    border-color: var(--vscode-inputOption-activeBorder, var(--vscode-focusBorder));
+    background-color: var(--vscode-inputOption-activeBackground, var(--vscode-input-background));
+    color: var(--vscode-inputOption-activeForeground, var(--vscode-input-foreground));
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: 1px;
+  }
 }
 
 .search {

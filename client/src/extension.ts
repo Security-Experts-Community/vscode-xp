@@ -53,6 +53,7 @@ import type { PathMapper } from './tools/pathMapper';
 import { MacOSContainerSetup } from './tools/macosContainerSetup';
 import { XpDocumentFormattingProvider } from './providers/xpDocumentFormattingProvider';
 import { TestResultsCommands } from './views/testResults/testResultsCommands';
+import { EditorDocumentSession } from './views/editorDocumentSession';
 import { SiemjManager } from './models/siemj/siemjManager';
 import { NativeLspPaths, prepareNativeLspSchema, withNativeLspPaths } from './tools/nativeLspSchema';
 import { NativeStartupRevalidation } from './tools/nativeStartupRevalidation';
@@ -176,11 +177,11 @@ export async function activate(context: ExtensionContext): Promise<void> {
       async (text: string) => text
     );
 
-    ContentTreeProvider.init(config, rootPath);
+    await ContentTreeProvider.init(config, rootPath);
     LocalizationEditorViewProvider.init(config);
     UnitTestContentEditorViewProvider.init(config);
     IntegrationTestEditorViewProvider.init(config);
-    MetainfoViewProvider.init(config);
+    await MetainfoViewProvider.init(config);
     RunningCorrelationGraphProvider.init(config);
     TableListsEditorViewProvider.init(config);
     if (!config.shouldUseDockerToolRunner() && config.getKbtVersionsDirectory()) {
@@ -201,7 +202,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
     }
     SetContentTypeCommand.init(config);
     InitKBRootCommand.init(config);
-    RetroCorrelationViewController.init(config);
+    await RetroCorrelationViewController.init(config);
     CommonCommands.init(config);
     subscribeToKbtSettingsChanges(context, config);
     siemCustomPackingTaskProvider = vscode.tasks.registerTaskProvider(
@@ -598,6 +599,9 @@ function subscribeToKbtSettingsChanges(context: ExtensionContext, config: Config
 
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(async (event) => {
+      if (event.affectsConfiguration('xpConfig.showSourceFileButtons')) {
+        EditorDocumentSession.refreshSourceButtons();
+      }
       // LSP-клиент создаётся при активации, поэтому смена сервера тоже требует перезагрузки окна.
       if (
         [

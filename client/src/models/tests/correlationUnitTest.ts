@@ -11,6 +11,15 @@ import { Enrichment } from '../content/enrichment';
 import { TestHelper } from '../../helpers/testHelper';
 import { TestScenario } from '../../helpers/testScenario';
 
+interface SavedScenario {
+  file: string;
+  source: string;
+  input: string;
+  expectation: string;
+  editable: boolean;
+  validEncoding: boolean;
+}
+
 export class CorrelationUnitTest extends BaseUnitTest {
   public getDefaultExpectation(): string {
     if (this._rule instanceof Enrichment) {
@@ -62,15 +71,16 @@ expect 1 {"correlation_name":"${this._rule.getName()}"}\n`;
     if (!fs.existsSync(filePath)) {
       throw new XpException(`Невозможно создать тест. Файла ${filePath} нет на диске`);
     }
-    const testFileContent = FileSystemHelper.readContentFileSync(filePath);
+    const bytes = fs.readFileSync(filePath);
+    const source = bytes.toString('utf8');
     const number = Number(/^test_([1-9]\d*)\.sc$/.exec(path.basename(filePath))?.[1]);
     if (!Number.isSafeInteger(number)) throw new XpException('Invalid unit test file name.');
     const unitTest = new CorrelationUnitTest(number);
     unitTest.setRule(rule);
 
-    const scenario = new TestScenario(testFileContent);
-    unitTest.setTestInputData(scenario.getInput());
-    unitTest.setTestExpectation(scenario.getExpectation());
+    const scenario = CorrelationUnitTest.describeSource(filePath, source, Buffer.from(source, 'utf8').equals(bytes));
+    unitTest.setTestInputData(scenario.input);
+    unitTest.setTestExpectation(scenario.expectation);
     unitTest.scenario = scenario;
 
     unitTest.command = {
@@ -138,7 +148,10 @@ expect 1 {"correlation_name":"${this._rule.getName()}"}\n`;
 
   public async save(): Promise<void> {
     const prepared = this.prepareSave();
-    await FileSystemHelper.writeContentFileIfChanged(prepared.file, prepared.content);
+    const saved = this.scenario;
+    const expected = saved && path.resolve(saved.file) === path.resolve(prepared.file)
+      ? { bytes: Buffer.from(saved.source, 'utf8') } : undefined;
+    await FileSystemHelper.writeContentFileIfChanged(prepared.file, prepared.content, expected);
     prepared.commit();
   }
 
@@ -147,7 +160,7 @@ expect 1 {"correlation_name":"${this._rule.getName()}"}\n`;
     test.setRule(rule);
     test.setTestInputData(this.getTestInputData());
     test.setTestExpectation(this.getTestExpectation());
-    if (this.scenario) test.scenario = new TestScenario(this.scenario.source);
+    test.scenario = this.scenario;
     test.setCommand({
       command: UnitTestContentEditorViewProvider.onTestSelectionChangeCommand,
       title: 'Open File',
@@ -170,20 +183,54 @@ expect 1 {"correlation_name":"${this._rule.getName()}"}\n`;
     const minifiedTestInput = this.getTestInputData();
     const minifiedTestExpectation = TestHelper.compressTestCode(this.getTestExpectation());
 
-    // A unit test received from the editor can carry a serialized scenario.
-    const scenario = this.scenario && new TestScenario(this.scenario.source);
-    const fileContent = scenario
-      ? scenario.compose(minifiedTestInput, minifiedTestExpectation)
+    const fileContent = this.scenario
+      ? this.composeSavedScenario(this.scenario, minifiedTestInput, minifiedTestExpectation)
       : minifiedTestInput +
         BaseUnitTest.UNIT_TEST_NEWLINE_SYMBOL +
         BaseUnitTest.UNIT_TEST_NEWLINE_SYMBOL +
         minifiedTestExpectation;
     const filePath = this.getTestExpectationPath();
+    const saved = fileContent === this.scenario?.source ? this.scenario : CorrelationUnitTest.describeSource(filePath, fileContent);
     return { file: filePath, content: fileContent, commit: () => {
       this.setTestInputData(minifiedTestInput);
       this.setTestExpectation(minifiedTestExpectation);
-      this.scenario = new TestScenario(fileContent);
+      this.scenario = { ...saved, file: filePath, input: minifiedTestInput, expectation: minifiedTestExpectation };
     } };
+  }
+
+  public getUnrecognizedSource(): string | undefined {
+    return this.scenario && !this.scenario.editable ? this.scenario.source : undefined;
+  }
+
+  public matchesSavedScenario(source: string): boolean {
+    return !!this.scenario && this.scenario.source === source &&
+      this.scenario.input === this.getTestInputData() &&
+      this.scenario.expectation === this.getTestExpectation();
+  }
+
+  private static describeSource(file: string, source: string, validEncoding = true): SavedScenario {
+    if (validEncoding) {
+      try {
+        const scenario = new TestScenario(source, true);
+        if (!scenario.hasUnrecognizedText())
+          return { file, source, input: scenario.getInput(), expectation: scenario.getExpectation(), editable: true, validEncoding };
+      } catch {
+        // The text editor still gives access to a partial or malformed .sc.
+      }
+    }
+    return { file, source, input: '', expectation: '', editable: false, validEncoding };
+  }
+
+  private composeSavedScenario(saved: SavedScenario, input: string, expectation: string): string {
+    if (!saved.validEncoding)
+      throw new XpException('Не удалось прочитать .sc в UTF-8. Откройте исходный файл с его кодировкой.');
+    const sameInput = input.replace(/\r\n/g, '\n') === saved.input.replace(/\r\n/g, '\n');
+    const sameExpectation = expectation === saved.expectation;
+    if (sameInput && sameExpectation) return saved.source;
+    if (!saved.editable)
+      throw new XpException('Сценарий содержит неизвестные директивы. Измените исходный .sc-файл явно; форма не может безопасно заменить его содержимое.');
+    const scenario = new TestScenario(saved.source, true);
+    return scenario.compose(sameInput ? scenario.getInput() : input, sameExpectation ? scenario.getExpectation() : expectation);
   }
 
   constructor(testNumber: number) {
@@ -198,5 +245,5 @@ expect 1 {"correlation_name":"${this._rule.getName()}"}\n`;
     return '';
   }
 
-  private scenario: TestScenario;
+  private scenario?: SavedScenario;
 }

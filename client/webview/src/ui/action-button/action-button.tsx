@@ -12,11 +12,14 @@ interface ActionButtonProps extends ComponentPropsWithoutRef<'button'> {
 }
 
 const ActionButton = forwardRef<HTMLButtonElement, ActionButtonProps>(
-  ({ className, iconId, size, isDisabled, onClick }, ref) => (
+  ({ className, iconId, size, isDisabled, onClick, ...props }, ref) => (
     <button
+      {...props}
+      type="button"
+      disabled={isDisabled || props.disabled}
       ref={ref}
-      className={clsx(styles.root, className, isDisabled && styles.isDisabled)}
-      tabIndex={-1}
+      className={clsx(styles.root, className, (isDisabled || props.disabled) && styles.isDisabled)}
+      tabIndex={props.tabIndex ?? 0}
       onClick={isDisabled ? undefined : onClick}
     >
       <Icon id={iconId} size={size} />

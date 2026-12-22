@@ -15,6 +15,11 @@
 }
 
 .link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 26px;
   text-decoration: none;
   font-size: 12px;
   cursor: pointer;
@@ -25,6 +30,8 @@
 }
 
 .label {
+  min-width: 0;
+  overflow-wrap: anywhere;
   margin-left: 8px;
   padding: 4px 0;
   color: var(--vscode-textPreformat-foreground);
@@ -44,5 +51,6 @@
 }
 
 .deleteButton {
+  flex-shrink: 0;
   font-size: 13px;
 }

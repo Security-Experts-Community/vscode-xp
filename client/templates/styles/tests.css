@@ -85,6 +85,11 @@ body {
 	color: var(--vscode-charts-red);
 }
 
+.tablinks.warning,
+.tablinks.warning.active {
+	color: var(--vscode-editorWarning-foreground, #cca700);
+}
+
 .delete-tablink.active {
 	width: 30px;
 	border: none;

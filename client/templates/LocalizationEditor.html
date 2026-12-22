@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{Language}}">
 <head>
 	<meta charset="UTF-8">
 
@@ -13,20 +13,43 @@
 	<link rel="stylesheet" href="{{{ExtensionBaseUri}}}/client/templates/styles/main.css">
 	<link rel="stylesheet" href="{{{ExtensionBaseUri}}}/client/templates/styles/localization.css">
 	<script src="{{{ExtensionBaseUri}}}/client/templates/js/jquery-3.6.0.min.js"></script>
+	<script src="{{{ExtensionBaseUri}}}/client/templates/js/editor-sync.js"></script>
+	<script src="{{{ExtensionBaseUri}}}/client/templates/js/localization-check.js"></script>
 	
 </head>
 	<body>
 		
 		<div id="header" class="header__localization">
-			{{#IsTestedLocalizationsRule}}
-			<div id="navigation">
-				<input id="build_loc"  class="run" type="button" value="&#9654;   {{Locale.CheckLocalizations}}  ">
+			<div id="navigation" class="localization-check-actions">
+				{{#IsTestedLocalizationsRule}}
+				<div class="localization-primary-check">
+					<input id="build_loc" class="run primary-check" type="button" value="{{Locale.SaveAndCheck}}" title="{{Locale.SaveAndCheckHint}}">
+
+				</div>
+				{{/IsTestedLocalizationsRule}}
 			</div>
-			{{/IsTestedLocalizationsRule}}
-			<input id="save_loc" class="save" type="button" value="{{Locale.Save}}">
+			<div class="localization-save-actions">
+				<div class="source-files" role="group" aria-label="{{SourceFilesLabel}}" data-source-files>
+					{{#SourceFiles}}<button type="button" class="source-file" data-source-file="{{Id}}" title="{{Filename}} · {{SourceFileHint}}"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16"><path fill="currentColor" d="M3 1h6l4 4v10H3V1zm1 1v12h8V6H8V2H4zm5 0v3h3L9 2z"/></svg><span>{{Label}}</span></button>{{/SourceFiles}}
+				</div>
+				<input id="save_loc" class="save" type="button" value="{{Locale.Save}}" data-editor-save>
+				<span data-editor-unsaved class="unsaved-state" hidden role="status" aria-live="polite">{{Locale.Unsaved}}</span>
+			</div>
 		</div>
+		<section id="localization-check-results" class="localization-check-results" role="region" aria-label="{{Locale.CheckResults}}" tabindex="0" hidden
+			data-title="{{Locale.CheckResults}}" data-static="{{Locale.StaticChecks}}" data-counts="{{Locale.CheckCounts}}" data-runtime="{{Locale.RuntimeChecks}}"
+			data-running="{{Locale.CheckRunning}}" data-stale="{{Locale.CheckStale}}" data-unknown="{{Locale.UnknownTaxonomyField}}"
+			data-ru-only="{{Locale.RuOnly}}" data-en-only="{{Locale.EnOnly}}"
+			data-empty="{{Locale.NoQuickIssues}}" data-incomplete="{{Locale.CheckIncomplete}}" data-queued="{{Locale.SaveQueued}}"
+			data-error="{{Locale.Error}}" data-warning="{{Locale.Warning}}"
+			data-description="{{Locale.DescriptionTarget}}" data-criterion="{{Locale.CriterionTarget}}"
+			data-runtime-passed="{{Locale.RuntimePassed}}" data-runtime-failed="{{Locale.RuntimeFailed}}"
+			data-runtime-warning="{{Locale.RuntimeWarning}}"
+			data-runtime-unavailable="{{Locale.RuntimeUnavailable}}" data-runtime-cancelled="{{Locale.RuntimeCancelled}}" data-runtime-omitted="{{Locale.RuntimeMessagesOmitted}}">
+		</section>
 
 		<div id="main-body">
+			<div id="localization-examples" data-title="{{Locale.LocalizationExamples}}" data-count="{{Locale.EventsCount}}">
 			{{#LocalizationExamples.0}}
 			<h2>{{Locale.LocalizationExamples}}:</h2>
 			<hr />
@@ -48,6 +71,7 @@
 			
 			</div>
 			{{/LocalizationExamples.0}}
+			</div>
 
 			<h2>{{Locale.Description}}:</h2>
 			<hr />
@@ -67,52 +91,54 @@
 				<div id="localizations">
 				
 				{{#Localizations}}
-				<div class="common">	
+				<div class="common localization-entry" data-localization-entry>
 					<div class="common">
-						<input class="delete_value" type="button" value="-" onclick="deleteLoc(this)">
+						<input class="delete_value" type="button" value="−" title="{{Locale.DeleteLocalization}}" aria-label="{{Locale.DeleteLocalization}}" onclick="deleteLoc(this)">
 						<label for="criteria">{{Locale.Criteria}}:</label>
-						<textarea rows="1" name="criteria" class="criteria">{{Criteria}}</textarea>
+						<textarea rows="1" name="criteria" class="criteria" aria-label="{{Locale.Criteria}}">{{Criteria}}</textarea>
 						<input type="hidden" name="localizationId" value="{{LocalizationId}}">
 					</div>	
+					<p class="localization-draft-warning" role="status" data-localization-draft-warning{{^IsDraft}} hidden{{/IsDraft}}>{{Locale.EmptyTemplatesDraft}}</p>
 		
 					<div class="language">
-						<label for="ruLocalization">Шаблон:</label>
+						<label>{{Locale.TemplateRU}}:</label>
 						<br />
-						<textarea rows="5" name="ruLocalization">{{RuLocalization}}</textarea>
+						<textarea rows="5" name="ruLocalization" aria-label="{{Locale.TemplateRU}}">{{RuLocalization}}</textarea>
 					</div>
 		
 					<div class="language">
-						<label for="enLocalization">Template:</label>
+						<label>{{Locale.TemplateEN}}:</label>
 						<br />
-						<textarea rows="5" name="enLocalization">{{EnLocalization}}</textarea>
+						<textarea rows="5" name="enLocalization" aria-label="{{Locale.TemplateEN}}">{{EnLocalization}}</textarea>
 					</div>
 				</div>
 				{{/Localizations}}
 				</div>
 
 				<div class="common">
-					<input id="add" class="add_value" type="button" value="+" onclick="addLoc(this)">
+					<input id="add" class="add_value" type="button" value="+" title="{{Locale.AddLocalization}}" aria-label="{{Locale.AddLocalization}}" onclick="addLoc(this)">
 				</div>	
 
 				<div id="loc-template" hidden>
-					<div class="common">	
+					<div class="common localization-entry" data-localization-entry>
 						<div class="common">
-							<input class="delete_value" type="button" value="-" onclick="deleteLoc(this)">
+							<input class="delete_value" type="button" value="−" title="{{Locale.DeleteLocalization}}" aria-label="{{Locale.DeleteLocalization}}" onclick="deleteLoc(this)">
 							<label for="criteria">{{Locale.Criteria}}:</label>
-							<textarea rows="1" class="criteria">{{DefaultLocalizationCriteria}}</textarea>
-							<input type="hidden" value="{{LocalizationId}}">
+							<textarea rows="1" class="criteria" data-field="criteria" aria-label="{{Locale.Criteria}}">{{DefaultLocalizationCriteria}}</textarea>
+							<input type="hidden" data-field="localizationId" value="">
 						</div>	
+						<p class="localization-draft-warning" role="status" data-localization-draft-warning>{{Locale.EmptyTemplatesDraft}}</p>
 			
 						<div class="language">
-							<label for="ruLocalization">Шаблон локализации:</label>
+							<label>{{Locale.TemplateRU}}:</label>
 							<br />
-							<textarea rows="5"></textarea>
+							<textarea rows="5" data-field="ruLocalization" aria-label="{{Locale.TemplateRU}}"></textarea>
 						</div>
 			
 						<div class="language">
-							<label for="enLocalization">Localization template:</label>
+							<label>{{Locale.TemplateEN}}:</label>
 							<br />
-							<textarea rows="5"></textarea>
+							<textarea rows="5" data-field="enLocalization" aria-label="{{Locale.TemplateEN}}"></textarea>
 						</div>
 					</div>
 				</div>
@@ -120,7 +146,12 @@
 		</div>	
 
 		<script>
-			const vscode = acquireVsCodeApi();
+			const vscode = XpEditorSync.create(acquireVsCodeApi(), () => getCurrentLocalizationsData());
+			// Source-file buttons: open metainfo/i18n/rule beside the form; a second click closes it.
+			$(document).on('click', '[data-source-file]', function () {
+				vscode.postMessage({ command: 'XpEditor.toggleSourceFile', payload: { file: this.dataset.sourceFile } });
+			});
+			window.XpLocalizationChecks?.create(vscode, getCurrentLocalizationsData);
 
 
 			function getCurrentLocalizationsData() {
@@ -144,87 +175,37 @@
 				}
 			}
 
-			// Нажатие на кнопку проверки локализаций.
-			const buildLocalizationsButton = document.getElementById("build_loc");
-			if(buildLocalizationsButton) {
-					buildLocalizationsButton.addEventListener("click", function () {
-
-					const localizationsData = getCurrentLocalizationsData()
-
-					vscode.postMessage({
-						command: 'buildLocalizations',
-						localizations : localizationsData
-					});
-				});
-			}
-
-			// Нажатие на кнопку сохранить.
-			const saveLocalizationsButton = document.getElementById("save_loc");
-			saveLocalizationsButton.addEventListener("click", saveLocalizations);
-
-			function saveLocalizations() {
-				
-				const ruDescription = document.getElementById("ruDescription").value;
-				const enDescription = document.getElementById("enDescription").value;
-
-				const criteria = nameToValuesArray("criteria");
-				const rulocalizations = nameToValuesArray("ruLocalization");
-				const enlocalizations = nameToValuesArray("enLocalization");
-				const localizationIds = nameToValuesArray("localizationId");
-
-				const localizationsData = getCurrentLocalizationsData()
-				vscode.postMessage({
-					command: 'saveLocalizations',
-					localizations : localizationsData
-				});
-			}
-
-			const isMacOS = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
-
-			function hasPrimaryModifier(event) {
-				return isMacOS ? event.metaKey : event.ctrlKey;
-			}
-
-
-			// Сохраняем данные по хот кею Cmd+S на macOS и Ctrl+S на остальных платформах
-			$(document).on("keydown", e => {
-				if (hasPrimaryModifier(e) && e.code == 'KeyS') {
-					console.log(e.keyCode);
-					e.preventDefault();
-					saveLocalizations();
-				}
-			});
-
 			function nameToValuesArray(name) {
 				const elements = [...document.getElementsByName(name)];
 				return elements.map(u => u.value);
 			}
 			
 			function addLoc(button) {
-				// Копируем элемент
-				toCopy = document.getElementById('loc-template');
-				coppied = toCopy.cloneNode(true);
-				coppied.removeAttribute('id');
-				
-				// Задаем имена для TextArea
-				coppied.children[0].children[0].children[3].name = "localizationId";
-				coppied.children[0].children[0].children[2].name = "criteria";
-				coppied.children[0].children[1].children[2].name = "ruLocalization";
-				coppied.children[0].children[2].children[2].name = "enLocalization";
-
-				// Показываем элемент
-				coppied.hidden = false;
-				
-				// Вставляем и переводим фокус на критерий
-				button.parentElement.parentElement.insertBefore(coppied,button.parentElement);
-				coppied.children[0].children[1].focus();
+				const copied = document.getElementById('loc-template').firstElementChild.cloneNode(true);
+				for (const field of ['localizationId', 'criteria', 'ruLocalization', 'enLocalization']) {
+					copied.querySelector('[data-field="' + field + '"]').name = field;
+				}
+				document.getElementById('localizations').appendChild(copied);
+				copied.querySelector('.criteria').focus();
+				updateDraftWarnings();
 			}
 
 
 			function deleteLoc(button) {
-				var index = Array.from(button.parentElement.parentElement.parentElement.children).indexOf(button.parentElement.parentElement);
-				button.parentElement.parentElement.remove();			
+				button.closest('[data-localization-entry]')?.remove();
 			}
+
+			// Keep draft validation separate from EditorSync's external-change banner.
+			// Either language may be omitted; only a completely empty template pair is a draft.
+			function updateDraftWarnings() {
+				for (const entry of document.querySelectorAll('#localizations [data-localization-entry]')) {
+					const ru = entry.querySelector('[name="ruLocalization"]').value.trim();
+					const en = entry.querySelector('[name="enLocalization"]').value.trim();
+					entry.querySelector('[data-localization-draft-warning]').hidden = Boolean(ru || en);
+				}
+			}
+			document.getElementById('localizations')?.addEventListener('input', updateDraftWarnings);
+			updateDraftWarnings();
 		</script>
 	</body>
 </html>

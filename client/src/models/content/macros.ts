@@ -2,6 +2,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 
+import { ContentFileAdmission } from '../../helpers/contentFileAdmission';
+import { publishContentFileSet } from '../../helpers/contentFileSetTransaction';
 import { ContentTreeProvider } from '../../views/contentTree/contentTreeProvider';
 import { XpException } from '../xpException';
 import { XPObjectType } from './xpObjectType';
@@ -47,9 +49,14 @@ export class Macros extends RuleBaseItem {
     //await this.getMetaInfo().save(marcoDirPath);
   }
 
-  public async saveMetaInfoAndLocalizations(): Promise<void> {
+  public async saveMetaInfoAndLocalizations(admission?: ContentFileAdmission): Promise<void> {
     const fullPath = this.getDirectoryPath();
-    await this.getMetaInfo().save(fullPath);
+    const metaInfo = this.getMetaInfo();
+    if (!admission) return metaInfo.save(fullPath);
+
+    const metadata = await metaInfo.serializeForSave(fullPath);
+    await publishContentFileSet({ root: fullPath, admission, writes: [metadata] });
+    metadata.markSaved();
   }
 
   public setRuDescription(description: string): void {

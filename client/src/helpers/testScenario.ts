@@ -16,12 +16,20 @@ type ParsedScenarioObject = { parsed: unknown; strict: boolean };
 
 export class TestScenario {
   public readonly directives: ScenarioDirective[];
+  private readonly preamble: RegExpExecArray | null;
 
-  constructor(public readonly source: string) {
+  constructor(public readonly source: string, private readonly unitPanes = false) {
     this.directives = TestScenario.readDirectives(source);
+    // Two empty lines separate the panes when the form creates a .sc file.
+    this.preamble = unitPanes && this.directives.length > 0 && this.directives.every(directive => directive.kind === 'expectation')
+      ? /^(\uFEFF?)((?:[\t ]*#[^\r\n]*\r?\n|[\t ]*\r?\n)*?[\t ]*#[^\r\n]*)((?:\r?\n){3,})/.exec(source)
+      : null;
   }
 
   public getInput(): string {
+    if (this.preamble) return this.preamble[2];
+    if (this.unitPanes && this.directives.length === 0 && TestScenario.onlyComments(this.source))
+      return this.source.trim();
     return this.project('input');
   }
 
@@ -29,33 +37,58 @@ export class TestScenario {
     return this.project('expectation');
   }
 
+  private static onlyComments(text: string): boolean {
+    return text.replace(/^\uFEFF/, '').split(/\r?\n/).every(line => !line.trim() || /^[\t ]*#/.test(line));
+  }
+
+  /** The .sc form can edit JSON events, assertions and table setup that it can project. */
+  public hasUnrecognizedText(): boolean {
+    let offset = this.source.startsWith('\uFEFF') ? 1 : 0;
+    for (const directive of this.directives) {
+      if (!TestScenario.onlyComments(this.source.slice(offset, directive.start)) ||
+        (directive.jsonEnd === undefined &&
+          !/^[\t ]*table_list[\t ]+default[\t ]*(?:#.*)?\r?$/.test(this.source.slice(directive.start, directive.end))))
+        return true;
+      offset = directive.end;
+    }
+    return !TestScenario.onlyComments(this.source.slice(offset));
+  }
+
   /** Keep interleaved input/expect/table_list instructions in their original slots. */
   public compose(input: string, expectation: string): string {
+    const sameInput = TestScenario.canonical(input) === TestScenario.canonical(this.getInput());
+    const sameExpectation = TestScenario.canonical(expectation) === TestScenario.canonical(this.getExpectation());
+    if (sameInput && sameExpectation) return this.source;
+
     const newInput = new TestScenario(input);
     const newExpectation = new TestScenario(expectation);
     if (
-      TestScenario.canonical(input) === TestScenario.canonical(this.getInput()) &&
-      TestScenario.canonical(expectation) === TestScenario.canonical(this.getExpectation())
+      this.hasUnrecognizedText() || newInput.hasUnrecognizedText() || newExpectation.hasUnrecognizedText() ||
+      newInput.directives.some(directive => directive.kind !== 'input') ||
+      newExpectation.directives.some(directive => directive.kind !== 'expectation')
     ) {
-      return this.source;
+      throw new Error('Сценарий содержит неизвестные директивы. Измените исходный .sc-файл явно; форма не может безопасно заменить его содержимое.');
+    }
+
+    const eol = this.source.includes('\r\n') ? '\r\n' : '\n';
+    const preamble = this.preamble;
+    if (preamble) {
+      const [, bom, , separator] = preamble;
+      const inputPart = sameInput ? preamble[0]
+        : bom + (input.trim() ? input.replace(/\r?\n/g, eol) + separator : '');
+      return inputPart + new TestScenario(this.source.slice(preamble[0].length)).compose('', expectation);
     }
 
     if (this.directives.length === 0) {
-      const onlyComments = (text: string) =>
-        text.split(/\r?\n/).every((line) => !line.trim() || /^[\t ]*#/.test(line));
-      if (
-        !onlyComments(this.source) ||
-        (!newInput.directives.length && !onlyComments(input)) ||
-        (!newExpectation.directives.length && !onlyComments(expectation)) ||
-        newInput.directives.some((directive) => directive.kind !== 'input') ||
-        newExpectation.directives.some((directive) => directive.kind !== 'expectation')
-      ) {
-        throw new Error('Сценарий содержит неизвестные директивы. Измените исходный .sc-файл явно; форма не может безопасно заменить его содержимое.');
-      }
-      const additions = [input.trim(), expectation.trim()].filter(Boolean).join('\n\n');
-      const eol = this.source.includes('\r\n') ? '\r\n' : '\n';
-      const separator = !this.source || /(?:\r?\n){2}$/.test(this.source)
-        ? '' : /\r?\n$/.test(this.source) ? eol : eol + eol;
+      const previousInput = this.getInput().replace(/\r\n/g, '\n');
+      const nextInput = input.replace(/\r\n/g, '\n');
+      if (previousInput && !sameInput && !nextInput.startsWith(previousInput + '\n'))
+        throw new Error('Чтобы изменить исходные комментарии, откройте файл .sc.');
+      const addedInput = sameInput ? '' : nextInput.slice(previousInput.length).trim();
+      const additions = [addedInput, expectation.trim()].filter(Boolean).join(eol + eol).replace(/\r?\n/g, eol);
+      const target = previousInput && !addedInput ? 3 : 2;
+      const trailingNewlines = (/(?:\r?\n)+$/.exec(this.source)?.[0] ?? '').split('\n').length - 1;
+      const separator = this.source ? eol.repeat(Math.max(0, target - trailingNewlines)) : '';
       return this.source + (additions ? separator + additions : '');
     }
 
@@ -72,7 +105,6 @@ export class TestScenario {
       expectations.length === kinds.filter((kind) => kind === 'expectation').length;
     if (!matchesLayout) {
       if (!interleaved) {
-        const eol = this.source.includes('\r\n') ? '\r\n' : '\n';
         const leading = /^\s*/.exec(this.source)?.[0] ?? '';
         const trailing = /\s*$/.exec(this.source)?.[0] ?? '';
         const body = [input.trim(), expectation.trim()].filter(Boolean).join('\n\n').replace(/\r?\n/g, eol);
@@ -95,8 +127,11 @@ export class TestScenario {
           directive.kind === 'input'
             ? inputs[inputIndex++].text
             : expectations[expectationIndex++].text;
+        if ((directive.kind === 'input' ? sameInput : sameExpectation) ||
+          TestScenario.canonical(original) === TestScenario.canonical(replacement)) return original;
         // The form projects nonadjacent blocks into panes. Keep their original separators on save.
-        return (/^\s*/.exec(original)?.[0] ?? '') + replacement + (/\s*$/.exec(original)?.[0] ?? '');
+        return (/^\s*/.exec(original)?.[0] ?? '') + replacement.replace(/\r?\n/g, eol) +
+          (/\s*$/.exec(original)?.[0] ?? '');
       })
       .join('');
   }
@@ -137,14 +172,15 @@ export class TestScenario {
   }
 
   private project(kind: ScenarioDirective['kind']): string {
+    const eol = this.unitPanes && this.source.includes('\r\n') ? '\r\n' : '\n';
     return this.blocks()
       .filter((block) => block.kind === kind)
       .map((block) => block.text)
-      .join('\n');
+      .join(eol);
   }
 
   private blocks(): { kind: ScenarioDirective['kind']; text: string }[] {
-    let start = 0;
+    let start = this.preamble?.[0].length ?? 0;
     return this.directives.map((directive, index) => {
       const end = index === this.directives.length - 1 ? this.source.length : directive.end;
       const text = this.source.slice(start, end).trim();

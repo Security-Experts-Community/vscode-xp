@@ -1,57 +1,68 @@
-body{
-	padding: 80px;
+* { box-sizing: border-box; }
+
+body {
+	max-width: 900px;
+	margin: 0 auto;
+	padding: 24px clamp(12px, 4vw, 48px);
 	color: var(--vscode-editor-foreground);
+	font-family: var(--vscode-font-family);
 }
 
-table {
-	width: 98%;
-	margin: 0 1%;
+.form-field {
+	display: grid;
+	grid-template-columns: 100px minmax(0, 1fr);
+	align-items: start;
+	gap: 12px;
+	margin: 16px 0;
 }
 
-td {
-	padding: 0 8px;
-}
-
-.labels {
-	text-align: right;
-	width: 100px;
-}
-
-/* .userinput {
-	width: 100% - 130px;
-} */
+.form-field label { padding-top: 9px; }
+.userinput { min-width: 0; }
 
 input, select {
 	width: 100%;
-	padding: 12px 20px;
-	margin: 8px 0;
-	float: left;
-	border: none;
+	min-width: 0;
+	padding: 8px;
+	border: 1px solid var(--vscode-input-border, transparent);
 	background: var(--vscode-input-background);
 	color: var(--vscode-input-foreground);
 }
 
-input {
-	width: calc(100% - 40px);
-}
-
 input:focus, select:focus {
-	border: 1px solid var(--vscode-inputValidation-infoBorder);
+	border-color: var(--vscode-focusBorder);
 	outline: none;
 }
 
 input:invalid {
-	border: 1px solid var(--vscode-inputValidation-errorBorder);
-	/* color: var(--vscode-inputValidation-errorBorder); */
-	outline: none;
+	border-color: var(--vscode-inputValidation-errorBorder);
 }
 
-input[type=submit] {
-	width: 120px;
-	padding: 12px 20px;
-	margin: 30px 0;
-	background-color: var(--vscode-button-background);
-	color: var(--vscode-button-foreground);
+.field-hint {
+	margin: 6px 0 0;
+	color: var(--vscode-descriptionForeground);
+	font-size: 12px;
+}
+
+.form-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 12px;
+	margin-top: 24px;
+}
+
+button[type=submit] {
+	padding: 8px 16px;
 	border: none;
+	background: var(--vscode-button-background);
+	color: var(--vscode-button-foreground);
 	cursor: pointer;
+}
+
+button[type=submit]:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
+button[type=submit]:disabled { opacity: 0.5; cursor: default; }
+
+@media (max-width: 480px) {
+	.form-field { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+	.form-field label { padding-top: 0; }
 }

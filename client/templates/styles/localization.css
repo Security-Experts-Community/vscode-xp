@@ -10,8 +10,205 @@
 .header__localization {
 	display: flex;
 	flex-direction: row !important;
+	flex-wrap: wrap;
+	align-items: center;
 	justify-content: space-between;
 	height: fit-content;
+}
+
+
+.header__localization input { max-width: 100%;font:inherit; }
+.localization-check-actions,.localization-save-actions { display:flex;align-items:flex-start;flex-wrap:wrap;gap:8px;min-width:0; }
+.localization-check-actions .run { float:none;padding:6px 12px;min-height:32px;height:auto;white-space:normal; }
+.localization-save-actions .save { float:none; }
+.localization-save-actions { align-items:center; }
+.source-files { display:flex;flex-wrap:wrap;gap:4px;min-width:0; }
+.source-file { display:inline-flex;align-items:center;gap:4px;min-width:0;min-height:24px;max-width:min(200px,100%);padding:0 6px;margin:0;border:1px solid var(--vscode-panel-border,transparent);border-radius:4px;background:transparent;color:var(--vscode-textLink-foreground);font:inherit;font-size:12px;cursor:pointer; }
+.source-file span { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.source-file:hover { background:var(--vscode-toolbar-hoverBackground); }
+.source-file:focus-visible { outline:1px solid var(--vscode-focusBorder);outline-offset:-1px; }
+.localization-check-actions .primary-check { font-weight:600;background:var(--vscode-button-background,#0e639c);color:var(--vscode-button-foreground,#fff);border:1px solid var(--vscode-button-border,transparent);border-radius:2px;min-height:32px;padding:6px 12px; }
+.localization-check-actions .primary-check:hover { background:var(--vscode-button-hoverBackground,#1177bb); }
+.header__localization .save[type=button] {
+  width: auto;
+  padding: 6px 12px;
+  min-height: 32px;
+  font: inherit;
+  color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
+  background: var(--vscode-button-secondaryBackground, var(--vscode-input-background));
+  border: 1px solid var(--vscode-button-border, transparent);
+  border-radius: 2px;
+}
+.header__localization .save[type=button]:hover { background: var(--vscode-button-secondaryHoverBackground); }
+.header__localization input:disabled { opacity: .58; cursor: default; }
+.header__localization input:focus-visible, .localization-check-results:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px;
+}
+.localization-check-results {
+  --loc-divider: var(--vscode-contrastBorder, color-mix(in srgb, currentColor 26%, transparent));
+  --loc-card-header: color-mix(in srgb, currentColor 7%, var(--vscode-editor-background));
+  --loc-soft-background: color-mix(in srgb, currentColor 4%, transparent);
+  --loc-error: var(--vscode-editorError-foreground, var(--vscode-errorForeground, #f48771));
+  --loc-warning: var(--vscode-editorWarning-foreground, #cca700);
+  clear: both;
+  margin: 10px 0;
+  padding: 0 12px 12px;
+  max-height: min(45vh, 32rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scroll-padding-block: 4em .5em;
+  border: 1px solid var(--loc-divider);
+  border-radius: 4px;
+  background: var(--vscode-editor-background);
+  overflow-wrap: anywhere;
+}
+.localization-check-results [hidden], .localization-check-results[hidden], .localization-check-status:empty { display: none !important; }
+.localization-check-results h2 {
+  position: sticky;
+  top: 0;
+  margin: 0 -12px 10px;
+  z-index: 1;
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid var(--loc-divider);
+  font: inherit;
+  font-weight: 600;
+  background: var(--vscode-editor-background);
+}
+.localization-check-results h3 { margin: 12px 0 5px; font-size: 1em; }
+.localization-check-results p { white-space: pre-wrap; line-height: 1.5; }
+.localization-check-list { padding: 0; margin: 0; list-style: none; display: grid; gap: 10px; }
+.localization-check-list > li {
+  --loc-accent: var(--loc-warning);
+  min-width: 0;
+  border: 1px solid var(--loc-divider);
+  border-inline-start: 3px solid var(--loc-accent);
+  border-radius: 5px;
+}
+.localization-check-list > .localization-check-error { --loc-accent: var(--loc-error); }
+.localization-check-list .loc-entry-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--loc-divider);
+  background: var(--loc-card-header);
+  border-radius: 3px 4px 0 0;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.loc-entry-position {
+  flex: none;
+  color: var(--vscode-descriptionForeground);
+  font-size: .92em;
+  font-variant-numeric: tabular-nums;
+}
+.loc-issues { list-style: none; margin: 0; padding: 0; }
+.loc-issue + .loc-issue { border-top: 1px solid var(--loc-divider); }
+.loc-issue {
+  display: grid;
+  grid-template-columns: 1.4em minmax(0, 1fr) max-content;
+  grid-template-areas: "severity message targets" ". details details";
+  align-items: start;
+  padding: 8px 10px;
+  column-gap: 8px;
+  line-height: 1.5;
+}
+.loc-severity {
+  grid-area: severity;
+  font-size: 1.18em;
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: center;
+}
+.loc-issue-error .loc-severity { color: var(--loc-error); }
+.loc-issue-warning .loc-severity { color: var(--loc-warning); }
+body.vscode-light .loc-issue-warning .loc-severity { color: #825b00; }
+.loc-issue-message { grid-area: message; min-width: 0; }
+.loc-issue-targets {
+  grid-area: targets;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.loc-issue-targets > :is(button, span) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.5em;
+  min-height: 22px;
+  padding: 1px 5px;
+  font-family: inherit;
+  font-size: .92em;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.loc-issue-targets > span { color: var(--vscode-descriptionForeground); }
+.loc-issue-targets > button {
+  border: 1px solid var(--loc-divider);
+  border-radius: 4px;
+  color: var(--vscode-textLink-foreground);
+  background: var(--loc-soft-background);
+  cursor: pointer;
+}
+.loc-issue-targets > button:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
+.loc-issue-targets > button:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}
+.loc-issue-details { grid-area: details; display: grid; gap: 5px; min-width: 0; margin-top: 5px; }
+.loc-fields { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.loc-fields > li {
+  min-width: 0;
+  max-width: 100%;
+  padding: 1px 5px;
+  border: 1px solid var(--loc-divider);
+  border-radius: 4px;
+  background: var(--vscode-editor-background);
+  overflow-wrap: anywhere;
+}
+.loc-fields code { color: inherit; font-family: var(--vscode-editor-font-family, monospace); font-size: .92em; }
+.loc-placeholder-difference {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 6px;
+}
+.loc-placeholder-difference > div {
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--loc-divider);
+  border-radius: 4px;
+  background: var(--loc-soft-background);
+}
+.loc-placeholder-difference strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--vscode-descriptionForeground);
+  font-size: .92em;
+  font-weight: 600;
+}
+.localization-check-note, .localization-check-status { color: var(--vscode-descriptionForeground); font-size: .95em; }
+.localization-runtime-warning { color: var(--vscode-editorWarning-foreground, #cca700); }
+.localization-runtime-failed { color: var(--vscode-errorForeground, #f48771); font-weight: 600; }
+.localization-runtime-passed, .localization-check-success { color: var(--vscode-testing-iconPassed, #73c991); }
+body.vscode-high-contrast :is(.localization-runtime-passed, .localization-check-success) { color: #86df9d; }
+body.vscode-high-contrast .localization-runtime-failed { color: #ff9393; }
+body:is(.vscode-light, .vscode-high-contrast-light) :is(.localization-runtime-passed, .localization-check-success) { color: #17612f; }
+body:is(.vscode-light, .vscode-high-contrast-light) .localization-runtime-failed { color: #a12622; }
+.localization-runtime-list { margin-top: 6px; gap: 6px; }
+.localization-runtime-list > li { padding: 8px 10px; }
+.localization-check-severity { color: var(--loc-accent); font-weight: 600; }
+@media (max-width: 350px) {
+  .loc-issue {
+    grid-template-columns: 1.4em minmax(0, 1fr);
+    grid-template-areas: "severity message" ". targets" ". details";
+  }
+  .loc-issue-targets { justify-content: flex-start; margin-top: 4px; }
+}
+@media (max-width: 450px) {
+  .header__localization { padding: 8px !important; }
 }
 
 hr {
@@ -50,13 +247,19 @@ hr {
 .loc-example__row__p {
 	/* Текст локализации показывается как есть, подряд идущие пробелы не объединяются. */
 	white-space: pre-wrap;
-	word-break: break-all;
+	overflow-wrap: anywhere;
 	border-left: 1px solid var(--gray);
 	padding: 0 10px;
 }
 
 .loc-example__row__h3 {
 	margin-bottom: 0 !important;
+	/* Aligned with the texts below, which have the same padding after their border. */
+	padding: 0 10px;
+}
+
+.loc-example__row__h3.loc-example__row__count {
+	padding: 0 10px 0 0;
 }
 
 .loc-example__row__count {
@@ -66,7 +269,7 @@ hr {
 }
 
 label {
-	color: var(--gray);
+	color: var(--vscode-foreground);
 }
 
 .criteria {
@@ -74,10 +277,19 @@ label {
 	font-weight: bold;
 }
 
-/*
- * Место, в котором проверка локализации обнаружила проблему.
- * Цвет ошибки редактора яркий в обеих темах, в отличие от фона ошибки валидации, который на темной теме сливается с фоном.
- */
+.localization-draft-warning {
+	clear: both;
+	padding: 8px 10px;
+	margin: 8px 0;
+	color: var(--vscode-inputValidation-warningForeground, var(--vscode-foreground));
+	background: var(--vscode-inputValidation-warningBackground, rgba(170, 136, 0, 0.2));
+	border-left: 3px solid var(--vscode-inputValidation-warningBorder, #aa8800);
+	overflow-wrap: anywhere;
+}
+
+.localization-draft-warning[hidden] { display: none; }
+
+/* Место, в котором проверка локализации обнаружила проблему. */
 .loc-problem {
 	--loc-problem-color: var(--vscode-editorError-foreground, var(--red));
 	background-color: color-mix(in srgb, var(--loc-problem-color) 45%, transparent);
@@ -95,7 +307,7 @@ textarea {
 	width: calc(100% - 30px);
 	margin: 10px 0;
 	background-color: transparent;
-	color: var(--white);
+	color: var(--vscode-input-foreground, var(--vscode-editor-foreground));
 	border: none;
 	border-left: 1px solid var(--gray);
 	padding: 6px 10px;
@@ -117,7 +329,12 @@ textarea {
 	height: 20px;
 	margin: 2px 2px;
 	padding: 3px;
-	background-color: var(--red);
-	color: var(--white);
+	background-color: var(--vscode-button-secondaryBackground, var(--vscode-button-background));
+	color: var(--vscode-button-secondaryForeground, var(--vscode-button-foreground));
+	border: 1px solid var(--vscode-errorForeground, currentColor);
 	border: none;
+}
+
+@media (max-width: 640px) {
+	.language { float: none; width: 100%; }
 }

@@ -1,3 +1,5 @@
+import { readIntegrationOutput } from '../../../models/tests/integrationOutputIdentity';
+import { integrationCountLabel } from '../../../models/tests/testResultPresentation';
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as os from 'os';
@@ -6,12 +8,14 @@ import * as fs from 'fs';
 import { Command, IntegrationTestParams } from '../../../models/command/command';
 import { DialogHelper } from '../../../helpers/dialogHelper';
 import { FileSystemHelper } from '../../../helpers/fileSystemHelper';
-import { RegExpHelper } from '../../../helpers/regExpHelper';
+import { integrationViewAssertion } from './integrationViewAssertion';
+import { integrationResultFilePath } from './integrationResultFile';
 import { TestHelper } from '../../../helpers/testHelper';
 import { XpException } from '../../../models/xpException';
 import { Log } from '../../../extension';
 import { VsCodeApiHelper } from '../../../helpers/vsCodeApiHelper';
-import { IntegrationTest } from '../../../models/tests/integrationTest';
+import { hasLosslessJsonNumbers } from '../../../helpers/jsonNumberSafety';
+import { parseLosslessJson, stringifyLosslessJson } from '../../../helpers/losslessJson';
 
 export class ShowTestResultsDiffCommand extends Command {
   constructor(private params: IntegrationTestParams) {
@@ -26,7 +30,8 @@ export class ShowTestResultsDiffCommand extends Command {
 
     // Получаем ожидаемое событие.
     const tests = this.params.rule.getIntegrationTests();
-    if (tests.length < this.params.testNumber) {
+    const matches = tests.filter(test => test.getNumber() === this.params.testNumber);
+    if (matches.length !== 1 || matches[0] !== this.params.test) {
       // TODO: внутренняя ошибка
       DialogHelper.showError(
         `Запрашиваемый интеграционный тест №${this.params.testNumber} правила ${ruleName} не найден`
@@ -41,14 +46,27 @@ export class ShowTestResultsDiffCommand extends Command {
       return;
     }
 
-    const testIndex = this.params.testNumber - 1;
-    const currTest = tests[testIndex];
+    const currTest = matches[0];
 
     // Условие теста задает, какое именно событие проверяется, поэтому по нему же отбираем фактические.
-    const testCondition = RegExpHelper.getSingleExpectEvent(currTest.getTestCode());
+    let condition: ReturnType<typeof integrationViewAssertion>;
+    try { condition = integrationViewAssertion(currTest.getTestCode()); }
+    catch (error) {
+      throw new XpException(
+        'Из ожидаемого события тест №' + currTest.getNumber() + ' не удалось получить JSON. Проверьте его корректность и повторите',
+        error
+      );
+    }
+    if (condition.compound) {
+      DialogHelper.showError(vscode.env.language.startsWith('ru')
+        ? 'У теста несколько условий или проверка таблицы. Откройте полный результат вместо сравнения одного события.'
+        : 'This test has multiple assertions or a table assertion. Open the full result to review all conditions.');
+      return;
+    }
+    const testCondition = condition.event;
 
     let expectedEvent = '';
-    if (!TestHelper.isNegativeTest(currTest.getTestCode())) {
+    if (!condition.negative) {
       expectedEvent = testCondition;
       if (!expectedEvent) {
         // TODO: внутренняя ошибка?
@@ -65,14 +83,14 @@ export class ShowTestResultsDiffCommand extends Command {
     let expectedKeys: string[] = [];
     try {
       // Список сработавших правил обогащения не сравниваем, поэтому убираем его из обоих событий.
-      const expectedEventObject = TestHelper.removeKeys(JSON.parse(expectedEvent), [
+      const expectedEventObject = TestHelper.removeKeys(parseLosslessJson(expectedEvent) as Record<string, unknown>, [
         TestHelper.APPLIED_ENRICHMENT_RULES_FIELD
       ]);
-      expectedEvent = JSON.stringify(expectedEventObject);
+      expectedEvent = stringifyLosslessJson(expectedEventObject);
       expectedKeys = Object.keys(expectedEventObject);
     } catch (error) {
       throw new XpException(
-        `Из ожидаемого события тест №${currTest.getNumber} не удалось получить JSON. Проверьте его корректность и повторите`,
+        `Из ожидаемого события тест №${currTest.getNumber()} не удалось получить JSON. Проверьте его корректность и повторите`,
         error
       );
     }
@@ -88,7 +106,7 @@ export class ShowTestResultsDiffCommand extends Command {
 
     // Получаем фактическое событие.
 
-    const actualEventsFilePath = this.getActualEventsFilePath(currTest, ruleName);
+    const actualEventsFilePath = integrationResultFilePath(this.params, ruleName);
 
     if (!actualEventsFilePath) {
       throw new XpException(
@@ -97,7 +115,7 @@ export class ShowTestResultsDiffCommand extends Command {
     }
 
     // Событие может прилетать не одно
-    const actualEventsString = await this.params.config.readTextFile(actualEventsFilePath);
+    const actualEventsString = await readIntegrationOutput(this.params.test.getResultFiles(), actualEventsFilePath, this.params.config);
 
     const actualEvents = TestHelper.extractEventsFromResultString(
       this.params.config,
@@ -106,7 +124,7 @@ export class ShowTestResultsDiffCommand extends Command {
       this.params.testNumber
     );
 
-    if (!actualEvents) {
+    if (!actualEvents?.length) {
       throw new XpException(
         `Фактическое событий интеграционного теста №${this.params.testNumber} правила ${ruleName} пусто`
       );
@@ -127,7 +145,7 @@ export class ShowTestResultsDiffCommand extends Command {
     let formattedActualEvent = '';
     if (actualFilteredEvents.length !== 0) {
       // Исключаем поля, которых нет в ожидаемом, чтобы сравнение было репрезентативным.
-      if (expectedKeys.length !== 0) {
+      if (expectedKeys.length !== 0 && actualFilteredEvents.every(hasLosslessJsonNumbers)) {
         actualFilteredEvents = actualFilteredEvents
           .map((arl) => JSON.parse(arl))
           .sort((a, b) => {
@@ -158,29 +176,15 @@ export class ShowTestResultsDiffCommand extends Command {
       `Фактическое событие сохранено в файле по пути ${actualEventTestFilePath}, ожидаемое - ${expectedEventTestFilePath}`
     );
 
-    VsCodeApiHelper.showDifferencesBetweenTwoFiles(
+    const count = integrationCountLabel(currTest.getOutput?.(), vscode.env.language);
+    const title = vscode.env.language.startsWith('ru')
+      ? 'Фактическое и ожидаемое события теста №' + this.params.testNumber
+      : 'Actual and expected events of test #' + this.params.testNumber;
+    await VsCodeApiHelper.showDifferencesBetweenTwoFiles(
       vscode.Uri.file(actualEventTestFilePath),
       vscode.Uri.file(expectedEventTestFilePath),
-      `Фактическое и ожидаемое события теста №${this.params.testNumber}`
+      count ? title + ' - ' + count : title
     );
     return true;
-  }
-
-  private getActualEventsFilePath(test: IntegrationTest, ruleName: string): string | undefined {
-    const resultFiles = test.getResultFiles();
-    if (resultFiles?.actualEventsFilePath) {
-      return resultFiles.actualEventsFilePath;
-    }
-
-    if (resultFiles?.detailedReportFilePath) {
-      return resultFiles.detailedReportFilePath;
-    }
-
-    return TestHelper.getEnrichedCorrEventFilePath(
-      this.params.config,
-      this.params.tmpDirPath,
-      ruleName,
-      this.params.testNumber
-    );
   }
 }

@@ -1,0 +1,17 @@
+.root { display:flex;flex-direction:column;flex:1 1 0;min-width:0;min-height:0; }
+.actual { flex:1 1 0;min-height:100px; }
+.withoutActual .feedback { flex:1 1 0;min-height:0;max-height:none; }
+.empty { padding:10px 12px;flex:none; p { margin:8px 0;line-height:1.5; } }
+.feedback { flex:0 1 auto;max-height:50%;overflow:auto;padding:10px 12px;border-top:1px solid var(--vscode-editorGroup-border);font-size:12px;
+  header { display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px; }
+  details { margin:8px 0; } summary { cursor:pointer; }
+  p,code,pre { overflow-wrap:anywhere;white-space:pre-wrap;user-select:text; }
+  pre { margin:4px 0;font-family:var(--vscode-editor-font-family,monospace); }
+  ul { padding-left:18px; } li { padding:4px 0; }
+  table { margin:8px 0; }
+  button { color:var(--vscode-button-secondaryForeground);background:var(--vscode-button-secondaryBackground);border:1px solid var(--vscode-button-border,transparent);padding:4px 8px;cursor:pointer; }
+  button:focus-visible, summary:focus-visible, pre:focus-visible { outline:1px solid var(--vscode-focusBorder); outline-offset:2px; }
+  [data-unit-sdk-output] pre { max-height: min(45vh, 36rem); overflow:auto; padding:6px; }
+}
+.error { color:var(--vscode-errorForeground,#f48771); }
+.warning { color:var(--vscode-editorWarning-foreground,#cca700); }

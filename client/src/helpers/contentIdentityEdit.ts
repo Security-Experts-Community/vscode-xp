@@ -59,7 +59,10 @@ export function renameContentSource(text: string, identity: ContentIdentity): st
     throw new Error(message('Некорректное имя агрегации', 'Invalid aggregation name'));
   const match = declarations[0];
   const start = match.index + match[0].lastIndexOf(identity.oldName);
-  const renamed = apply(text, [{ start, end: start + identity.oldName.length, value: identity.newName }]);
+  const nameEnd = start + identity.oldName.length;
+  // Keep the CR header convention without touching line breaks or masked comments.
+  const padding = identity.kind === 'CR' ? /^[ \t]+(?=:)/.exec(text.slice(nameEnd))?.[0] : undefined;
+  const renamed = apply(text, [{ start, end: nameEnd + (padding?.length ?? 0), value: identity.newName }]);
   // An aggregate declaration defines aggregation_name. Its input IDs and
   // other XP literals may deliberately use the same text.
   return identity.kind === 'AR' ? renamed : replaceSelfNameStrings(renamed, identity);

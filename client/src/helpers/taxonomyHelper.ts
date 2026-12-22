@@ -66,7 +66,8 @@ export class TaxonomyHelper {
    */
   public static validateLocalizationCriteria(
     criteria: string,
-    taxonomySignaturesPlain: Record<string, TaxonomyFieldDetails>
+    taxonomySignaturesPlain: Record<string, TaxonomyFieldDetails>,
+    translate?: (key: string, ...args: string[]) => string
   ): string[] {
     const tokens = TaxonomyHelper.tokenizeCriteria(criteria);
     const errors = new Set<string>();
@@ -86,18 +87,18 @@ export class TaxonomyHelper {
 
       const field = token.value;
       if (!Object.prototype.hasOwnProperty.call(taxonomySignaturesPlain, field)) {
-        errors.add(`поле ${field} отсутствует в таксономии`);
+        errors.add(translate?.('View.Dialogs.LocalizationFieldMissing', field) ?? `поле ${field} отсутствует в таксономии`);
         return;
       }
 
       const isNumberField = taxonomySignaturesPlain[field]?.type?.toLowerCase() === 'number';
       for (const literal of TaxonomyHelper.getComparedLiterals(tokens, index)) {
         if (isNumberField && literal.type === 'string') {
-          errors.add(`числовое поле ${field} сравнивается со строкой ${literal.value}`);
+          errors.add(translate?.('View.Dialogs.LocalizationNumberComparedToString', field, literal.value) ?? `числовое поле ${field} сравнивается со строкой ${literal.value}`);
         }
 
         if (!isNumberField && literal.type === 'number') {
-          errors.add(`строковое поле ${field} сравнивается с числом ${literal.value}`);
+          errors.add(translate?.('View.Dialogs.LocalizationStringComparedToNumber', field, literal.value) ?? `строковое поле ${field} сравнивается с числом ${literal.value}`);
         }
       }
     });

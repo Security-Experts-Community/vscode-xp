@@ -6,50 +6,71 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
 	<link rel="stylesheet" href="{{{extensionBaseUri}}}/client/templates/styles/new_rule.css">
 	
-	<script src="{{{ExtensionBaseUri}}}/client/templates/js/jquery-3.6.0.min.js"></script>
 </head>
 	<body>
-		<h3>{{{CreateNewRule}}}</h3>
-		<table>
-			<tr>
-				<td class="labels">{{{NameLabel}}}</td>
-				<td class="userinput">
-					<input id="Name" type="text" pattern="[A-Z][A-Za-z0-9_]+" required autofocus>
-				</td>
-			</tr>
-			<tr>
-				<td class="labels">{{Template}}</td>
-				<td class="userinput">
-					<select id="TemplateType">
+		<h3>{{CreateNewRule}}</h3>
+		<form id="create-rule-form" data-command="{{commandName}}">
+			<div class="form-field">
+				<label for="Name">{{NameLabel}}</label>
+				<div class="userinput">
+					<input id="Name" type="text" pattern="\s*[A-Za-z0-9_]+\s*" required autofocus aria-describedby="name-hint" title="{{NameHint}}">
+					<p id="name-hint" class="field-hint">{{NameHint}}</p>
+				</div>
+			</div>
+			<div class="form-field">
+				<label for="TemplateType">{{Template}}</label>
+				<div class="userinput">
+					<select id="TemplateType" required>
 						{{#templateNames}}
 						<option value="{{.}}">{{.}}</option>
 						{{/templateNames}}
 					</select>
 					<input id="Path" type="hidden" value="{{ruleFullPath}}">
-				</td>
-			</tr>
-		</table>
-
-		<input name="saveOptions" onclick="createCorrelation()" type="submit" value="{{Create}}">
+				</div>
+			</div>
+			<div class="form-actions">
+				<button id="create-button" name="saveOptions" type="submit">{{Create}}</button>
+				<span id="creation-status" role="status" hidden>{{Creating}}</span>
+			</div>
+		</form>
 	</body>
 
 	<script>
 		const vscode = acquireVsCodeApi();
-		
-		function createCorrelation() {
-			
-			const name = document.getElementById("Name").value;
+		const form = document.getElementById('create-rule-form');
+		const createButton = document.getElementById('create-button');
+		const status = document.getElementById('creation-status');
+		let isCreating = false;
+
+		function setCreating(value) {
+			isCreating = value;
+			form.setAttribute('aria-busy', String(value));
+			createButton.disabled = value;
+			document.getElementById('Name').disabled = value;
+			document.getElementById('TemplateType').disabled = value;
+			status.hidden = !value;
+		}
+
+		form.addEventListener('submit', event => {
+			event.preventDefault();
+			if (isCreating || !form.reportValidity()) return;
+			const name = document.getElementById("Name").value.trim();
 			const type = document.getElementById("TemplateType").value;
 			const path = document.getElementById("Path").value;
 			
+			setCreating(true);
 			vscode.postMessage({
-				command: '{{{commandName}}}',
+				command: form.dataset.command,
 				rule: {
 					'Name' : name,
 					'Path' : path,
 					'TemplateType' : type,
 				}
 			});
-		}
+		});
+
+		window.addEventListener('message', event => {
+			if (event.data?.command === 'CreateRule.createFinished') setCreating(false);
+		});
 	</script>
 </html>

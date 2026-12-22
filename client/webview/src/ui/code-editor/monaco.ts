@@ -1,7 +1,10 @@
 import { type Monaco } from '@monaco-editor/react';
 import { editor } from 'monaco-editor';
 
+const initialized = new WeakSet<object>();
 export const initMonaco = (monaco: Monaco) => {
+  if (initialized.has(monaco)) return;
+  initialized.add(monaco);
   // Disable JSON validation (since we're using JSON lines format instead)
   monaco.languages.json.jsonDefaults.setDiagnosticsOptions({
     validate: false
@@ -82,6 +85,7 @@ export const initMonaco = (monaco: Monaco) => {
       ],
       string: [
         [/[^\\"]+/, 'string'],
+        [/\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4})/, 'string.escape'],
         [/\\./, 'string.escape.invalid'],
         [/"/, 'string', '@pop']
       ]
@@ -90,7 +94,9 @@ export const initMonaco = (monaco: Monaco) => {
 };
 
 export const getMonacoThemeByVSCodeThemeKind = (themeKind: string) => {
-  return themeKind == 'vscode-dark' ? 'vs-dark' : 'light';
+  if (themeKind === 'vscode-high-contrast') return 'hc-black';
+  if (themeKind === 'vscode-high-contrast-light') return 'hc-light';
+  return themeKind === 'vscode-dark' ? 'vs-dark' : 'vs';
 };
 
 function getCSSVariable(name: string) {
@@ -101,7 +107,7 @@ export const createMonacoThemeFromCSSVariables = (
   themeKind: string
 ): editor.IStandaloneThemeData => {
   return {
-    base: ['vscode-dark', 'vscode-high-contrast'].includes(themeKind) ? 'vs-dark' : 'vs',
+    base: getMonacoThemeByVSCodeThemeKind(themeKind),
     inherit: true,
     rules: [],
     colors: {

@@ -91,45 +91,41 @@ const actions = {
   },
 
   setFillType(fillType: TableListFillType) {
-    if (fillType == 'Registry') {
-      validation.validateAllDefaultValues();
-    } else {
-      validation.resetDefaultValuesErrors();
-    }
-    if (state.data.fillType != 'CorrelationRule' && state.data.fillType != 'EnrichmentRule') {
-      validation.resetTTLValues();
-    }
-    if (fillType != 'CorrelationRule' && fillType != 'EnrichmentRule') {
-      validation.resetTTLValues();
-      validation.resetTTLErrors();
+    if (fillType === state.data.fillType) return;
+    if (fillType === 'CorrelationRule' || fillType === 'EnrichmentRule') {
+      state.data.ttl = state.data.ttl ?? 86400;
+      state.data.maxSize = state.data.maxSize ?? 100000;
+      state.data.typicalSize = state.data.typicalSize ?? 80000;
     }
     state.data.fillType = fillType;
+    validation.validateAll();
   },
 
   setTypicalSize(typicalSize: number) {
     state.data.typicalSize = typicalSize;
-    validation.validateTypicalSize(typicalSize);
+    validation.validateAll();
   },
 
   setMaxSize(maxSize: number) {
     state.data.maxSize = maxSize;
-    validation.validateMaxSize(maxSize);
+    validation.validateAll();
   },
 
   toggleTTLUse(isTTLUsed: boolean) {
-    actions.setTTL(0, 0, 0);
+    actions.setTTL(0, isTTLUsed ? 1 : 0, 0, 0);
     if (!isTTLUsed) {
       validation.resetTTLErrors();
     }
   },
 
-  setTTL(days: number, hours: number, minutes: number) {
+  setTTL(days: number, hours: number, minutes: number, seconds = (state.data.ttl || 0) % SECONDS_IN_MINUTE) {
     validation.validateTTLDays(days);
     validation.validateTTLHours(hours);
     validation.validateTTLMinutes(minutes);
-    const { ttlDays, ttlHours, ttlMinutes } = state.errors.general;
-    if (!ttlDays && !ttlHours && !ttlMinutes) {
-      const ttl = days * SECONDS_IN_DAY + hours * SECONDS_IN_HOUR + minutes * SECONDS_IN_MINUTE;
+    validation.validateTTLSeconds(seconds);
+    const { ttlDays, ttlHours, ttlMinutes, ttlSeconds } = state.errors.general;
+    if (!ttlDays && !ttlHours && !ttlMinutes && !ttlSeconds) {
+      const ttl = days * SECONDS_IN_DAY + hours * SECONDS_IN_HOUR + minutes * SECONDS_IN_MINUTE + seconds;
       state.data.ttl = ttl;
       validation.validateTTL(ttl);
     }
@@ -139,7 +135,7 @@ const actions = {
     const days = Math.floor((ttl || 0) / SECONDS_IN_DAY);
     const hours = Math.floor(((ttl || 0) % SECONDS_IN_DAY) / SECONDS_IN_HOUR);
     const minutes = Math.floor(((ttl || 0) % SECONDS_IN_HOUR) / SECONDS_IN_MINUTE);
-    return [days, hours, minutes];
+    return [days, hours, minutes, (ttl || 0) % SECONDS_IN_MINUTE];
   },
 
   setTTLDays(days: number) {
@@ -157,7 +153,11 @@ const actions = {
   addColumn() {
     const column = generateColumn();
     state.data.columns.push(column);
+    for (const key of ['PT', 'LOC'] as const) {
+      state.data.defaults[key].forEach(record => { record.values[column.id] = getDefaultValueByType(column.data.type); });
+    }
     validation.validateColumnName(column.id, column.name);
+    validation.validateColumnNameDuplicates();
   },
 
   updateColumn(columnId: string, columnName: string, columnData?: Partial<TableColumnData>) {
@@ -176,7 +176,7 @@ const actions = {
     }
     validation.validatePrimaryKeysCount();
     // If a column has primary key, it should also be indexed and non-nullable
-    if (column.data.primaryKey) {
+    if (column.data.primaryKey && state.data.columns.filter(c => c.data.primaryKey).length === 1) {
       column.data.index = true;
       column.data.nullable = false;
     }
@@ -187,6 +187,9 @@ const actions = {
 
   deleteColumn(columnId: string) {
     state.data.columns = state.data.columns.filter(({ id }) => id != columnId);
+    for (const key of ['PT', 'LOC'] as const) {
+      state.data.defaults[key].forEach(record => { delete record.values[columnId]; });
+    }
     validation.resetColumnErrors(columnId);
     validation.validateColumnNameDuplicates();
     validation.validatePrimaryKeysCount();
@@ -198,6 +201,7 @@ const actions = {
   moveColumn(fromId: string, toId: string) {
     const fromIndex = state.data.columns.findIndex(({ id }) => id == fromId);
     const toIndex = state.data.columns.findIndex(({ id }) => id == toId);
+    if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex) return;
     state.data.columns.splice(toIndex, 0, ...state.data.columns.splice(fromIndex, 1));
   },
 
@@ -206,21 +210,26 @@ const actions = {
   addDefaultValue(key: DefaultsKey) {
     const record = generateDefaultsRecord();
     state.data.defaults[key].set(record.id, record);
+    validation.validateDefaultOrigins();
     validation.validateDefaultValueDuplicates(key);
   },
 
-  updateDefaultValue(key: DefaultsKey, recordId: string, columnName: string, value: string) {
-    state.data.defaults[key].get(recordId)!.values[columnName] = value;
-    validation.validateDefaultValue(key, recordId, columnName, value);
-    validation.validateDefaultValueDuplicates(key);
+  updateDefaultValue(key: DefaultsKey, recordId: string, columnId: string, value: string | null) {
+    const record = state.data.defaults[key].get(recordId);
+    const column = actions.getColumnById(columnId);
+    if (!record || !column) return;
+    record.values[columnId] = value;
+    validation.validateDefaultValue(key, recordId, columnId, value);
+    if (column.data.primaryKey) validation.validateDefaultValueDuplicates(key);
   },
 
   deleteDefaultValue(key: DefaultsKey, recordId: string) {
     state.data.defaults[key].delete(recordId);
+    validation.validateDefaultOrigins();
     // Remove errors in that row
     delete state.errors.defaults[key][`duplicated/${recordId}`];
     state.data.columns.forEach((column) => {
-      delete state.errors.defaults[key][`${recordId}/${column.name}`];
+      delete state.errors.defaults[key][`${recordId}/${column.id}`];
     });
     validation.validateDefaultValueDuplicates(key);
   },
@@ -253,7 +262,7 @@ const actions = {
   },
 
   setData(data: TableListDto) {
-    Object.assign(state.data, preprocessData(data));
+    state.data = preprocessData(data);
     validation.validateAll();
   },
 
@@ -276,9 +285,9 @@ const generateColumn = (): TableColumn => ({
 
 const generateDefaultsRecord = (): TableDefaultsRecord => ({
   id: window.crypto.randomUUID(),
-  values: state.data.columns.reduce<Record<string, string>>(
-    (record, { name: columnName, data: { type: columnType } }) => {
-      record[columnName] = getDefaultValueByType(columnType);
+  values: state.data.columns.reduce<Record<string, string | null>>(
+    (record, { id, data: { type: columnType } }) => {
+      record[id] = getDefaultValueByType(columnType);
       return record;
     },
     {}
@@ -291,6 +300,7 @@ const getDefaultValueByType = (columnType: TableListColumnType) => {
       return DEFAULT_STRING_VALUE;
     case 'Number':
       return DEFAULT_NUMBER_VALUE;
+    case 'Datetime':
     case 'DateTime':
       return DEFAULT_DATE_VALUE;
     case 'Regex':

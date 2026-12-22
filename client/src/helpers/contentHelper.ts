@@ -16,9 +16,38 @@ import { Macros } from '../models/content/macros';
 import { Aggregation } from '../models/content/aggregation';
 import { Log } from '../extension';
 import { FileSystemException } from '../models/fileSystemException';
-import { StringHelper } from './stringHelper';
+import { readDeclaredContentName, renameContentSource } from './contentIdentityEdit';
+import { renameNormalizationIdentifier } from './normalizationRename';
+import { XPObjectType } from '../models/content/xpObjectType';
+import { createOutputRuntime } from '../models/runtime/configurationRuntime';
+import { OwnedRuntimeLease, pinOwnedRuntimePaths } from '../models/runtime/ownedRuntime';
 
 export class ContentHelper {
+  private static readonly templateScratch = new WeakMap<RuleBaseItem, OwnedRuntimeLease>();
+  private static async withTemplateScratch<T extends RuleBaseItem>(config: Configuration, templateName: string,
+    templatesPath: string, build: (directory: string) => Promise<T>): Promise<T> {
+    const lease = await createOutputRuntime(config, 'template', { prefix: 'tpl-' });
+    try {
+      await this.copyContentTemplateToTmpDirectory(templateName, templatesPath, lease.directory);
+      const rule = await build(lease.directory);
+      this.templateScratch.set(rule, lease);
+      pinOwnedRuntimePaths(rule, [lease.directory]);
+      await lease.release();
+      return rule;
+    } catch (error) {
+      await lease.release(true).catch(cleanup => Log.warn('Template scratch cleanup failed', cleanup));
+      throw error;
+    }
+  }
+
+  /** The caller releases after save (also on failure); the returned model remains usable until then. */
+  public static async releaseTemplateScratch(rule?: RuleBaseItem): Promise<void> {
+    const lease = rule && this.templateScratch.get(rule);
+    if (!lease) return;
+    this.templateScratch.delete(rule);
+    pinOwnedRuntimePaths(rule, []);
+    await lease.release(true);
+  }
   /**
    * Проверяет локализуемое ли правило
    * @param rule правило
@@ -144,10 +173,6 @@ export class ContentHelper {
     return getFileList(startPath);
   }
 
-  /**
-   * Заменяет имя правила, только если оно стоит целым словом: рядом нет букв, цифр и '_'.
-   * Так при переименовании Logon не изменится значение Logon_Type.
-   */
   public static replaceAllRuleNamesWithinString(
     oldRuleName: string,
     newRuleName: string,
@@ -156,44 +181,12 @@ export class ContentHelper {
     if (!ruleCode) {
       return '';
     }
-    const oldNameRegExp = new RegExp(
-      `(?<![A-Za-z0-9_])${StringHelper.escapeRegExp(oldRuleName)}(?![A-Za-z0-9_])`,
-      'g'
-    );
-    return ruleCode.replace(oldNameRegExp, () => newRuleName);
+    const escaped = oldRuleName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return ruleCode.replace(new RegExp(`(?<![A-Za-z0-9_])${escaped}(?![A-Za-z0-9_])`, 'g'), () => newRuleName);
   }
 
-  /**
-   * Заменяет имя правила в идентификаторе, который строится из имени правила с префиксом и суффиксом
-   * через '_': LocalizationId (corrname_Rule_1) или id нормализации (PT_Rule). Здесь '_' считается разделителем.
-   */
-  public static replaceRuleNameWithinIdentifier(
-    oldRuleName: string,
-    newRuleName: string,
-    identifier: string
-  ): string {
-    if (!identifier) {
-      return '';
-    }
-    const oldNameRegExp = new RegExp(
-      `(?<![A-Za-z0-9])${StringHelper.escapeRegExp(oldRuleName)}(?![A-Za-z0-9])`,
-      'g'
-    );
-    return identifier.replace(oldNameRegExp, () => newRuleName);
-  }
-
-  /**
-   * Заменяет строковые литералы "oldRuleName" в коде правила, например id = "Rule" или вайтлистинг.
-   */
-  public static replaceRuleNameLiteralsWithinCode(
-    oldRuleName: string,
-    newRuleName: string,
-    ruleCode: string
-  ): string {
-    if (!ruleCode) {
-      return '';
-    }
-    return ruleCode.split(`"${oldRuleName}"`).join(`"${newRuleName}"`);
+  public static replaceRuleNameWithinIdentifier(oldName: string, newName: string, value: string): string {
+    return renameNormalizationIdentifier(value || '', oldName, newName);
   }
 
   public static getTemplateNames(config: Configuration, contentDirectory: string): string[] {
@@ -239,21 +232,21 @@ export class ContentHelper {
       this.CONTENT_TEMPLATES_DIRECTORY_NAME,
       this.CORRELATIONS_DIRECTORY_NAME
     );
-    const tmpDirPath = config.getRandTmpSubDirectoryPath();
-    await this.copyContentTemplateToTmpDirectory(templateName, templatesPath, tmpDirPath);
+    return this.withTemplateScratch(config, templateName, templatesPath, async (tmpDirPath) => {
+      // Копируем во временную директорию и переименовываем.
+      const templateCorrTmpDirPath = path.join(tmpDirPath, templateName);
+      const ruleFromTemplate = await Correlation.parseFromDirectory(templateCorrTmpDirPath);
+      await ruleFromTemplate.rename(ruleName);
+      this.addCreationAuthor(ruleFromTemplate, config);
 
-    // Копируем во временную директорию и переименовываем.
-    const templateCorrTmpDirPath = path.join(tmpDirPath, templateName);
-    const ruleFromTemplate = await Correlation.parseFromDirectory(templateCorrTmpDirPath);
-    await ruleFromTemplate.rename(ruleName);
+      // Задаем ObjectID только при создании корреляции.
+      const objectId = ruleFromTemplate.generateObjectId();
+      if (objectId) {
+        ruleFromTemplate.getMetaInfo().setObjectId(objectId);
+      }
 
-    // Задаем ObjectID только при создании корреляции.
-    const objectId = ruleFromTemplate.generateObjectId();
-    if (objectId) {
-      ruleFromTemplate.getMetaInfo().setObjectId(objectId);
-    }
-
-    return ruleFromTemplate;
+      return ruleFromTemplate;
+    });
   }
 
   public static async createEnrichmentFromTemplate(
@@ -266,21 +259,21 @@ export class ContentHelper {
       this.CONTENT_TEMPLATES_DIRECTORY_NAME,
       this.ENRICHMENTS_DIRECTORY_NAME
     );
-    const tmpDirPath = config.getRandTmpSubDirectoryPath();
-    await this.copyContentTemplateToTmpDirectory(templateName, templatesPath, tmpDirPath);
+    return this.withTemplateScratch(config, templateName, templatesPath, async (tmpDirPath) => {
+      // Копируем во временную директорию и переименовываем.
+      const templateEnrTmpDirPath = path.join(tmpDirPath, templateName);
+      const ruleFromTemplate = await Enrichment.parseFromDirectory(templateEnrTmpDirPath);
+      await ruleFromTemplate.rename(ruleName);
+      this.addCreationAuthor(ruleFromTemplate, config);
 
-    // Копируем во временную директорию и переименовываем.
-    const templateEnrTmpDirPath = path.join(tmpDirPath, templateName);
-    const ruleFromTemplate = await Enrichment.parseFromDirectory(templateEnrTmpDirPath);
-    await ruleFromTemplate.rename(ruleName);
+      // Задаем ObjectID только при создании обогащения.
+      const objectId = ruleFromTemplate.generateObjectId();
+      if (objectId) {
+        ruleFromTemplate.getMetaInfo().setObjectId(objectId);
+      }
 
-    // Задаем ObjectID только при создании обогащения.
-    const objectId = ruleFromTemplate.generateObjectId();
-    if (objectId) {
-      ruleFromTemplate.getMetaInfo().setObjectId(objectId);
-    }
-
-    return ruleFromTemplate;
+      return ruleFromTemplate;
+    });
   }
 
   public static async createNormalizationFromTemplate(
@@ -293,21 +286,21 @@ export class ContentHelper {
       this.CONTENT_TEMPLATES_DIRECTORY_NAME,
       this.NORMALIZATIONS_DIRECTORY_NAME
     );
-    const tmpDirPath = config.getRandTmpSubDirectoryPath();
-    await this.copyContentTemplateToTmpDirectory(templateName, templatesPath, tmpDirPath);
+    return this.withTemplateScratch(config, templateName, templatesPath, async (tmpDirPath) => {
+      // Копируем во временную директорию и переименовываем.
+      const templateNormTmpDirPath = path.join(tmpDirPath, templateName);
+      const ruleFromTemplate = await Normalization.parseFromDirectory(templateNormTmpDirPath);
+      await ruleFromTemplate.rename(ruleName);
+      this.addCreationAuthor(ruleFromTemplate, config);
 
-    // Копируем во временную директорию и переименовываем.
-    const templateNormTmpDirPath = path.join(tmpDirPath, templateName);
-    const ruleFromTemplate = await Normalization.parseFromDirectory(templateNormTmpDirPath);
-    await ruleFromTemplate.rename(ruleName);
+      // Задаем ObjectID только при создании нормализации.
+      const objectId = ruleFromTemplate.generateObjectId();
+      if (objectId) {
+        ruleFromTemplate.getMetaInfo().setObjectId(objectId);
+      }
 
-    // Задаем ObjectID только при создании нормализации.
-    const objectId = ruleFromTemplate.generateObjectId();
-    if (objectId) {
-      ruleFromTemplate.getMetaInfo().setObjectId(objectId);
-    }
-
-    return ruleFromTemplate;
+      return ruleFromTemplate;
+    });
   }
 
   public static async createAggregationFromTemplate(
@@ -320,21 +313,31 @@ export class ContentHelper {
       this.CONTENT_TEMPLATES_DIRECTORY_NAME,
       this.AGGREGATIONS_DIRECTORY_NAME
     );
-    const tmpDirPath = config.getRandTmpSubDirectoryPath();
-    await this.copyContentTemplateToTmpDirectory(templateName, templatesPath, tmpDirPath);
+    return this.withTemplateScratch(config, templateName, templatesPath, async (tmpDirPath) => {
+      // Копируем во временную директорию и переименовываем.
+      const templateNormTmpDirPath = path.join(tmpDirPath, templateName);
+      const ruleFromTemplate = await Aggregation.parseFromDirectory(templateNormTmpDirPath);
+      await ruleFromTemplate.rename(ruleName);
+      this.addCreationAuthor(ruleFromTemplate, config);
 
-    // Копируем во временную директорию и переименовываем.
-    const templateNormTmpDirPath = path.join(tmpDirPath, templateName);
-    const ruleFromTemplate = await Aggregation.parseFromDirectory(templateNormTmpDirPath);
-    await ruleFromTemplate.rename(ruleName);
+      // Задаем ObjectID только при создании нормализации.
+      const objectId = ruleFromTemplate.generateObjectId();
+      if (objectId) {
+        ruleFromTemplate.getMetaInfo().setObjectId(objectId);
+      }
 
-    // Задаем ObjectID только при создании нормализации.
-    const objectId = ruleFromTemplate.generateObjectId();
-    if (objectId) {
-      ruleFromTemplate.getMetaInfo().setObjectId(objectId);
-    }
+      return ruleFromTemplate;
+    });
+  }
 
-    return ruleFromTemplate;
+  public static addCreationAuthor(rule: RuleBaseItem, config: Configuration): void {
+    // Only expert-content profiles own an Authors field. Creating a normalization
+    // or aggregation must not inject correlation metadata that its editor cannot edit.
+    if (![XPObjectType.Correlation, XPObjectType.Enrichment].includes(rule.getObjectType() as XPObjectType)) return;
+    const author = config.getWorkspaceConfiguration().author?.trim();
+    const metaInfo = rule.getMetaInfo();
+    const holders = metaInfo.getKnowledgeHolders() || [];
+    if (author && !holders.includes(author)) metaInfo.setKnowledgeHolders([...holders, author]);
   }
 
   public static async copyContentTemplateToTmpDirectory(
@@ -363,40 +366,14 @@ export class ContentHelper {
       return '';
     }
 
-    // Только объявление в начале строки, чтобы не задеть комментарии вида "# rule note: ...".
-    const parseRuleNameReg = /^(\s*)rule\s+(\S+?)\s*:/m;
-    const ruleNameParseResult = parseRuleNameReg.exec(ruleCode);
-
-    // Если правило пустое, тогда нечего переименовывать.
-    if (!ruleNameParseResult) {
-      return ruleCode;
-    }
-
-    const ruleName = ruleNameParseResult[2];
-    // Заменяем во всяких вайтлистингах.
-    ruleCode = ContentHelper.replaceRuleNameLiteralsWithinCode(ruleName, newRuleName, ruleCode);
-    ruleCode = ruleCode.replace(parseRuleNameReg, (_, indent) => `${indent}rule ${newRuleName}:`);
-    return ruleCode;
+    const oldName = readDeclaredContentName(ruleCode, 'CR');
+    return oldName ? renameContentSource(ruleCode, {kind: 'CR', oldName, newName: newRuleName}) : ruleCode;
   }
 
   public static replaceAllEnrichmentNameWithinCode(newRuleName: string, ruleCode: string): string {
-    // Только объявление в начале строки, чтобы не задеть комментарии вида "# enrichment for ...".
-    const parseRuleNameReg = /^(\s*)enrichment\s+(\S+)/m;
-    const ruleNameParseResult = parseRuleNameReg.exec(ruleCode);
-
-    // Если правило пустое, тогда нечего переименовывать.
-    if (!ruleNameParseResult) {
-      return ruleCode;
-    }
-
-    const ruleName = ruleNameParseResult[2];
-    // Заменяем во всяких вайтлистингах.
-    ruleCode = ContentHelper.replaceRuleNameLiteralsWithinCode(ruleName, newRuleName, ruleCode);
-    ruleCode = ruleCode.replace(
-      parseRuleNameReg,
-      (_, indent) => `${indent}enrichment ${newRuleName}`
-    );
-    return ruleCode;
+    if (!ruleCode) return '';
+    const oldName = readDeclaredContentName(ruleCode, 'ER');
+    return oldName ? renameContentSource(ruleCode, {kind: 'ER', oldName, newName: newRuleName}) : ruleCode;
   }
 
   public static CORRELATIONS_DIRECTORY_NAME = 'correlation_rules';
@@ -405,4 +382,19 @@ export class ContentHelper {
   public static AGGREGATIONS_DIRECTORY_NAME = 'aggregation_rules';
 
   public static CONTENT_TEMPLATES_DIRECTORY_NAME = 'content_templates';
+
+
+  /**
+   * Заменяет строковые литералы "oldRuleName" в коде правила, например id = "Rule" или вайтлистинг.
+   */
+  public static replaceRuleNameLiteralsWithinCode(
+    oldRuleName: string,
+    newRuleName: string,
+    ruleCode: string
+  ): string {
+    if (!ruleCode) {
+      return '';
+    }
+    return ruleCode.split(`"${oldRuleName}"`).join(`"${newRuleName}"`);
+  }
 }

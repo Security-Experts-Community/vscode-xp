@@ -1,15 +1,17 @@
 import * as vscode from 'vscode';
 
 import { Configuration } from '../models/configuration';
-import { XpException } from '../models/xpException';
 import { ExceptionHelper } from '../helpers/exceptionHelper';
 import { LogErrorCommand } from './webViewCommands';
+import { ContentEditorSelection } from './contentEditorSelection';
+import { showWebviewLoading } from './webviewLoading';
 
 export interface WebViewDescriptor {
   viewId: string;
   config: Configuration;
   templatePath?: string;
   webViewOptions: vscode.WebviewPanelOptions | vscode.WebviewOptions;
+  sourceFile?: () => string | undefined;
 }
 
 export class WebViewMessage {
@@ -19,13 +21,14 @@ export class WebViewMessage {
 }
 
 export abstract class BaseWebViewController {
+  private opening?: Promise<void>;
   constructor(protected descriptor: WebViewDescriptor) {}
 
   protected async showView(): Promise<void> {
-    // Если открыта еще одна локализация, то закрываем ее перед открытием новой.
+    // Повторное открытие возвращает к существующей панели, сохраняя ввод.
     if (this.webView) {
-      this.webView.dispose();
-      this.webView = undefined;
+      this.webView.reveal();
+      return;
     }
 
     try {
@@ -36,15 +39,19 @@ export abstract class BaseWebViewController {
         vscode.ViewColumn.One,
         this.descriptor.webViewOptions
       );
+      showWebviewLoading(this.webView);
 
       this.webView.webview.onDidReceiveMessage(this.receiveMessageFromWebViewDefault, this);
+      if (this.descriptor.sourceFile) ContentEditorSelection.bind(this.webView, this.descriptor.sourceFile);
 
       this.webView.onDidDispose((e: void) => {
         this.onDispose(e);
         this.webView = undefined;
       });
 
-      this.webView.webview.html = await this.renderHtml();
+      const panel = this.webView;
+      const html = await this.renderHtml();
+      if (this.webView === panel) panel.webview.html = html;
     } catch (error) {
       ExceptionHelper.show(error, `Не удалось открыть ${this.getTitle()}`);
     }
@@ -53,7 +60,8 @@ export abstract class BaseWebViewController {
   protected abstract onDispose(e: void): void;
 
   public reveal(): void {
-    this.webView.reveal();
+    if (this.webView) this.webView.reveal();
+    else void this.opening?.then(() => this.webView?.reveal());
   }
 
   /**
@@ -73,12 +81,13 @@ export abstract class BaseWebViewController {
   protected abstract preRender(): Promise<boolean>;
 
   public async show(): Promise<void> {
-    const result = await this.preRender();
-    if (!result) {
-      return;
-    }
-    await this.showView();
-    return;
+    if (this.webView) { this.webView.reveal(); return; }
+    if (this.opening) return this.opening;
+    this.opening = (async () => {
+      if (await this.preRender()) await this.showView();
+    })();
+    try { await this.opening; }
+    finally { this.opening = undefined; }
   }
 
   protected abstract getTitle(): string;
@@ -93,16 +102,14 @@ export abstract class BaseWebViewController {
         break;
       }
       default: {
-        this.receiveMessageFromWebView(message);
+        await this.receiveMessageFromWebView(message);
       }
     }
   }
 
   public postMessage(message: any): Thenable<boolean> {
     if (!this.webView) {
-      throw new XpException(
-        'Невозможно отобразить данные в окне, так как оно закрыто. Откройте его заново и повторите операцию'
-      );
+      return Promise.resolve(false);
     }
 
     return this.webView.webview.postMessage(message);

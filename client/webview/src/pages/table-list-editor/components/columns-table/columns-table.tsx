@@ -12,9 +12,8 @@ import ColumnsTableRow from './columns-table-row';
 import styles from './columns-table.module.scss';
 
 function ColumnsTable() {
-  const {
-    data: { columns }
-  } = useEditor();
+  const { data } = useEditor();
+  const { columns } = data;
   const translations = useTranslations();
   const scrollableRef = useRef<HTMLDivElement>(null);
   const { addColumn, moveColumn } = useActions();

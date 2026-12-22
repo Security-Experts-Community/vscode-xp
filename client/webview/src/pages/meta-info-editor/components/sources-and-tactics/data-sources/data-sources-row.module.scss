@@ -11,6 +11,7 @@
 }
 
 .events {
+  min-width: 0;
   flex-grow: 1;
   display: flex;
   align-items: center;
@@ -34,4 +35,16 @@
 
 .deleteButton {
   opacity: 0.75;
+}
+
+@media (max-width: 640px) {
+  .root {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 6px;
+  }
+
+  .select { grid-column: 1; width: 100%; }
+  .events { grid-column: 1 / -1; grid-row: 2; padding: 0; }
+  .rowActions { grid-column: 2; grid-row: 1; }
 }

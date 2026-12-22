@@ -4,6 +4,7 @@ import ActionButton from '~/ui/action-button/action-button';
 import Textfield from '~/ui/textfield/textfield';
 import Tooltip from '~/ui/tooltip/tooltip';
 import { state } from '../../../store';
+import { parseEventIdInput } from '../../../event-id-input';
 import styles from './event-input.module.scss';
 
 interface EventInputProps {
@@ -17,10 +18,11 @@ function EventInput({ dataSourceIndex, setIsEditing }: EventInputProps) {
   const [errorMessage, setErrorMessage] = useState('');
 
   const handleEventAdd = () => {
-    if (errorMessage) {
+    const eventIds = parseEventIdInput(inputValue, state.data.dataSources[dataSourceIndex].EventID);
+    if (!eventIds.length) {
       return;
     }
-    state.data.dataSources[dataSourceIndex].EventID.push(inputValue);
+    state.data.dataSources[dataSourceIndex].EventID.push(...eventIds);
     setInputValue('');
     setErrorMessage('');
     setIsEditing(false);
@@ -28,17 +30,13 @@ function EventInput({ dataSourceIndex, setIsEditing }: EventInputProps) {
 
   const handleEventInput = (eventName: string) => {
     setInputValue(eventName);
-    if (!eventName) {
+    if (!eventName.split(',').some(id => id.trim())) {
       setErrorMessage(translations.EmptyEventValue);
       return;
     }
-    if (eventName) {
-      const isEventNameDuplicated =
-        state.data.dataSources[dataSourceIndex].EventID.includes(eventName);
-      if (isEventNameDuplicated) {
-        setErrorMessage(translations.DuplicatedEventValue);
-        return;
-      }
+    if (!parseEventIdInput(eventName, state.data.dataSources[dataSourceIndex].EventID).length) {
+      setErrorMessage(translations.DuplicatedEventValue);
+      return;
     }
     setErrorMessage('');
   };
@@ -57,6 +55,7 @@ function EventInput({ dataSourceIndex, setIsEditing }: EventInputProps) {
       <Tooltip title={errorMessage} variant="error" position="bottom">
         <Textfield
           autoFocus
+          placeholder="4624, 4625, 4634"
           className={styles.textfield}
           value={inputValue}
           isInvalid={!!errorMessage}
@@ -65,11 +64,13 @@ function EventInput({ dataSourceIndex, setIsEditing }: EventInputProps) {
           onBlur={handleSelectBlur}
         />
       </Tooltip>
-      <Tooltip title={translations.Save} position="top">
+      <Tooltip title={translations.AddEvent} position="top">
         <ActionButton
           className={styles.addIcon}
           iconId="check"
-          isDisabled={!!errorMessage}
+          title={translations.AddEvent}
+          aria-label={translations.AddEvent}
+          isDisabled={!!errorMessage || !inputValue.trim()}
           onClick={handleEventAdd}
         />
       </Tooltip>

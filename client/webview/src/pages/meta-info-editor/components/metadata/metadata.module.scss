@@ -2,22 +2,46 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  column-gap: 8px;
+  align-items: flex-start;
+  gap: 6px 12px;
   color: var(--vscode-foreground);
 }
 
 .item {
-  text-align: right;
+  display: grid;
+  grid-template-columns: auto minmax(0, max-content);
+  align-items: center;
+  gap: 4px;
   font-size: 12px;
-  opacity: 0.9;
+  min-width: 0;
 
-  span {
-    display: inline-block;
-    padding: 1px 2px;
+  label, > span:first-child {
+    color: var(--vscode-descriptionForeground);
     white-space: nowrap;
   }
 
-  span:first-child {
-    opacity: 0.75;
-  }
+  code { overflow-wrap: anywhere; }
+}
+
+.date {
+  width: 100px;
+  min-width: 0;
+  height: 26px;
+  padding: 2px 6px;
+  font: inherit;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 2px;
+
+  &::placeholder { color: var(--vscode-input-foreground); opacity: 1; }
+  &:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+  &[aria-invalid='true'] { border-color: var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground)); }
+}
+
+.error {
+  grid-column: 1 / -1;
+  max-width: 16rem;
+  color: var(--vscode-errorForeground);
+  overflow-wrap: anywhere;
 }

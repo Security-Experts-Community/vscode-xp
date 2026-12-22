@@ -1,20 +1,27 @@
-import * as fs from 'fs';
+import { checkTableDraft, encodeTableKeys, saveTableForm } from '../../../helpers/tableForm';
+import * as path from 'path';
+import { Configuration } from '../../../models/configuration';
 
 import { FileSystemHelper } from '../../../helpers/fileSystemHelper';
 import { TableHelper } from '../../../helpers/tableHelper';
 import { YamlHelper } from '../../../helpers/yamlHelper';
 import { XpException } from '../../../models/xpException';
 import {
-  TableFieldView,
+  getUnsupportedTableEditorReason,
   TableListCommand,
   TableListMessage,
   TableView
 } from './tableListCommandBase';
 import { DialogHelper } from '../../../helpers/dialogHelper';
 import { TableListsEditorViewProvider } from '../tableListsEditorViewProvider';
-import { Table, TableListType } from '../../../models/content/table';
+import { Table } from '../../../models/content/table';
 import { ContentTreeProvider } from '../../contentTree/contentTreeProvider';
 import { JsHelper } from '../../../helpers/jsHelper';
+import {
+  saveTableDirectory,
+  sourceDigest,
+  validateTableDirectoryName
+} from '../../../helpers/tableDirectoryTransaction';
 
 export class SaveTableListCommand implements TableListCommand {
   public processMessage(message: TableListMessage): void {
@@ -30,10 +37,13 @@ export class SaveTableListCommand implements TableListCommand {
 
     const jsonTableView = message.payload;
     const tableObject = jsonTableView;
+    const unsupported = getUnsupportedTableEditorReason(tableObject);
+    if (unsupported) throw new XpException(`${unsupported}. Правьте ТС в текстовом редакторе; сохранение формы отключено`);
 
     if (!tableObject.name) {
       throw new XpException(`Не задано имя табличного списка. Задайте его и повторите`);
     }
+    validateTableDirectoryName(tableObject.name);
 
     if (!tableObject.metainfo.ruDescription && !tableObject.metainfo.enDescription) {
       throw new XpException(
@@ -41,19 +51,27 @@ export class SaveTableListCommand implements TableListCommand {
       );
     }
 
-    if (
-      tableObject.typicalSize &&
-      tableObject.maxSize &&
-      tableObject.typicalSize >= tableObject.maxSize
-    ) {
+    if (['CorrelationRule', 'EnrichmentRule'].includes(tableObject.fillType) &&
+        (!Number.isInteger(tableObject.typicalSize) || !Number.isInteger(tableObject.maxSize) ||
+         tableObject.typicalSize < 0 || tableObject.maxSize < 1 ||
+         tableObject.typicalSize >= tableObject.maxSize || !Number.isInteger(tableObject.ttl) || tableObject.ttl < 0)) {
       throw new XpException(
         `Не может типичный размер табличного списка быть больше или равен максимальному. Исправьте данные параметры и повторите`
       );
     }
+    if (tableObject.fillType === 'Registry' && tableObject.defaults?.PT?.length && tableObject.defaults?.LOC?.length) {
+      throw new XpException('SDK допускает defaults только одного происхождения: PT или LOC. Данные не изменены.');
+    }
 
     // Проверяем уникальность полей
+    if (!Array.isArray(tableObject.fields)) throw new XpException("Не заданы поля табличного списка");
     const columnNames = tableObject.fields.map((f) => TableHelper.getFieldName(f));
-
+    if (!columnNames.length || columnNames.some(name => !/^[a-z][a-z0-9_.]{0,31}$/i.test(name))) {
+      throw new XpException('Задайте корректные имена всех колонок табличного списка');
+    }
+    if (!tableObject.fields.some(field => field[TableHelper.getFieldName(field)].primaryKey)) {
+      throw new XpException('Табличному списку нужен хотя бы один первичный ключ');
+    }
     const duplicateColumnName = JsHelper.findDuplicates(columnNames);
     if (duplicateColumnName) {
       throw new XpException(
@@ -61,205 +79,71 @@ export class SaveTableListCommand implements TableListCommand {
       );
     }
 
+    const problem = checkTableDraft(tableObject);
+    if (problem) throw new XpException(problem);
     this._message = message;
   }
 
   async execute(webView: TableListsEditorViewProvider): Promise<boolean> {
-    // Либо редактируем существующий табличный список, либо создаем новый.
-    // const tableObject = JSON.parse(this._message.data) as TableView;
     const tableObject = this._message.payload;
-
     if (!tableObject?.fillType) {
       throw new XpException('Не задан тип табличного списка. Выберете тип из списка и повторите');
     }
 
-    if (webView.getTable()) {
-      // Редактируем существующий
-      this._newTable = webView.getTable();
-
-      // Имя табличного списка изменилось
-      const newTableName = tableObject.name;
-      if (this._newTable.getName() !== newTableName) {
-        const prevTableDirPath = this._newTable.getDirectoryPath();
-        if (fs.existsSync(prevTableDirPath)) {
-          await fs.promises.rmdir(prevTableDirPath, { recursive: true });
-        }
-
-        this._newTable.setName(newTableName);
-        this._newTable.getMetaInfo().setName(newTableName);
+    const original = webView.getTable();
+    const expectedSourceDigest = original ? await sourceDigest(original.getDirectoryPath()) : undefined;
+    const declared = original ? YamlHelper.parse(await FileSystemHelper.readContentFile(original.getFilePath())).name : undefined;
+    // A folder may have a legacy spelling. A new form name is the only rename signal.
+    const rename = !!original && declared !== tableObject.name;
+    const targetName = original && !rename ? original.getName() : tableObject.name;
+    const parentDirectory = original
+      ? original.getParentPath()
+      : webView.getParentItem().getDirectoryPath();
+    const transaction = await saveTableDirectory({
+      parentDirectory,
+      originalName: original?.getName(),
+      expectedSourceDigest,
+      newName: targetName,
+      assertCanReplace: (directory) => FileSystemHelper.assertNoDirtyDocuments(directory, true),
+      save: async (stagedDirectory) => {
+        // Read and edit only the staged model: metadata serialization mutates its in-memory state.
+        this._newTable = original
+          ? await Table.parseFromDirectory(stagedDirectory, original.getFileName())
+          : Table.create(tableObject.name, tableObject.fillType, path.dirname(stagedDirectory));
+        await saveTableForm(this._newTable, tableObject, !!original, rename);
       }
-    } else {
-      // Создаем табличный список с нуля
-      const parentItem = webView.getParentItem();
-      this._newTable = Table.create(
-        tableObject.name,
-        tableObject.fillType,
-        parentItem.getDirectoryPath()
+    });
+    this._newTable.setParentPath(parentDirectory);
+    if (original) {
+      // Publish model changes only after the directory swap succeeded.
+      original.setName(this._newTable.getName());
+      original.setTableType(this._newTable.getTableType());
+      original.setMetaInfo(this._newTable.getMetaInfo());
+      original.setRuDescription(this._newTable.getRuDescription());
+      original.setEnDescription(this._newTable.getEnDescription());
+      await original.setRuleCode(await this._newTable.getRuleCode(), false);
+    }
+    if (transaction.retainedBackup) {
+      DialogHelper.showWarning(
+        Configuration.get().getMessage('View.Dialogs.TableSavedBackupRetained', transaction.retainedBackup)
       );
     }
-
-    // Сохраняем метаданные и удаляем их из данных FE.
-    this._newTable.setRuDescription(tableObject.metainfo.ruDescription);
-    this._newTable.setEnDescription(tableObject.metainfo.enDescription);
-    delete tableObject.metainfo;
-
-    this.convertKeysToYamlFormat(tableObject);
-    // await this.fillDefaultValues(webView, tableObject);
-    await this.saveTableList(tableObject);
 
     // Дерево обновляем целиком, так как иначе не будет выделены все директории выше, относительно измененного объекта.
     ContentTreeProvider.refresh();
+    webView.setTable(original || this._newTable);
 
-    if (webView.getTable()) {
-      // TODO: добавить ссылку на сам файл, чтобы можно было сразу перейти к нему.
-      DialogHelper.showWarning(
-        'Табличный список сохранен. При изменении структуры табличного списка скорректируйте заполнение по умолчанию (defaults) файла table.tl'
-      );
+    if (original) {
+      DialogHelper.showInfo(Configuration.get().getMessage('View.Dialogs.TableSaved'));
       return true;
     }
 
-    DialogHelper.showInfo('Табличный список сохранен');
+    DialogHelper.showInfo(Configuration.get().getMessage('View.Dialogs.TableSaved'));
     return true;
   }
 
-  private getPrimaryKeysCount(tableObject: TableView) {
-    let primaryKeyCount = 0;
-    for (const field of tableObject.fields) {
-      const fieldName = TableHelper.getFieldName(field);
-
-      const primaryKey = field[fieldName].primaryKey as boolean;
-      if (primaryKey) {
-        primaryKeyCount++;
-      }
-    }
-
-    return primaryKeyCount;
-  }
-
   protected convertKeysToYamlFormat(tableObject: TableView): void {
-    // Если только одно поле, то complex_key не добавляем.
-    const primaryKeyCount = this.getPrimaryKeysCount(tableObject);
-
-    // Если ключевых полей больше 1го, то они должны быть занесены в complex_key, а свойство primaryKey у них должно быть сброшено.
-    if (primaryKeyCount > 1) {
-      const compositeFields: string[] = [];
-      tableObject.fields.forEach((field, fieldIndex: number) => {
-        const fieldName = TableHelper.getFieldName(field);
-
-        const primaryKey = field[fieldName].primaryKey as boolean;
-        if (primaryKey) {
-          compositeFields.push(fieldName);
-
-          const fieldView = field[fieldName] as TableFieldView;
-          fieldView.primaryKey = false;
-        }
-
-        // Если имеется complex_key, то первое поле не может быть индексируемым
-        // BUILD_TABLES_SCHEMA :: [ERROR] Table "Table": Field "role" is the first item of the "complex_key" compositeFields
-        if (fieldIndex === 0) {
-          const fieldView = field[fieldName] as TableFieldView;
-          fieldView.index = false;
-        }
-      });
-
-      const firstField = tableObject.fields?.[0];
-      let prevIndex = false;
-      if (firstField) {
-        const firstFieldName = TableHelper.getFieldName(firstField);
-        // Сохраняем index из исходного ТСа.
-        // При создании index = false.
-        if (firstFieldName === 'complex_key') {
-          prevIndex = firstField[firstFieldName].index;
-        }
-      }
-
-      // Собираем ключевые поля complex_key если в таблице больше одного ключевого поля.
-      const complexKey = {
-        complex_key: {
-          index: prevIndex,
-          nullable: false,
-          primaryKey: true,
-          type: 'composite',
-          unique: true,
-          compositeFields: compositeFields
-        }
-      };
-
-      const fieldsCopy = Object.assign({}, tableObject.fields);
-      // Пересобираем поля с ключом
-      delete tableObject.fields;
-
-      tableObject.fields = [];
-      tableObject.fields.push(complexKey);
-      for (const fieldIndex in fieldsCopy) {
-        // Такого поля во вьюшке нет, по умолчанию оно false.
-        const fieldName = TableHelper.getFieldName(fieldsCopy[fieldIndex]);
-        fieldsCopy[fieldIndex][fieldName].unique = false;
-        tableObject.fields.push(fieldsCopy[fieldIndex]);
-      }
-    }
-  }
-
-  protected async saveTableList(tableObject: TableView): Promise<void> {
-    const schema = [
-      'name',
-      'type',
-      'fillType',
-      'ttl',
-      'maxSize',
-      'typicalSize',
-      'userCanEditContent',
-      'fields',
-      'defaults'
-    ];
-    var sortedObject = JsHelper.sortRootKeysAccordingToSchema(tableObject, schema);
-
-    // предполагаем, что complex_key всегда является первым элементом
-    if ('complex_key' in sortedObject.fields[0]) {
-      const complex_key_sort_schema = [
-        'compositeFields',
-        'index',
-        'nullable',
-        'primaryKey',
-        'type',
-        'unique'
-      ];
-      var sorted_complex_key = JsHelper.sortRootKeysAccordingToSchema(
-        sortedObject.fields[0].complex_key,
-        complex_key_sort_schema
-      );
-      sortedObject.fields[0].complex_key = sorted_complex_key;
-    }
-
-    // Сохраняем в YAML
-    if (sortedObject.defaults) {
-      if ('PT' in sortedObject.defaults && sortedObject.defaults.length === 0) {
-        delete sortedObject.defaults['PT'];
-      }
-      if ('LOC' in sortedObject.defaults && sortedObject.defaults['LOC'].length === 0) {
-        delete sortedObject.defaults['LOC'];
-      }
-    }
-
-    const resultYamlTable = await YamlHelper.tableStringify(sortedObject);
-    await this._newTable.setRuleCode(resultYamlTable);
-    return this._newTable.save();
-  }
-
-  protected getDefaultsValue(tableObject: TableView): any {
-    switch (tableObject.fillType) {
-      case TableListType.Registry: {
-        return {};
-      }
-      case TableListType.CorrelationRule:
-      case TableListType.EnrichmentRule: {
-        return undefined;
-      }
-      case TableListType.AssetGrid:
-      default: {
-        throw new XpException('Данный тип табличного списка не поддерживается');
-      }
-    }
+    encodeTableKeys(tableObject);
   }
 
   protected getMessage(): TableListMessage {

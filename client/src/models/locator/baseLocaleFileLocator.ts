@@ -8,7 +8,8 @@ export abstract class BaseLocaleFileLocator {
     currentLanguageTag: string,
     private defaultLanguageTag = 'en'
   ) {
-    this.locale = locale.getByTag(currentLanguageTag);
+    // An unknown VS Code display language must fall back instead of crashing on locale.tag.
+    this.locale = locale.getByTag(currentLanguageTag) ?? locale.getByTag(defaultLanguageTag);
   }
 
   public getLocaleFilePath(): string {
@@ -17,6 +18,11 @@ export abstract class BaseLocaleFileLocator {
       return localeFunctionsFilePath;
     }
 
+    const language = this.locale.tag.split('-')[0];
+    if (language && language !== this.locale.tag) {
+      const base = this.getLocaleFilePathImpl(language);
+      if (fs.existsSync(base)) return base;
+    }
     return this.getLocaleFilePathImpl(this.defaultLanguageTag);
   }
 

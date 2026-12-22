@@ -1,0 +1,27 @@
+.root {
+  padding: 10px;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+
+  label { display: grid; gap: 4px; min-width: 0; }
+
+  textarea, select {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    padding: 4px 6px;
+    color: var(--vscode-input-foreground);
+    background: var(--vscode-input-background);
+    border: 1px solid var(--vscode-input-border, var(--vscode-contrastBorder, transparent));
+    &:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+  }
+
+  textarea { resize: vertical; font-family: var(--vscode-editor-font-family, monospace); }
+}
+
+.column { overflow-wrap: anywhere; }
+.hint { margin: 0; color: var(--vscode-descriptionForeground); }
+.controls { display: flex; gap: 8px; flex-wrap: wrap; }
+.report { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; user-select: text; }

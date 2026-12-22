@@ -4,7 +4,6 @@ import * as fs from 'fs';
 import * as path from 'path';
 import moment from 'moment';
 
-import { RegExpHelper } from '../../helpers/regExpHelper';
 import { Configuration } from '../../models/configuration';
 import { BaseWebViewController, WebViewMessage } from '../baseWebViewController';
 import { CorrGraphRunner } from '../corrGraphRunner';
@@ -12,41 +11,66 @@ import { DialogHelper } from '../../helpers/dialogHelper';
 import { TestHelper } from '../../helpers/testHelper';
 import { ExceptionHelper } from '../../helpers/exceptionHelper';
 import { WebViewCommand } from '../webViewCommands';
-import { Enveloper } from '../../models/enveloper';
 import { Log } from '../../extension';
 import { FileSystemHelper } from '../../helpers/fileSystemHelper';
+import { parseLosslessJson } from '../../helpers/losslessJson';
 import { OperationCanceledException } from '../../models/operationCanceledException';
 import { ContentHelper } from '../../helpers/contentHelper';
 import { DateHelper } from '../../helpers/dateHelper';
+import { prepareRetroEvents, RETRO_ENVELOPED_EVENTS_FILENAME } from './retroEventFiles';
+
+function selectRetroResults(events: string, maximum: number) {
+  const all = events.split(/\r?\n/).filter(line => line.trim()).map(line => ({
+    line, event: parseLosslessJson(line) as { correlation_type?: unknown; correlation_name?: unknown }
+  })).filter(({ event }) => event?.correlation_type !== 'subrule');
+  const visible = all.sort((first, second) => ContentHelper.comparerEventsByCorrelationType(first.event, second.event)).slice(0, maximum);
+  return {
+    text: visible.map(({ line }) => line).join(os.EOL),
+    total: all.length,
+    count: visible.length,
+    valid: all.every(({ event }) => typeof event?.correlation_name === 'string' && event.correlation_name.trim())
+  };
+}
+
+export function filterRetroResults(events: string, maximum: number): string {
+  return selectRetroResults(events, maximum).text;
+}
 
 export class CorrelateEventsCommand extends WebViewCommand {
   constructor(message: WebViewMessage) {
     super(CorrelateEventsCommand.name, message);
   }
 
-  public async execute(controller: BaseWebViewController): Promise<void> {
+  public async execute(controller: BaseWebViewController, viewToken?: vscode.CancellationToken): Promise<void> {
     const params = this.message.params as any;
     const tmpDirPath = params.tmpDirPath;
+    const config = Configuration.get();
 
     if (!fs.existsSync(tmpDirPath)) {
-      DialogHelper.showWarning('Не загружены evtx-файлы событий. Загрузите evtx-файлы и повторите');
+      DialogHelper.showWarning(config.getMessage('View.CorrelateLogFiles.Message.NoFiles'));
       return;
     }
 
-    const config = Configuration.get();
     const rootPaths = config.getContentRoots();
 
     // Прогоняем событие по графам для каждой из корневых директорий текущего режима
     for (const rootPath of rootPaths) {
+      if (viewToken?.isCancellationRequested) return;
+      let canceled = false;
       await vscode.window.withProgress(
         {
           location: vscode.ProgressLocation.Notification,
           cancellable: true
         },
-        async (progress, cancellationToken) => {
+        async (progress, progressToken) => {
+          const cancellation = new vscode.CancellationTokenSource();
+          const subscriptions = [progressToken.onCancellationRequested(() => cancellation.cancel()),
+            viewToken?.onCancellationRequested(() => cancellation.cancel())];
+          if (progressToken.isCancellationRequested || viewToken?.isCancellationRequested) cancellation.cancel();
+          const cancellationToken = cancellation.token;
           try {
             progress.report({
-              message: 'Конвертация событий в нужный формат'
+              message: config.getMessage('View.CorrelateLogFiles.Progress.Preparing')
             });
 
             Log.info(
@@ -63,7 +87,7 @@ export class CorrelateEventsCommand extends WebViewCommand {
             let userDecision: string;
             if (fs.existsSync(envelopedEventsFilePath)) {
               userDecision = await DialogHelper.showInfo(
-                'Обнаружен объединенный файл с событиями в конвертах, подготовленные для корреляции. Хотите использовать его для корреляции или обновить его?',
+                config.getMessage('View.CorrelateLogFiles.Message.CacheDecision'),
                 this.USE_OLD,
                 this.RECREATE_NEW
               );
@@ -76,16 +100,12 @@ export class CorrelateEventsCommand extends WebViewCommand {
 
               switch (userDecision) {
                 case this.RECREATE_NEW: {
-                  await fs.promises.unlink(envelopedEventsFilePath);
-                  Log.info(
-                    `Общий файл ${envelopedEventsFilePath} для результирующих событий в конверте удален`
-                  );
                   break;
                 }
 
                 case this.USE_OLD: {
                   envelopedEventsCounter =
-                    (await FileSystemHelper.getLinesCount(envelopedEventsFilePath)) - 1;
+                    await FileSystemHelper.getLinesCount(envelopedEventsFilePath);
                   break;
                 }
               }
@@ -95,22 +115,7 @@ export class CorrelateEventsCommand extends WebViewCommand {
             if (!userDecision || userDecision === this.RECREATE_NEW) {
               const startEnveloping = moment();
 
-              // Конвертируем в JSON события и оборачиваем в конверт.
-              const jsonFilePaths = (
-                await FileSystemHelper.readFilesFromDirectory(tmpDirPath)
-              ).filter((f) => f.endsWith('.json'));
-              for (const jsonFilePath of jsonFilePaths) {
-                Log.info(`Начата обработка файла ${jsonFilePath}`);
-                envelopedEventsCounter += await Enveloper.streamEnvelopeJsonlEvents(
-                  jsonFilePath,
-                  envelopedEventsFilePath,
-                  'utf8'
-                );
-
-                Log.info(
-                  `События из файла ${jsonFilePath} обернуты в конверт и добавлены в файл ${envelopedEventsFilePath}`
-                );
-              }
+              envelopedEventsCounter = await prepareRetroEvents(tmpDirPath, cancellationToken);
 
               // Фиксируем сколько времени ушло на корреляцию.
               const endEnveloping = moment();
@@ -125,7 +130,7 @@ export class CorrelateEventsCommand extends WebViewCommand {
             }
 
             progress.report({
-              message: `Идет корреляция ${envelopedEventsCounter} извлеченных событий`
+              message: config.getMessage('View.CorrelateLogFiles.Progress.Correlating', envelopedEventsCounter)
             });
 
             const startCorrelation = moment();
@@ -133,62 +138,34 @@ export class CorrelateEventsCommand extends WebViewCommand {
               config: config,
               cancellationToken: cancellationToken,
 
-              forceNormalizationsGraphBuilding: false,
+              forceNormalizationsGraphBuilding: true,
               forceTablesSchemaBuilding: true,
               forceTablesDbBuilding: true,
               forceCorrelationsGraphBuilding: true,
               forceEnrichmentsGraphBuilding: true,
               forceLocalizationsBuilding: true
             });
-            let correlatedEventsString = await runner.run(rootPath, envelopedEventsFilePath);
+            const output = await runner.run(rootPath, envelopedEventsFilePath);
 
-            // Исключаем сабрули
-            const filteredCorrelatedEvents: any[] = [];
-            try {
-              const correlatedEventLines = correlatedEventsString
-                .split(os.EOL)
-                .filter((l) => l !== '');
-              for (const correlatedEventLine of correlatedEventLines) {
-                const correlatedEvent = JSON.parse(correlatedEventLine);
-                if (correlatedEvent?.correlation_type === 'subrule') {
-                  continue;
-                }
-
-                filteredCorrelatedEvents.push(correlatedEvent);
-              }
-
-              filteredCorrelatedEvents
-                .sort(ContentHelper.comparerEventsByCorrelationType)
-                .slice(0, this.MAX_NUMBER_OF_OUTPUT_CORRELATION);
-
-              correlatedEventsString = filteredCorrelatedEvents
-                .map((fce) => JSON.stringify(fce))
-                .join(os.EOL);
-            } catch (error) {
-              DialogHelper.showError(
-                'Не удалось исключить [вспомогательные правила (subrule)](https://help.ptsecurity.com/ru-RU/projects/siem/8.1/help/1492811787) из корреляционных событий',
-                error
-              );
-            }
+            if (cancellationToken.isCancellationRequested) throw new vscode.CancellationError();
+            const results = selectRetroResults(output, this.MAX_NUMBER_OF_OUTPUT_CORRELATION);
+            const correlatedEventsString = results.text;
 
             // Фиксируем сколько времени ушло на корреляцию.
             const endCorrelation = moment();
 
             if (!correlatedEventsString) {
+              await controller.postMessage({ command: 'correlatedEvents', events: '' });
               DialogHelper.showInfo(
-                `По загруженным событиям не произошло ни одной сработки корреляции. Потребовалось ${DateHelper.formatDuration(startCorrelation, endCorrelation)}`
+                config.getMessage('View.CorrelateLogFiles.Message.NoResults', DateHelper.formatDuration(startCorrelation, endCorrelation))
               );
               return;
             }
 
-            // Извлекаем имена сработавших корреляций.
-            const correlationNames = RegExpHelper.getAllStrings(
-              correlatedEventsString,
-              /"correlation_name"\s*:\s*"(.*?)"/g
-            );
-            if (!correlationNames) {
+            if (!results.valid) {
+              await controller.postMessage({ command: 'retroPrevious' });
               DialogHelper.showError(
-                `Корреляционные события не были получены. Потребовалось ${DateHelper.formatDuration(startCorrelation, endCorrelation)}`
+                config.getMessage('View.CorrelateLogFiles.Message.ResultsMissing', DateHelper.formatDuration(startCorrelation, endCorrelation))
               );
               return;
             }
@@ -206,26 +183,34 @@ export class CorrelateEventsCommand extends WebViewCommand {
             );
             const formattedEvents = TestHelper.formatTestCodeAndEvents(cleanedEvents);
 
-            controller.postMessage({
-              command: 'correlatedEvents',
-              events: formattedEvents
-            });
-
+            const limit = results.total > results.count
+              ? config.getMessage('View.CorrelateLogFiles.ResultLimit', results.count, results.total)
+              : '';
+            await controller.postMessage({ command: 'correlatedEvents', events: formattedEvents, limit });
             DialogHelper.showInfo(
-              `Корреляция заняла ${DateHelper.formatDuration(startCorrelation, endCorrelation)} минут, сработало корреляций: ${correlationNames.length}`
+              config.getMessage('View.CorrelateLogFiles.Message.CorrelationComplete', results.total, DateHelper.formatDuration(startCorrelation, endCorrelation))
             );
           } catch (error) {
-            ExceptionHelper.show(error, 'Ошибка корреляции событий');
+            if (cancellationToken.isCancellationRequested || error instanceof vscode.CancellationError || error instanceof OperationCanceledException) {
+              canceled = true;
+              return;
+            }
+            await controller.postMessage({ command: 'retroPrevious' });
+            ExceptionHelper.show(error, config.getMessage('View.CorrelateLogFiles.Message.CorrelationFailed'));
+          } finally {
+            subscriptions.forEach(subscription => subscription?.dispose());
+            cancellation.dispose();
           }
         }
       );
+      if (canceled) return;
     }
   }
 
-  public static readonly ENVELOPED_EVENTS_FILENAME = 'all_enveloped_events.jsonl';
+  public static readonly ENVELOPED_EVENTS_FILENAME = RETRO_ENVELOPED_EVENTS_FILENAME;
 
-  public readonly USE_OLD = 'Использовать';
-  public readonly RECREATE_NEW = 'Удалить';
+  public get USE_OLD(): string { return Configuration.get().getMessage('View.CorrelateLogFiles.UseCache'); }
+  public get RECREATE_NEW(): string { return Configuration.get().getMessage('View.CorrelateLogFiles.RebuildCache'); }
 
   public readonly MAX_NUMBER_OF_OUTPUT_CORRELATION = 100;
 }

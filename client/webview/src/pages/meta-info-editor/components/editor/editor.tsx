@@ -9,11 +9,14 @@ import Metadata from '../metadata/metadata';
 import SaveButton from '../save-button/save-button';
 import SourcesAndTactics from '../sources-and-tactics/sources-and-tactics';
 import styles from './editor.module.scss';
+import SourceFiles from '~/ui/source-files/source-files';
 
 function Editor() {
   const {
     isGeneralEditorValid,
-    data: { dependencies }
+    dependencyIssue,
+    profile,
+    data: { dependencies, manualDependencies }
   } = useEditor();
   const translations = useTranslations();
 
@@ -25,37 +28,44 @@ function Editor() {
           label: translations.GeneralTab,
           element: <GeneralSettings />,
           isInvalid: !isGeneralEditorValid
-        },
-        {
-          id: 'sources-and-tactics',
-          label: translations.SourcesAndTacticsTab,
-          element: <SourcesAndTactics />
         }
       ];
 
-      if (dependencies) {
+      if (profile.dataSources || profile.attacks) tabs.push({
+          id: 'sources-and-tactics',
+          label: profile.attacks ? translations.SourcesAndTacticsTab : translations.DataSources,
+          element: <SourcesAndTactics />,
+          isInvalid: false
+      });
+
+      if (profile.manualCategories.length || Object.keys(dependencies).length || Object.keys(manualDependencies).length) {
         tabs.push({
           id: 'dependencies',
           label: translations.DependenciesTab,
-          element: <Dependencies />
+          element: <Dependencies />,
+          isInvalid: !!dependencyIssue
         });
       }
 
       return tabs;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [dependencies, isGeneralEditorValid]
+    [dependencies, manualDependencies, isGeneralEditorValid, profile, dependencyIssue]
   );
 
   return (
     <div className={styles.root}>
       <div className={styles.header}>
-        <Header title={translations.EditorTitle}>
+        <Header title={translations.EditorTitle} className={styles.titleRow}>
           <div className={styles.controls}>
             <SaveButton />
           </div>
           <Metadata className={styles.metadata} />
         </Header>
+        <SourceFiles className={styles.sourceFiles} />
+        {!isGeneralEditorValid && (
+          <p className={styles.validationHint} role="status">{translations.SaveValidationHint}</p>
+        )}
       </div>
       <div className={styles.content}>
         <Tabs data={tabsData} />

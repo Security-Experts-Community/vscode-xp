@@ -1,5 +1,5 @@
 import { proxyMap } from 'valtio/utils';
-import { TableDefaultsRecord, TableList, TableListDto } from '~/types';
+import { TableColumn, TableDefaultsRecord, TableList, TableListDto } from '~/types';
 import { state } from './store';
 
 /**
@@ -9,37 +9,34 @@ import { state } from './store';
 
 // Converts initial data into a more suitable format to work with on the client
 export const preprocessData = (data: TableListDto) => {
+  const columns = data.fields.map((field) => {
+    const [[name, columnData]] = Object.entries(field);
+    return { id: window.crypto.randomUUID(), name, originalName: name, data: { ...columnData } };
+  });
   return {
     ...data,
-    columns: data.fields.map((field) => {
-      const [[columnName, columnData]] = Object.entries(field);
-      return {
-        id: window.crypto.randomUUID(),
-        name: columnName,
-        data: { ...columnData }
-      };
-    }),
+    columns,
     defaults: {
-      PT: data.defaults.PT.reduce((result, values) => {
+      PT: (data.defaults?.PT ?? []).reduce((result, values) => {
         const recordId = window.crypto.randomUUID();
-        result.set(recordId, { id: recordId, values: preprocessDefaultValues(values) });
+        result.set(recordId, { id: recordId, values: preprocessDefaultValues(values, columns) });
         return result;
       }, proxyMap<string, TableDefaultsRecord>()),
-      LOC: data.defaults.LOC.reduce((result, values) => {
+      LOC: (data.defaults?.LOC ?? []).reduce((result, values) => {
         const recordId = window.crypto.randomUUID();
-        result.set(recordId, { id: recordId, values: preprocessDefaultValues(values) });
+        result.set(recordId, { id: recordId, values: preprocessDefaultValues(values, columns) });
         return result;
       }, proxyMap<string, TableDefaultsRecord>())
     }
   };
 };
 
-// Replace `null` with empty string and stringify all values
-export const preprocessDefaultValues = (values: Record<string, unknown>) => {
-  const result: Record<string, string> = {};
-
-  for (const [key, value] of Object.entries(values)) {
-    result[key] = value == null ? '' : String(value);
+// Preserve explicit null separately from a meaningful empty string.
+export const preprocessDefaultValues = (values: Record<string, unknown>, columns: TableColumn[]) => {
+  const result: Record<string, string | null> = {};
+  for (const { id, name } of columns) {
+    if (!Object.prototype.hasOwnProperty.call(values, name)) continue;
+    result[id] = values[name] == null ? null : String(values[name]);
   }
 
   return result;
@@ -52,12 +49,17 @@ export const postprocessData = (data: TableList) => {
     type: data.type,
     fillType: data.fillType,
     metainfo: { ...data.metainfo },
+    compositeKey: data.compositeKey ? { ...data.compositeKey,
+      compositeFields: (data.compositeKey.compositeFields as string[]).flatMap(original => {
+        const column = data.columns.find(candidate => candidate.originalName === original);
+        return column?.data.primaryKey ? [column.name] : [];
+      }) } : undefined,
     fields: data.columns.map((column) => ({ [column.name]: { ...column.data } }))
   } as TableListDto;
 
   switch (data.fillType) {
     case 'Registry':
-      result.userCanEditContent = true;
+      result.userCanEditContent = data.userCanEditContent ?? true;
       result.defaults = {
         PT: Array.from(data.defaults.PT.values()).map(postprocessDefaultValues),
         LOC: Array.from(data.defaults.LOC.values()).map(postprocessDefaultValues)
@@ -77,15 +79,16 @@ export const postprocessData = (data: TableList) => {
   return result;
 };
 
-// Replace empty string with `null`, convert Number column values to number type
+// Convert Number column values only; do not merge empty string and null.
 // Save only the values of existing columns
 export const postprocessDefaultValues = (record: TableDefaultsRecord) => {
   const result: Record<string, unknown> = {};
 
   // Extract only the values of existing columns
   state.data.columns.forEach((column) => {
-    const value = record.values[column.name];
-    if (value === '' || value == null) {
+    if (!Object.prototype.hasOwnProperty.call(record.values, column.id)) return;
+    const value = record.values[column.id];
+    if (value == null) {
       result[column.name] = null;
     } else {
       const { data } = column;

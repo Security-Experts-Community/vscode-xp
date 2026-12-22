@@ -1,29 +1,25 @@
 import * as vscode from 'vscode';
-import * as fs from 'fs';
-
+import moment from 'moment';
 import { Configuration } from '../../models/configuration';
 import { BaseWebViewController, WebViewMessage } from '../baseWebViewController';
 import { DialogHelper } from '../../helpers/dialogHelper';
 import { WebViewCommand } from '../webViewCommands';
-import { FileSystemHelper } from '../../helpers/fileSystemHelper';
+import { ExecutionResult } from '../../helpers/processHelper';
 import { ExceptionHelper } from '../../helpers/exceptionHelper';
-import moment from 'moment';
-
+import { Log } from '../../extension';
 import { DateHelper } from '../../helpers/dateHelper';
 import { EvtxConverter } from '../../models/content/evtxConverter';
+import { discoverEvtxFiles, importEvtxFiles, listConvertedEventFiles } from './retroEventFiles';
 
 export class AppendEventMessage implements WebViewMessage {
   cmdName: string;
   message: string;
   params?: unknown;
   public get xmlEventsFilePath(): string {
-    const params = this.params as any;
-    return params.xmlEventsFilePath as string;
+    return (this.params as any).xmlEventsFilePath;
   }
-
   public get getTmpDir(): string {
-    const params = this.params as any;
-    return params.tmpDirPath as string;
+    return (this.params as any).tmpDirPath;
   }
 }
 
@@ -32,107 +28,69 @@ export class AppendEventsCommand extends WebViewCommand<AppendEventMessage> {
     super(AppendEventsCommand.name, message);
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  public async execute(controller: BaseWebViewController): Promise<void> {
-    // Выбор либо одной директории либо одного файла.
-    const showOpenDialogUris = await vscode.window.showOpenDialog({
-      canSelectMany: true,
-      canSelectFolders: true,
-      canSelectFiles: true
-    });
-
-    if (!showOpenDialogUris || showOpenDialogUris.length == 0) {
-      DialogHelper.showWarning(
-        `Не была выбрана ни одна папка. Выберете одну или несколько и повторите`
-      );
-      return;
-    }
-
-    // Либо один выбранный путь это путь к файлу, либо одна директория.
-    let isFile: boolean;
-    let selectedPath: string;
-    if (showOpenDialogUris.length === 1) {
-      selectedPath = showOpenDialogUris[0].fsPath;
-      const lstat = await fs.promises.lstat(selectedPath);
-      isFile = lstat.isFile();
-    }
-
-    const openEventsDirectoryPaths = showOpenDialogUris.map((u) => u.fsPath);
-    if (!openEventsDirectoryPaths.some((p) => fs.existsSync(p))) {
-      DialogHelper.showWarning(
-        `Не удалось открыть одну из выбранных папок. Выберете папки заново и повторите`
-      );
-      return;
-    }
-
-    const evtxConverter = new EvtxConverter(Configuration.get());
+  public async execute(_controller: BaseWebViewController, viewToken?: vscode.CancellationToken): Promise<void> {
     try {
-      await evtxConverter.ensureAvailable();
-    } catch (error) {
-      ExceptionHelper.show(error, 'Не удалось подготовить конвертацию EVTX-файлов');
-      return;
-    }
+      const selected = await vscode.window.showOpenDialog({
+        canSelectMany: true, canSelectFolders: true, canSelectFiles: true,
+        filters: { 'Windows Event Log': ['evtx'] }
+      });
+      if (!selected?.length || viewToken?.isCancellationRequested) return;
 
-    const tmpDirPath = this.message.getTmpDir;
-    const jsonFiles = FileSystemHelper.readFilesNameFilter(tmpDirPath, /.+?\.json$/g);
-
-    let userDecision = '';
-    if (jsonFiles.length !== 0) {
-      userDecision = await DialogHelper.showInfo(
-        'Добавить новые EVTX-файлы к старым или удалить все старые',
-        AppendEventsCommand.ADD,
-        AppendEventsCommand.REMOVE
-      );
-    }
-
-    return vscode.window.withProgress(
-      {
-        location: vscode.ProgressLocation.Notification,
-        cancellable: true
-      },
-      async (progress, cancellationToken) => {
-        if (userDecision === AppendEventsCommand.REMOVE) {
-          await FileSystemHelper.deleteAllSubDirectoriesAndFiles(tmpDirPath);
-        }
-
-        progress.report({ message: `Предварительная обработка EVTX-файлов` });
-        const start = moment();
-        let evtxFilePaths: string[] = [];
-
-        // Либо один выбранный путь это путь к файлу, либо директории.
-        if (isFile) {
-          evtxFilePaths = [selectedPath];
-          progress.report({ message: `Предварительная обработка EVTX-файла` });
-        } else {
-          // Рекурсивно получаем все файлы для всех входных директорий
-          for (const openEventsDirectoryPath of openEventsDirectoryPaths) {
-            const evtxFilePathsFromCurrDir = FileSystemHelper.getRecursiveFilesSync(
-              openEventsDirectoryPath
-            ).filter((fp) => EvtxConverter.isEvtxFile(fp));
-
-            evtxFilePaths.push(...evtxFilePathsFromCurrDir);
-          }
-
-          progress.report({
-            message: `Предварительная обработка ${evtxFilePaths.length} EVTX-файлов`
-          });
-        }
-
-        try {
-          await evtxConverter.convert(evtxFilePaths, tmpDirPath, cancellationToken);
-        } catch (error) {
-          ExceptionHelper.show(error, 'Не удалось сконвертировать EVTX-файлы');
-          return;
-        }
-
-        const end = moment();
-        DialogHelper.showInfo(
-          `За ${DateHelper.formatDuration(start, end)} было добавлено ${evtxFilePaths.length} файл(ов)`
-        );
+      const files = await discoverEvtxFiles(selected.map(uri => uri.fsPath), viewToken);
+      const config = Configuration.get();
+      if (!files.length) {
+        await DialogHelper.showWarning(config.getMessage('View.CorrelateLogFiles.Message.NoEvtxFound'));
+        return;
       }
-    );
+      await new EvtxConverter(config).ensureAvailable();
+      const directory = this.message.getTmpDir;
+      let decision: string;
+      if ((await listConvertedEventFiles(directory)).length) {
+        decision = await DialogHelper.showInfo(
+          config.getMessage('View.CorrelateLogFiles.Message.ImportDecision'),
+          AppendEventsCommand.ADD, AppendEventsCommand.REMOVE
+        );
+        if (!decision) return;
+      }
+      if (viewToken?.isCancellationRequested) return;
+      await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, cancellable: true },
+        async (progress, progressToken) => {
+          const cancellation = new vscode.CancellationTokenSource();
+          const subscriptions = [progressToken.onCancellationRequested(() => cancellation.cancel()),
+            viewToken?.onCancellationRequested(() => cancellation.cancel())];
+          if (progressToken.isCancellationRequested || viewToken?.isCancellationRequested) cancellation.cancel();
+          try {
+            progress.report({ message: config.getMessage('View.CorrelateLogFiles.Progress.Importing', files.length) });
+            const start = moment();
+            const count = await importEvtxFiles({
+              files, directory, replace: decision === AppendEventsCommand.REMOVE,
+              token: cancellation.token, convert: AppendEventsCommand.processSingleEvtx,
+              getMessage: (key, ...args) => config.getMessage(key, ...args)
+            });
+            if (!cancellation.token.isCancellationRequested) {
+              if (count) await _controller.postMessage({ command: 'retroPrevious' });
+              await DialogHelper.showInfo(config.getMessage('View.CorrelateLogFiles.Message.ImportComplete', count, DateHelper.formatDuration(start, moment())));
+            }
+          } finally {
+            subscriptions.forEach(subscription => subscription?.dispose());
+            cancellation.dispose();
+          }
+        });
+    } catch (error) {
+      if (error instanceof vscode.CancellationError || viewToken?.isCancellationRequested) return;
+      await ExceptionHelper.show(error, Configuration.get().getMessage('View.CorrelateLogFiles.Message.ImportFailed'));
+    }
   }
 
-  public static REMOVE = 'Удалить';
-  public static ADD = 'Добавить';
+  private static async processSingleEvtx(
+    source: string, output: string, cancellationToken?: vscode.CancellationToken
+  ): Promise<ExecutionResult> {
+    Log.info(`Начата обработка файла ${source}`);
+    await new EvtxConverter(Configuration.get()).convertFile(source, output, cancellationToken);
+    Log.info(`Завершена обработка файла ${source}`);
+    return {exitCode: 0, isInterrupted: false, output: ''};
+  }
+
+  public static get REMOVE(): string { return Configuration.get().getMessage('View.CorrelateLogFiles.ReplaceFiles'); }
+  public static get ADD(): string { return Configuration.get().getMessage('View.CorrelateLogFiles.AppendFiles'); }
 }

@@ -7,6 +7,10 @@
   & > *:first-child {
     flex-grow: 1;
   }
+
+  &[data-field='references'] > :first-child {
+    min-width: 0;
+  }
 }
 
 .itemButtons {
@@ -14,4 +18,17 @@
   align-items: center;
   margin-left: 4px;
   opacity: 0.75;
+}
+
+.inlineButton {
+  flex: none;
+  align-self: center;
+  width: 24px;
+  height: 20px;
+  margin-left: 4px;
+  border-radius: 3px;
+  color: var(--vscode-button-secondaryForeground, var(--vscode-input-foreground));
+  background: var(--vscode-button-secondaryBackground, var(--vscode-toolbar-hoverBackground));
+
+  &:hover { background: var(--vscode-button-secondaryHoverBackground, var(--vscode-toolbar-hoverBackground)); }
 }

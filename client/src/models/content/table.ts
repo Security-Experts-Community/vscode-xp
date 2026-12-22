@@ -1,3 +1,4 @@
+import { withContentWriteLock } from '../../helpers/resourceWriteCoordinator';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as vscode from 'vscode';
@@ -6,7 +7,7 @@ import { ContentTreeProvider } from '../../views/contentTree/contentTreeProvider
 import { XpException } from '../xpException';
 import { XPObjectType } from './xpObjectType';
 import { MetaInfo } from '../metaInfo/metaInfo';
-import { Localization } from './localization';
+import { Localization, LocalizationLanguage } from './localization';
 import { RuleBaseItem } from './ruleBaseItem';
 import { BaseUnitTest } from '../tests/baseUnitTest';
 import { UnitTestOutputParser } from '../tests/unitTestOutputParser';
@@ -87,14 +88,53 @@ export class Table extends RuleBaseItem {
       tableDirPath = this.getDirectoryPath();
     }
 
-    if (!fs.existsSync(tableDirPath)) {
-      await fs.promises.mkdir(tableDirPath, { recursive: true });
-    }
+    // Metadata, structure and locale writers are siblings of one save.
+    // The target may be a staging directory outside the editor's original lease.
+    await withContentWriteLock(tableDirPath, async () => {
+      if (!fs.existsSync(tableDirPath)) {
+        await fs.promises.mkdir(tableDirPath, { recursive: true });
+      }
 
-    const writeContentPromise = this.saveTableListStructure();
-    const metainfoPromise = this.getMetaInfo().save(tableDirPath);
-    const localizationPromise = this.saveLocalization(tableDirPath);
-    await Promise.all([writeContentPromise, metainfoPromise, localizationPromise]);
+      const writeContentPromise = this.saveTableListStructure();
+      const metainfoPromise = this.getMetaInfo().save(tableDirPath);
+      const localizationPromise = this.saveLocalization(tableDirPath);
+      // A failed stage must wait for all writers before a caller can roll it back/clean it up.
+      const failures: unknown[] = [];
+      await Promise.all(
+        [writeContentPromise, metainfoPromise, localizationPromise].map(async (task) => {
+          try {
+            await task;
+          } catch (error) {
+            failures.push(error);
+          }
+        })
+      );
+      if (failures.length > 0) {
+        throw failures[0];
+      }
+    });
+  }
+
+  /** The table editor only owns Description. Never rebuild a companion from
+   * the rule editor's empty list of event descriptions. Called inside a stage. */
+  public async saveEditorDescriptions(ru: boolean, en: boolean): Promise<void> {
+    for (const [changed, language, description] of [
+      [ru, LocalizationLanguage.Ru, this.getRuDescription()],
+      [en, LocalizationLanguage.En, this.getEnDescription()]
+    ] as const) {
+      if (!changed) continue;
+      const file = this.getLocalizationPath(language, this.getDirectoryPath());
+      const bytes = fs.existsSync(file) ? await fs.promises.readFile(file) : undefined;
+      const source = bytes?.toString('utf8');
+      if (source && !Buffer.from(source, 'utf8').equals(bytes)) throw new XpException('Invalid localization encoding.');
+      let content = source?.trim()
+        ? YamlHelper.patchPreservingComments({ ...YamlHelper.parse(source), Description: description }, source)
+        : await YamlHelper.localizationsStringify({ Description: description });
+      if (source?.startsWith('\uFEFF') && !content.startsWith('\uFEFF')) content = '\uFEFF' + content;
+      if (source && !source.endsWith('\n')) content = content.replace(/\r?\n$/, '');
+      await fs.promises.mkdir(path.dirname(file), { recursive: true });
+      await FileSystemHelper.writeContentFile(file, content, { bytes });
+    }
   }
 
   public async saveTableListStructure(): Promise<void> {
@@ -225,10 +265,7 @@ export class Table extends RuleBaseItem {
 
   private _type: TableListType;
 
-  protected getTypeIcon(): vscode.ThemeIcon {
-    return new vscode.ThemeIcon('table', new vscode.ThemeColor('symbolIcon.classForeground'));
-  }
-
+  iconPath = new vscode.ThemeIcon('symbol-number');
   contextValue = 'Table';
 
   public static DEFAULT_TABLELIST_FILENAME = 'table.tl';

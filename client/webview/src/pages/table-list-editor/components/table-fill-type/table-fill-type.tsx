@@ -25,6 +25,8 @@ function TableFillType() {
 
   return (
     <>
+      {!['Registry', 'CorrelationRule', 'EnrichmentRule'].includes(fillType) &&
+        <p role="alert">Тип {fillType} пока не поддерживается формой. Откройте table.tl в текстовом редакторе; сохранение формы отключено.</p>}
       <SettingBox>
         <Label isRequired>{translations.FillType}</Label>
         <Select selectedValue={fillType} items={items} onSelect={setFillType} />
