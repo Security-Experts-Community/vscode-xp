@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 const session = ownedDirectoryName();
-const resultKinds = ['normalization', 'correlation', 'localization'] as const;
+const resultKinds = ['normalization', 'correlation', 'localization', 'integration'] as const;
 export type ResultKind = (typeof resultKinds)[number];
 export type CleanupTarget = 'runs' | 'results' | 'cache';
 

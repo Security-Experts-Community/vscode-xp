@@ -1,3 +1,4 @@
+import { subprocessExitCodes } from './subprocessExitCodes';
 import * as vscode from 'vscode';
 import * as fs from 'fs';
 
@@ -17,6 +18,10 @@ export class FileDiagnostics {
 
 export class SiemjExecutionResult {
   public testsStatus: boolean;
+  /** Set by graph preparation; build-only SDK output has no test-success marker. */
+  public buildSucceeded?: boolean;
+  /** Workspace revision at which the single-rule runner verified and applied its result. */
+  public verifiedContentRevision?: number;
   public statusMessage: string;
 
   public fileDiagnostics: FileDiagnostics[] = [];
@@ -24,10 +29,11 @@ export class SiemjExecutionResult {
   public tmpDirectoryPath: string;
   public testCount?: number;
   public rawOutput: string;
+  /** Case-local SDK blocks avoid serializing the entire owner's log for every test. */
+  public caseOutputs = new Map<string, string>();
 }
 
 interface ISiemJOutputPatterns {
-  exitCodeSection: RegExp;
   buildRulesError: RegExp;
   buildLocalizationError: RegExp;
   testRulesFound: RegExp;
@@ -35,44 +41,65 @@ interface ISiemJOutputPatterns {
   testsSucceeded: RegExp;
 }
 
+/** Some SDK compilers label this warning [Err] without a warning: prefix.
+ * Only the same uninterrupted compiler section may corroborate its severity.
+ * Unknown diagnostics still fail closed, regardless of the reported totals.
+ */
+function successfulWarningSections(output: string): { start: number; end: number }[] {
+  const sections: { start: number; end: number }[] = [];
+  let section: { start: number; end: number; success: number; failed: boolean; warnings: number[]; errors: number[] };
+  const finish = () => {
+    if (section?.success === 1 && !section.failed && section.warnings.length === 1 &&
+        Number.isSafeInteger(section.warnings[0]) && section.warnings[0] > 0 &&
+        section.errors.length === 1 && section.errors[0] === 0)
+      sections.push({ start: section.start, end: section.end });
+    section = undefined;
+  };
+  for (const line of output.matchAll(/[^\n]+(?:\n|$)/g)) {
+    const text = line[0].trim();
+    if (!text) continue;
+    if (!/^BUILD_RULES(?: \[Err\])? :: /.test(text)) { finish(); continue; }
+    section ??= { start: line.index, end: 0, success: 0, failed: false, warnings: [], errors: [] };
+    section.end = line.index + line[0].length;
+    if (/^BUILD_RULES :: Build success\s*$/i.test(text)) section.success++;
+    if (/^BUILD_RULES :: Build fail/i.test(text)) section.failed = true;
+    const total = /^BUILD_RULES :: Total (warnings|errors):\s*(\d+)\s*$/i.exec(text);
+    if (total) section[total[1].toLowerCase() as 'warnings' | 'errors'].push(Number(total[2]));
+  }
+  finish();
+  return sections;
+}
+
 export class SiemJOutputParser {
   private FirstSiemjPatterns: ISiemJOutputPatterns = {
-    // SIEMJ :: -------------------- SUBPROCESS EXIT CODE: 3221225477 --------------------
-    exitCodeSection:
-      /SIEMJ :: -------------------- SUBPROCESS EXIT CODE: (\d+) --------------------/gm,
-
-    buildRulesError: /BUILD_RULES \[Err\] :: (\S+?):(\d+):(\d+):([\S ]+)/gm,
+    buildRulesError: /BUILD_RULES \[Err\] :: (.+?):(\d+):(\d+):([^\r\n]+)/gm,
 
     // BUILD_EVENT_LOCALIZATION :: [ERROR] Each EventDescriptions entry must be a dict of 2 non-empty elements: C:\\knowledgebase\\packages\\package\\normalization_formulas\\Login_success\\i18n\\i18n_en.yaml
     buildLocalizationError: /BUILD_EVENT_LOCALIZATION :: \[ERROR\] (.*?): (.*?)$/gm,
 
     // TEST_RULES [Err] :: Collected 5 tests.
     // TEST_RULES :: Collected 6 tests.
-    testRulesFound: /Collected (\d+) tests./gm,
+    testRulesFound: /^(?:TEST_RULES(?: \[Err\])? :: )?Collected (\d+) tests\.[ \t]*$/m,
 
     // TEST_RULES :: Test Started: tests\\raw_events_1.json
     // TEST_RULES :: Expected results are not obtained.
     testRulesFail:
-      /Test Started: tests\\raw_events_(\d+).json\s+TEST_RULES :: Expected results are not obtained./gm,
+      /^TEST_RULES :: Test Started: tests[\\/]raw_events_(\d+)\.json[^\S\r\n]*\r?\nTEST_RULES :: Expected results are not obtained\.[^\S\r\n]*$/gm,
 
-    testsSucceeded: /All tests OK/gm
+    testsSucceeded: /^(?:TEST_RULES(?: \[Err\])? :: )?All tests OK[ \t]*$/m
   };
 
   private SecondSiemjPatterns: ISiemJOutputPatterns = {
-    // SIEMJ :: -------------------- SUBPROCESS EXIT CODE: 3221225477 --------------------
-    exitCodeSection:
-      /SIEMJ :: -------------------- SUBPROCESS EXIT CODE: (\d+) --------------------/gm,
-
-    buildRulesError: /BUILD_RULES \[Err\] :: (\S+?):(\d+):(\d+):([\S ]+)/gm,
+    buildRulesError: /BUILD_RULES \[Err\] :: (.+?):(\d+):(\d+):([^\r\n]+)/gm,
 
     // BUILD_EVENT_LOCALIZATION :: [ERROR] Each EventDescriptions entry must be a dict of 2 non-empty elements: C:\\knowledgebase\\packages\\package\\normalization_formulas\\Login_success\\i18n\\i18n_en.yaml
     buildLocalizationError: /BUILD_EVENT_LOCALIZATION :: \[ERROR\] (.*?): (.*?)$/gm,
 
-    testRulesFound: /(\d+) tests found/gm,
+    testRulesFound: /^(?:TEST_PIPELINE(?: \[Err\])? :: )?(?:\[[^\]\r\n]+\][ \t]+)?(\d+) tests found\.?[ \t]*$/m,
 
     testRulesFail:
       /Test start: tests.test_conds_(\d+).tc\s+TEST_PIPELINE :: The expected results for the events were not obtained./gm,
-    testsSucceeded: /All tests passed successfully/gm
+    testsSucceeded: /^(?:TEST_PIPELINE(?: \[Err\])? :: )?(?:\[[^\]\r\n]+\][ \t]+)?All tests passed successfully[.!]?[ \t]*$/m
   };
 
   private siemjPatterns: ISiemJOutputPatterns;
@@ -116,17 +143,11 @@ export class SiemJOutputParser {
    * @param result
    */
   private processSectionsExitCode(siemjOutput: string, result: SiemjExecutionResult) {
-    const pattern = this.siemjPatterns.exitCodeSection;
-    let m: RegExpExecArray | null;
-    while ((m = pattern.exec(siemjOutput))) {
-      if (m.length != 2) {
-        continue;
-      }
-      const exitCode = parseInt(m[1]);
+    for (const exitCode of subprocessExitCodes(siemjOutput)) {
       if (exitCode !== 0) {
         result.testsStatus = false;
-        result.statusMessage = this.config.getMessage(`Error.CommonBuilding`);
-        Log.error(`The utility returned an error code ${exitCode}`);
+        result.statusMessage = this.config.getMessage('Error.CommonBuilding');
+        Log.error('The utility returned an error code ' + String(exitCode));
         return;
       }
     }
@@ -135,8 +156,9 @@ export class SiemJOutputParser {
   }
 
   private processBuildRules(siemjOutput: string, result: SiemjExecutionResult) {
-    const fileDiagnostics: FileDiagnostics[] = [];
     const pattern = this.siemjPatterns.buildRulesError;
+    const warningSections = successfulWarningSections(siemjOutput);
+    let sectionIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = pattern.exec(siemjOutput))) {
       if (m.length != 5) {
@@ -161,35 +183,22 @@ export class SiemJOutputParser {
         errorDescription
       );
 
-      if (errorDescription.includes('warning: ')) {
+      while (sectionIndex < warningSections.length && warningSections[sectionIndex].end <= m.index) sectionIndex++;
+      const section = warningSections[sectionIndex];
+      const corroboratedWarning = section && section.start <= m.index && m.index < section.end &&
+        /^building graph for rule '[^'\r\n]+' results in nondeterministic transition on '[^'\r\n]+'\.?$/i.test(errorDescription);
+      if (/^warning:\s*/i.test(errorDescription) || corroboratedWarning) {
         diagnostic.severity = vscode.DiagnosticSeverity.Warning;
-        diagnostic.message = diagnostic.message.replace('warning: ', '');
+        diagnostic.message = diagnostic.message.replace(/^warning:\s*/i, '');
       } else {
         diagnostic.severity = vscode.DiagnosticSeverity.Error;
       }
 
-      const fileUri = vscode.Uri.file(ruleFilePath);
-      const ruleFileDiags = result.fileDiagnostics.find((rfd) => rfd.uri === fileUri);
-
-      if (ruleFileDiags) {
-        // Файл был, добавляем в конец.
-        ruleFileDiags.diagnostics.push(diagnostic);
-        continue;
-      }
-
-      // Такого файла еще не было, создаем и добавляем.
-      const newRuleFileDiag = new FileDiagnostics();
-      newRuleFileDiag.uri = fileUri;
-      newRuleFileDiag.diagnostics.push(diagnostic);
-
-      fileDiagnostics.push(newRuleFileDiag);
+      this.addFileDiagnostics(result, ruleFilePath, diagnostic);
     }
-
-    result.fileDiagnostics.push(...fileDiagnostics);
   }
 
   private processBuildLocalization(siemjOutput: string, result: SiemjExecutionResult) {
-    const fileDiagnostics: FileDiagnostics[] = [];
     const pattern = this.siemjPatterns.buildLocalizationError;
     let m: RegExpExecArray | null;
     while ((m = pattern.exec(siemjOutput))) {
@@ -208,21 +217,20 @@ export class SiemJOutputParser {
       const diagnostic = VsCodeApiHelper.createDiagnostic(0, 0, 0, 0, errorDescription);
       diagnostic.severity = vscode.DiagnosticSeverity.Error;
 
-      const newRuleFileDiag = this.addFileDiagnostics(result, filePath, diagnostic);
-      fileDiagnostics.push(newRuleFileDiag);
+      this.addFileDiagnostics(result, filePath, diagnostic);
     }
-
-    result.fileDiagnostics.push(...fileDiagnostics);
   }
 
   private addFileDiagnostics(
     result: SiemjExecutionResult,
     filePath: string,
     diagnostic: vscode.Diagnostic
-  ): FileDiagnostics {
+  ): void {
     diagnostic.source = 'xp';
     const fileUri = vscode.Uri.file(filePath);
-    const ruleFileDiags = result.fileDiagnostics.find((rfd) => rfd.uri === fileUri);
+    const ruleFileDiags = result.fileDiagnostics.find(
+      (rfd) => rfd.uri.toString() === fileUri.toString()
+    );
 
     if (ruleFileDiags) {
       // Файл был, добавляем в конец.
@@ -234,36 +242,16 @@ export class SiemJOutputParser {
     const newRuleFileDiag = new FileDiagnostics();
     newRuleFileDiag.uri = fileUri;
     newRuleFileDiag.diagnostics.push(diagnostic);
-    return newRuleFileDiag;
+    result.fileDiagnostics.push(newRuleFileDiag);
   }
 
   private processTestRules(siemjOutput: string, result: SiemjExecutionResult) {
-    const runningTestRegExp = this.siemjPatterns.testRulesFound;
-    if (!siemjOutput.match(runningTestRegExp)) {
-      result.testsStatus = false;
-      return;
-    }
-
-    // Количество тестов есть, парсим.
-    let testCount: number;
-    const collectedTestsResult = runningTestRegExp.exec(siemjOutput);
-    if (collectedTestsResult && collectedTestsResult.length == 2) {
-      const testCountString = collectedTestsResult[1];
-      testCount = parseInt(testCountString);
-    }
-
-    result.testCount = testCount;
-
-    // Все тесты прошли.
-    if (this.siemjPatterns.testsSucceeded.exec(siemjOutput)) {
-      result.testsStatus = true;
-      return;
-    }
-
-    // Тесты не прошли, разбираем ошибки.
+    const found = this.siemjPatterns.testRulesFound.exec(siemjOutput);
+    const success = result.testsStatus && !!found && this.siemjPatterns.testsSucceeded.test(siemjOutput);
     result.testsStatus = false;
+    if (!found) return;
+    result.testCount = Number(found[1]);
 
-    // Не все прошли, значит есть ошибки.
     const failedTestRegExp = this.siemjPatterns.testRulesFail;
 
     let t: RegExpExecArray | null;
@@ -275,20 +263,7 @@ export class SiemJOutputParser {
       const failedTestNumber = parseInt(t[1]);
       result.failedTestNumbers.push(failedTestNumber);
     }
-
-    // Тесты не прошли, ошибок не нашлось, значит они все ошибочные.
-    if (result.failedTestNumbers.length === 0) {
-      const failedTestNumbers = [...Array(testCount + 1).keys()];
-      failedTestNumbers.shift();
-      result.failedTestNumbers = failedTestNumbers;
-    }
-
-    // Тесты даже не запустились.
-    // Например, сырое событие без конверта.
-    // if(siemjOutput.includes(this.ERRORS_FOUND_SUBSTRING)) {
-    // 	result.testsStatus = false;
-    // 	return;
-    // }
+    result.testsStatus = success && result.failedTestNumbers.length === 0;
   }
 
   /**

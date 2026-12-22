@@ -1,5 +1,6 @@
 import * as os from 'os';
 
+import { ContentFileAdmission } from '../../../helpers/contentFileAdmission';
 import { DialogHelper } from '../../../helpers/dialogHelper';
 import { TestHelper } from '../../../helpers/testHelper';
 import { Command, RuleCommandParams } from '../../../models/command/command';
@@ -28,25 +29,28 @@ export class SaveAllCommand extends Command {
     }
 
     const rule = this.params.rule;
-    const oldTests = rule.getIntegrationTests();
-    const newTests = await this.getNewTests();
+    const oldTests = new Map(rule.getIntegrationTests().map(test => [test.getNumber(), test]));
+    const newTests = this.getNewTests(oldTests);
 
     if (
       this.params.skipUnchanged &&
-      newTests.length === oldTests.length &&
-      newTests.every((test, index) => test.hasSameContent(oldTests[index]))
+      newTests.length === oldTests.size &&
+      newTests.every(test => {
+        const oldTest = oldTests.get(test.getNumber());
+        return oldTest && test.hasSameContent(oldTest);
+      })
     ) {
       return false;
     }
 
-    rule.setIntegrationTests(newTests);
-    try {
-      await rule.saveIntegrationTests();
-    } catch (error) {
-      // При повторном запуске несохранённые изменения нужно обнаружить снова.
-      rule.setIntegrationTests(oldTests);
-      throw error;
+    const admission = new ContentFileAdmission();
+    for (const test of oldTests.values()) {
+      admission.plan(test.getTestCodeFilePath(), undefined, Buffer.from(test.getTestCode(), 'utf8'));
+      admission.plan(test.getRawEventsFilePath(), undefined, Buffer.from(test.getRawEvents(), 'utf8'));
     }
+    // The writer uses the current model's case IDs to distinguish updates from additions.
+    await rule.saveIntegrationTests(undefined, newTests, admission);
+    rule.setIntegrationTests(newTests);
 
     DialogHelper.showInfo(
       config.getMessage('View.IntegrationTests.Message.TestsSavedSuccessfully')
@@ -54,57 +58,48 @@ export class SaveAllCommand extends Command {
     return true;
   }
 
-  private async getNewTests(): Promise<IntegrationTest[]> {
-    const plainTests = this.params.tests as any[];
+  private getNewTests(oldTests: ReadonlyMap<number, IntegrationTest>): IntegrationTest[] {
+    const seen = new Set<number>();
+    return this.params.tests.map((plainTest) => {
+      // The legacy webview sends the case ID as a DOM attribute.
+      const id = String(plainTest?.number);
+      const number = Number(id);
+      if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(number) || seen.has(number)) {
+        throw new XpException(
+          this.params.config.getMessage('View.IntegrationTests.Message.InvalidTestNumbers')
+        );
+      }
+      seen.add(number);
 
-    // Проверяем, что все тесты - нормальные
-    plainTests.forEach((plainTest, index) => {
-      // Сырые события.
-      let rawEvents = plainTest?.rawEvents;
-      rawEvents = rawEvents ? rawEvents.trim() : '';
-      if (!rawEvents || rawEvents == '') {
+      let rawEvents = plainTest.rawEvents;
+      if (typeof rawEvents !== 'string' || !rawEvents.trim()) {
         throw new XpException(
           this.params.config.getMessage(
             'View.IntegrationTests.Message.SaveWithoutRawEvents',
-            plainTest.number ?? 0
+            number
           )
         );
       }
 
-      // Код теста.
-      const testCode = plainTest?.testCode;
-      if (!testCode || testCode == '') {
+      let testCode = plainTest.testCode;
+      if (typeof testCode !== 'string' || !testCode) {
         throw new XpException(
           this.params.config.getMessage(
             'View.IntegrationTests.Message.SaveWithoutTestCode',
-            plainTest.number ?? 0
+            number
           )
         );
       }
-    });
 
-    if (!plainTests.length) {
-      return [];
-    }
-
-    const oldTests = this.params.rule.getIntegrationTests();
-    const newTests = plainTests.map((plainTest, index) => {
-      const number = index + 1;
-      const newTest = IntegrationTest.create(number);
-      const oldTest = oldTests?.[index];
-
-      // Сырые события.
-      let rawEvents = plainTest?.rawEvents;
+      const newTest = IntegrationTest.create(number, this.params.rule.getDirectoryPath());
+      const oldTest = oldTests.get(number);
 
       // Из textarea новые строки только \n, поэтому надо их поправить под систему.
-      rawEvents = rawEvents.replace(/(?<!\\)\n/gm, os.EOL);
+      rawEvents = this.normalizeLineEndings(rawEvents).replace(/(?<!\\)\n/gm, os.EOL);
       if (oldTest && this.areTextContentsEqual(rawEvents, oldTest.getRawEvents())) {
         rawEvents = oldTest.getRawEvents();
       }
       newTest.setRawEvents(rawEvents);
-
-      // Код теста.
-      let testCode = plainTest?.testCode;
 
       // Проверяем наличие проверки ожидаемых событий
       if (
@@ -116,7 +111,7 @@ export class SaveAllCommand extends Command {
       }
 
       // Из textarea новые строки только \n, поэтому надо их поправить под систему.
-      testCode = testCode.replace(/(?<!\\)\n/gm, os.EOL);
+      testCode = this.normalizeLineEndings(testCode).replace(/(?<!\\)\n/gm, os.EOL);
       let compressedCode: string;
       try {
         compressedCode = TestHelper.compressTestCode(testCode);
@@ -140,28 +135,13 @@ export class SaveAllCommand extends Command {
       }
       newTest.setTestCode(compressedCode);
 
-      // Нормализованные события.
-      const normEvents = plainTest?.normEvents;
-      if (normEvents) {
-        let compressedNormEvents = TestHelper.compressTestCode(normEvents);
-        if (
-          oldTest &&
-          this.areTestCodesSemanticallyEqual(compressedNormEvents, oldTest.getNormalizedEvents())
-        ) {
-          compressedNormEvents = oldTest.getNormalizedEvents();
-        }
-        newTest.setNormalizedEvents(compressedNormEvents);
-      }
-
-      // Переносим статус из тестов до сохранения если такие же сырые события и код теста.
       if (oldTest) {
+        newTest.copyNormalizedEventsFrom(oldTest);
         IntegrationTest.updateTestStatus(oldTest, newTest);
       }
 
       return newTest;
     });
-
-    return newTests;
   }
 
   private areTextContentsEqual(left?: string, right?: string): boolean {

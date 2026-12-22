@@ -1,3 +1,4 @@
+import type { PublishNativeSchema } from '../../tools/nativeLspSchema';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -20,6 +21,19 @@ import { Correlation } from '../content/correlation';
 import { SiemjExecutionResult, SiemJOutputParser } from './siemJOutputParser';
 import { BuildArtifactsCache, BuildArtifactType } from './buildArtifactsCache';
 import { Log } from '../../extension';
+import { readIntegrationOutput } from '../tests/integrationOutputIdentity';
+import { inspectLocalization } from '../diagnostics/sdkLocalizationDiagnostics';
+import { hasLosslessJsonNumbers } from '../../helpers/jsonNumberSafety';
+import { UNSAFE_JSON_NUMBER_MESSAGE } from '../../helpers/losslessJson';
+import { PerformanceTrace } from '../../helpers/performanceTrace';
+import { IntegrationTest } from '../tests/integrationTest';
+
+export class EmptyNormalizationInputException extends XpException {}
+
+interface LocalizationCheckOptions {
+  checkLocalizationBranches?: boolean;
+  localizationsDirectory?: string;
+}
 
 export enum SIEMJVersion {
   First = 1,
@@ -93,6 +107,60 @@ export class SiemjManager {
       }
       return await run(builder.outputFolder);
     } finally {
+      await builder.dispose();
+    }
+  }
+
+  /** Prepared graph is run-local and all access ends before disposal. */
+  public async withPreparedNormalization<T>(rule: RuleBaseItem,
+    operation: (normalizeOne: (raw: string) => Promise<string>, prepareGraph?: () => Promise<string>) => Promise<T>
+  ): Promise<T> {
+    const root = rule.getContentRootPath(this.config);
+    const builder = this.getConfigBuilder(root);
+    const revision = this.config.getContentRevision();
+    let pending = Promise.resolve();
+    let active = true;
+    let ready = false;
+    const requireCurrent = () => {
+      if (this.token?.isCancellationRequested) throw new OperationCanceledException(this.config.getMessage('OperationWasAbortedByUser'));
+      if (this.config.getContentRevision() !== revision) throw new XpException('Content changed during normalization.');
+    };
+    const prepare = async () => {
+      requireCurrent();
+      if (!ready) {
+        const cache = await this.prepareNormalization(builder);
+        builder.addTablesSchemaBuilding();
+        this.checkExecution(await this.executeSiemjConfig(builder, cache));
+        ready = true;
+      }
+      return path.join(builder.outputFolder, this.config.getNormalizationsGraphFileName());
+    };
+    const schedule = (run: () => Promise<string>) => {
+      if (!active) return Promise.reject(new XpException('Normalization session is closed.'));
+      const result = pending.then(async () => {
+        if (!active) throw new XpException('Normalization session is closed.');
+        const output = await run();
+        requireCurrent();
+        return output;
+      });
+      pending = result.then(() => undefined, () => undefined);
+      return result;
+    };
+    try {
+      return await operation(rawFile => schedule(async () => {
+        await prepare();
+        const stage = this.getConfigBuilder(root, builder.outputFolder);
+        const normalized = path.join(builder.outputFolder, this.config.getNormalizedEventsFileName());
+        await fs.promises.rm(normalized, { force: true });
+        stage.addEventsNormalization({ rawEventsFilePath: rawFile });
+        this.checkExecution(await this.executeSiemjConfig(stage));
+        const text = TestHelper.removeFieldsFromJsonl(await FileSystemHelper.readContentFile(normalized), 'body');
+        if (!text.trim()) throw new EmptyNormalizationInputException('Normalizer returned no events.');
+        return TestHelper.sortNormalizedEventsJsonl(text);
+      }), () => schedule(prepare));
+    } finally {
+      active = false;
+      await pending;
       await builder.dispose();
     }
   }
@@ -250,16 +318,20 @@ export class SiemjManager {
 
   public async executeSiemjConfig(
     builder: AbstractSiemjConfBuilder,
-    cache?: BuildArtifactsCache
+    cache?: BuildArtifactsCache,
+    afterExecution?: () => Promise<void>,
+    deferPublication = false,
+    hasTableDeclarations?: boolean
   ): Promise<ExecutionResult & { parsed: SiemjExecutionResult }> {
     const { outputFolder, contentRootPath } = builder;
     await fs.promises.mkdir(path.join(outputFolder, 'temp'), { recursive: true });
-    if (!FileSystemHelper.checkIfFilesIsExisting(contentRootPath, /\.tl$/)) {
+    if (!(hasTableDeclarations ?? FileSystemHelper.checkIfFilesIsExisting(contentRootPath, /\.tl$/))) {
       await this.writeEmptyTables(outputFolder);
     }
 
     const siemjConfigPath = path.join(outputFolder, Configuration.SIEMJ_CONFIG_FILENAME);
     await fs.promises.writeFile(siemjConfigPath, builder.build());
+    builder.validateTestRuntime();
     const result = await this.config.getToolRunner().runSiemj(['-c', siemjConfigPath, 'main'], {
       encoding: this.config.getSiemjOutputEncoding(),
       outputChannel: this.config.getOutputChannel(),
@@ -271,28 +343,131 @@ export class SiemjManager {
     }
 
     const parsed = await (this.outputParser ?? builder.getOutputParser()).parse(result.output);
+    await afterExecution?.();
     const hasErrors = parsed.fileDiagnostics.some((file) =>
       file.diagnostics.some((d) => d.severity === vscode.DiagnosticSeverity.Error)
     );
     if (
-      !result.exitCode &&
+      !deferPublication && !result.exitCode &&
       !parsed.statusMessage &&
       !hasErrors &&
       !this.LAUNCH_ERROR_REGEXP.test(result.output)
     ) {
-      if (builder.buildsSchema) {
-        try {
-          if (!(await this.config.publishLspSchema(builder.schemaPath))) {
-            Log.warn('Table schema is missing or incomplete. Skipping cache update.');
-            return { ...result, parsed };
-          }
-        } catch (error) {
-          Log.warn('Failed to update the table list schema for LSP', error);
-        }
-      }
-      if (cache) await cache.commit();
+      await this.publishPreparedArtifacts(builder, cache);
     }
     return { ...result, parsed };
+  }
+
+  public async publishPreparedArtifacts(builder: AbstractSiemjConfBuilder, cache?: BuildArtifactsCache,
+    beforeWrite?: () => Promise<void>): Promise<void> {
+    const restoreSchema = !builder.buildsSchema && cache?.hasRestoredSchema();
+    // Building or committing artifacts can write immediately. A custom schema
+    // publisher may also write without using the hook.
+    if (beforeWrite && (builder.buildsSchema || cache?.hasArtifactsToBuild() ||
+        restoreSchema && this.config.publishLspSchema !== Configuration.prototype.publishLspSchema)) {
+      await beforeWrite();
+      beforeWrite = undefined;
+    }
+    if (builder.buildsSchema) {
+      try {
+        if (!(await this.config.publishLspSchema(builder.schemaPath))) {
+          Log.warn('Table schema is missing or incomplete. Skipping cache update.');
+          return;
+        }
+      } catch (error) {
+        Log.warn('Failed to update the table list schema for LSP', error);
+      }
+    }
+    if (restoreSchema) {
+      let verified: Promise<void> | undefined;
+      try {
+        await this.config.publishLspSchema(builder.schemaPath, true,
+          beforeWrite && (() => (verified ??= Promise.resolve().then(beforeWrite))));
+      } catch (error) {
+        // A failed freshness check aborts the run. Only schema I/O is advisory.
+        await verified;
+        Log.warn('Failed to restore the LSP schema from the build cache', error);
+      }
+    }
+    if (cache) await cache.commit();
+  }
+
+  /** Native startup needs only table declarations, never DBs, graphs or LSP settings. */
+  public async prepareNativeLspSchema(root: string, publish: PublishNativeSchema): Promise<boolean> {
+    const builder = this.getConfigBuilder(root);
+    const revision = this.config.getContentRevision();
+    const current = () => {
+      if (this.token?.isCancellationRequested) throw new OperationCanceledException(this.config.getMessage('OperationWasAbortedByUser'));
+      if (revision !== this.config.getContentRevision())
+        throw new XpException('Table declarations or SDK changed during schema compilation.');
+    };
+    try {
+      current();
+      const cache = await BuildArtifactsCache.create(this.config, root, builder.outputFolder, {
+        only: BuildArtifactType.TablesSchema, fenceSources: true, cancellationToken: this.token
+      });
+      let verified = false;
+      const verify = async () => {
+        current();
+        const fingerprint = await BuildArtifactsCache.sourceFingerprint(this.config, root, undefined,
+          this.token, BuildArtifactType.TablesSchema);
+        current();
+        if (fingerprint !== cache.getPreparedSourceFingerprint())
+          throw new XpException('Table declarations or SDK changed during schema compilation.');
+        verified = true;
+      };
+      current();
+      const hasTables = cache.hasTableDeclarations();
+      if (hasTables === false) return await publish(Buffer.from('{}'), true, verify);
+      if (hasTables !== true) throw new XpException('Cannot verify table declarations for XPLang.');
+      if (cache.hasRestoredSchema()) {
+        const restored = await fs.promises.readFile(builder.schemaPath);
+        if (await publish(restored, false, verify)) return true;
+        cache.requireTablesSchema();
+      }
+      builder.addTablesSchemaBuilding(true, true);
+      const execution = await this.executeSiemjConfig(builder, undefined, undefined, true, true);
+      if (!BuildArtifactsCache.isSuccessfulBuild(execution.parsed, execution.exitCode === 0))
+        throw new XpException(execution.parsed.statusMessage || this.config.getMessage('Error.CommonBuilding'));
+      const contents = await fs.promises.readFile(builder.schemaPath);
+      if (!await publish(contents, false, verify)) throw new XpException('The schema compiler did not produce a usable XPLang schema.');
+      if (verified) await cache.commit().catch(error => Log.warn('Failed to cache the startup table schema.', error));
+      return true;
+    } finally { await builder.dispose(); }
+  }
+
+  public async buildSchema(rule: RuleBaseItem): Promise<string> {
+    return this.buildSchemaForContentRoot(rule.getContentRootPath(this.config));
+  }
+
+  public async buildSchemaForContentRoot(root: string, publish = true): Promise<string> {
+    const builder = this.getConfigBuilder(root);
+    const revision = this.config.getContentRevision();
+    try {
+      const cache = await BuildArtifactsCache.create(this.config, root, builder.outputFolder, {
+        only: BuildArtifactType.TablesSchema, fenceSources: true, cancellationToken: this.token
+      });
+      if (cache.hasArtifactsToBuild()) {
+        builder.addTablesSchemaBuilding();
+        if (builder.buildsSchema) {
+          const execution = await this.executeSiemjConfig(builder, cache, async () => {
+            const current = await BuildArtifactsCache.sourceFingerprint(this.config, root, undefined,
+              this.token, BuildArtifactType.TablesSchema);
+            if (cache.getPreparedSourceFingerprint() !== current || revision !== this.config.getContentRevision()) {
+              throw new XpException('Table declarations or SDK changed during schema compilation.');
+            }
+          }, !publish);
+          this.checkExecution(execution);
+        } else {
+          await this.writeEmptyTables(builder.outputFolder);
+        }
+      } else if (publish) {
+        await this.config.publishLspSchema(builder.schemaPath, true);
+      }
+      return this.config.getActiveLspSchemaPath();
+    } finally {
+      await builder.dispose();
+    }
   }
 
   private checkExecution(result: ExecutionResult): void {
@@ -309,14 +484,15 @@ export class SiemjManager {
   public async buildLocalizationExamplesFromIntegrationTestResult(
     rule: RuleBaseItem,
     integrationTestsTmpDirPath: string,
-    testResultFiles: Map<string, IResultTestFiles>
+    testResultFiles: Map<string, IResultTestFiles>,
+    options?: LocalizationCheckOptions
   ): Promise<LocalizationExample[]> {
     const contentFullPath = rule.getPackagePath(this.config);
     if (!fs.existsSync(contentFullPath)) {
       throw new FileSystemException(`Директория контента '${contentFullPath}' не существует`);
     }
 
-    if (!fs.existsSync(integrationTestsTmpDirPath)) {
+    if (GetSIEMJVersion(this.config) === SIEMJVersion.First && !fs.existsSync(integrationTestsTmpDirPath)) {
       throw new FileSystemException(
         `Файлы интеграционных тестов по пути '${integrationTestsTmpDirPath}' не были получены`
       );
@@ -345,50 +521,45 @@ export class SiemjManager {
           }
         }
 
-        return this.buildLocalizationExamples(rule, correlateEvents, integrationTestsTmpDirPath);
+        return this.buildLocalizationExamples(rule, correlateEvents, integrationTestsTmpDirPath, options);
 
       case SIEMJVersion.Second:
         for (const [, resultFiles] of testResultFiles) {
-          let correlateEventsFileContent = await this.config.readTextFile(
-            resultFiles.actualEventsFilePath
-          );
+          let correlateEventsFileContent = await readIntegrationOutput(resultFiles, resultFiles.actualEventsFilePath, this.config);
           correlateEventsFileContent = correlateEventsFileContent.trimEnd();
           if (correlateEventsFileContent) {
             correlateEvents.push(correlateEventsFileContent);
           }
         }
 
-        return this.buildLocalizationExamples(rule, correlateEvents, integrationTestsTmpDirPath);
+        return this.buildLocalizationExamples(rule, correlateEvents, integrationTestsTmpDirPath, options);
     }
   }
 
   public async buildLocalizationExamples(
     rule: RuleBaseItem,
     correlateEvents: string[],
-    tmpDirectoryPath: string
+    tmpDirectoryPath: string,
+    options?: LocalizationCheckOptions
   ): Promise<LocalizationExample[]> {
+    if (options?.checkLocalizationBranches) return this.buildCheckedLocalizationExamples(rule, correlateEvents);
     const contentFullPath = rule.getPackagePath(this.config);
     if (!fs.existsSync(contentFullPath)) {
       throw new FileSystemException(`Директория контента '${contentFullPath}' не существует`);
     }
 
-    if (!fs.existsSync(tmpDirectoryPath)) {
-      throw new FileSystemException(
-        `Файлы интеграционных тестов по пути '${tmpDirectoryPath}' не были получены`
-      );
-    }
-
-    // Собираем все коррелированные события вместе и записываем их в файл.
-    const correlateEventsContent = correlateEvents.filter((j) => j).join(os.EOL);
-    const allCorrelateEventsFilePath = path.join(tmpDirectoryPath, this.ALL_CORR_EVENTS_FILENAME);
-    await FileSystemHelper.writeContentFile(allCorrelateEventsFilePath, correlateEventsContent);
-
     const configBuilder = this.getConfigBuilder(rule.getContentRootPath(this.config));
     try {
-      configBuilder.addLocalizationsBuilding({
-        rulesSrcPath: rule.getDirectoryPath(),
-        force: true
-      });
+      const correlateEventsContent = correlateEvents.filter(Boolean).join(os.EOL);
+      const allCorrelateEventsFilePath = path.join(configBuilder.outputFolder, this.ALL_CORR_EVENTS_FILENAME);
+      await fs.promises.mkdir(configBuilder.outputFolder, { recursive: true });
+      await fs.promises.writeFile(allCorrelateEventsFilePath, correlateEventsContent);
+      if (options?.localizationsDirectory) {
+        const name = this.config.getLangsDirName();
+        await fs.promises.cp(path.join(options.localizationsDirectory, name), path.join(configBuilder.outputFolder, name), { recursive: true });
+      } else {
+        configBuilder.addLocalizationsBuilding({ rulesSrcPath: rule.getDirectoryPath(), force: true });
+      }
       configBuilder.addLocalizationForCorrelatedEvents(allCorrelateEventsFilePath);
       this.checkExecution(await this.executeSiemjConfig(configBuilder));
 
@@ -404,6 +575,50 @@ export class SiemjManager {
     } finally {
       await configBuilder.dispose();
     }
+  }
+
+  /** Owner-local normal/marker probes only: no integration replay, graph preparation or KB discovery. */
+  private async buildCheckedLocalizationExamples(rule: RuleBaseItem, correlateEvents: string[]): Promise<LocalizationExample[]> {
+    const events = correlateEvents.flatMap(text => text.split(/\r?\n/).filter(line => line.trim()).map(line => {
+      if (!hasLosslessJsonNumbers(line)) throw new XpException(UNSAFE_JSON_NUMBER_MESSAGE);
+      const event = JSON.parse(line);
+      if (!event || typeof event !== 'object' || Array.isArray(event)) throw new XpException('Localization input is not an event.');
+      return event as Record<string, unknown>;
+    })).filter(event => !(rule instanceof Correlation) || event.correlation_name === rule.getDeclaredName());
+    if (!events.length) return [];
+    let inspection: Awaited<ReturnType<typeof inspectLocalization>>;
+    try {
+      inspection = await inspectLocalization(this.config, rule.getDirectoryPath(), events.map((event,eventIndex) => ({
+        event, eventIndex, testPath: rule.getFilePath()
+      })), this.token);
+    } catch (error) {
+      if (this.token?.isCancellationRequested)
+        throw new OperationCanceledException(this.config.getMessage('OperationWasAbortedByUser'));
+      throw error;
+    }
+    if (this.token?.isCancellationRequested)
+      throw new OperationCanceledException(this.config.getMessage('OperationWasAbortedByUser'));
+    const examples = new Map<string, LocalizationExample>();
+    const byEvent = new Map<number, typeof inspection.diagnostics>();
+    for (const diagnostic of inspection.diagnostics) {
+      const group = byEvent.get(diagnostic.eventIndex) ?? [];
+      group.push(diagnostic);byEvent.set(diagnostic.eventIndex,group);
+    }
+    for (let index=0;index<events.length;index++) {
+      const diagnostics = byEvent.get(index) ?? [];
+      const example = new LocalizationExample();
+      example.correlationName = events[index].correlation_name as string;
+      example.ruText = diagnostics.find(diagnostic => diagnostic.language === 'ru')?.renderedText ?? '';
+      example.enText = diagnostics.find(diagnostic => diagnostic.language === 'en')?.renderedText ?? '';
+      example.emptyFields = [...new Set(diagnostics.flatMap(diagnostic => diagnostic.missingFields))];
+      example.inspection = {diagnostics, issues:inspection.issues};
+      // Keep branch identity and missing fields distinct even when visible texts coincide.
+      const key = JSON.stringify([example.correlationName,example.ruText,example.enText,
+        diagnostics.map(diagnostic => [diagnostic.language,diagnostic.status,diagnostic.localizationId,diagnostic.missingFields])]);
+      const previous = examples.get(key);
+      if (previous) previous.eventsCount++; else examples.set(key,example);
+    }
+    return [...examples.values()];
   }
 
   private async readCurrentLocalizationExample(

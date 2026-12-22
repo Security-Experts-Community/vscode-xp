@@ -1,3 +1,11 @@
+import { TestScenario } from './testScenario';
+import { compressJsonTestBlocks } from './jsonTestBlocks';
+import { hasLosslessJsonNumbers, preservesJsonMembers } from './jsonNumberSafety';
+import { isLosslessJsonObject, losslessJsonTruthy, matchesLosslessEventSubset, parseLosslessJson, stringifyLosslessJson, UNSAFE_JSON_NUMBER_MESSAGE } from './losslessJson';
+import { contentMutationMessage } from './contentMutationMessages';
+import { missingNormalizationHost, normalizationImplicitFields } from '../models/tests/normalizationEventPolicy';
+import { preserveJsonExpectationLayout } from './jsonExpectationLayout';
+import { isEventAssertionField, preserveServiceExpectationFields } from '../models/tests/eventAssertionPolicy';
 import * as os from 'os';
 import * as vscode from 'vscode';
 
@@ -28,6 +36,8 @@ export const EVENT_MIME_TYPES = [
 
 export type EventMimeType = (typeof EVENT_MIME_TYPES)[number];
 
+const PROCESS_SYSTEM_ID = /(?:^|\.)process(?:\.[^.]+)*\.system_id$/;
+
 export const EVENT_PRIORITY_FIELDS = ['subject', 'action', 'object', 'status'];
 
 export interface LocalizationTextPart {
@@ -57,7 +67,14 @@ export class TestHelper {
    * @returns ожидает ли тест отсутствие события
    */
   public static isNegativeTest(testCode: string): boolean {
-    return /expect\s*(not|0)\s*{/gm.test(testCode);
+    let scenario: TestScenario;
+    try { scenario = new TestScenario(testCode ?? ''); }
+    catch { return false; }
+    const cardinalities = scenario.directives.filter(directive => directive.kind === 'expectation' && directive.jsonEnd !== undefined)
+      .map(directive => directive.cardinality);
+    const zero = (value: string) => value === 'not' || /^0+$/.test(value ?? '');
+    const positive = (value: string) => value === 'any' || /^\d*[1-9]\d*$/.test(value ?? '');
+    return cardinalities.some(zero) && !cardinalities.some(positive);
   }
 
   public static removeKeys(
@@ -178,33 +195,25 @@ export class TestHelper {
    * @returns наиболее подходящие условию теста события
    */
   public static selectEventsClosestToExpected(jsons: string[], expectedEvent: string): string[] {
-    const expectedObject = TestHelper.parseExpectedEvent(expectedEvent);
-    if (!expectedObject) {
-      return jsons;
-    }
+    let expected: unknown;
+    try { expected = parseLosslessJson(expectedEvent); }
+    catch { return jsons; }
+    if (!isLosslessJsonObject(expected)) return jsons;
+    const fields = Object.keys(expected).filter(isEventAssertionField);
+    if (!fields.length) return jsons;
 
-    const expectedEntries = Object.entries(expectedObject);
-    if (expectedEntries.length === 0) {
-      return jsons;
-    }
-
-    const scoredEvents = TestHelper.parseEvents(jsons).map((event) => {
-      const matchedFieldsCount = expectedEntries.filter(
-        ([key, value]) => JSON.stringify(event.object[key]) === JSON.stringify(value)
-      ).length;
-      return { json: event.json, matchedFieldsCount };
+    const scored = jsons.flatMap((json) => {
+      try {
+        const actual = parseLosslessJson(json);
+        if (!isLosslessJsonObject(actual)) return [];
+        const score = fields.filter(field => matchesLosslessEventSubset({ [field]: expected[field] }, actual)).length;
+        return [{ json: json.trim(), score }];
+      } catch {
+        return [];
+      }
     });
-
-    // Ни одно поле условия не совпало: фактические события отличаются от ожидаемого и тест не проходит,
-    // выбрать одно из событий по условию нельзя, поэтому ничего не отбрасываем.
-    const maxMatchedFieldsCount = Math.max(...scoredEvents.map((e) => e.matchedFieldsCount));
-    if (maxMatchedFieldsCount === 0) {
-      return jsons;
-    }
-
-    return scoredEvents
-      .filter((e) => e.matchedFieldsCount === maxMatchedFieldsCount)
-      .map((e) => e.json);
+    const best = scored.reduce((maximum, entry) => Math.max(maximum, entry.score), 0);
+    return best ? scored.filter(entry => entry.score === best).map(entry => entry.json) : jsons;
   }
 
   private static parseExpectedEvent(expectedEvent: string): Record<string, unknown> | undefined {
@@ -309,45 +318,53 @@ export class TestHelper {
    * @param testCode строка с ожидаемым событием в json
    * @returns результирующее ожидаемое событие в json
    */
-  public static cleanSortFormatExpectedEventTestCode(expectedEvent: string): string {
+  public static cleanSortFormatExpectedEventTestCode(
+    expectedEvent: string,
+    existingExpectedEvent?: string,
+    preserveLabels: boolean | 'existing' = false
+  ): string {
+    if (!hasLosslessJsonNumbers(expectedEvent) ||
+        (existingExpectedEvent?.trim() && !hasLosslessJsonNumbers(existingExpectedEvent)))
+      throw new XpException(UNSAFE_JSON_NUMBER_MESSAGE);
     try {
       let object = JSON.parse(expectedEvent);
-      object = TestHelper.removeKeys(
-        object,
-        [
-          'body', // Встречается в нормализованных (обогащенных) событиях
+      object = TestHelper.removeKeys(object, [
+        'body', // Встречается в нормализованных (обогащенных) событиях
 
-          '_subjects',
-          '_objects',
-          '_rule',
+        '_subjects',
+        '_objects',
+        '_rule',
 
-          'time',
+        'time',
 
-          'taxonomy_version',
-          'generator.version',
-          'generator.type',
+        'taxonomy_version',
+        'generator.version',
+        'generator.type',
 
-          'count', // Количество агрегированных инцидентов
+        'count', // Количество агрегированных инцидентов
 
-          'uuid',
-          'incident.name',
+        'uuid',
+        'system_id',
+        'incident.name',
 
-          'primary_siem_app_id',
-          'siem_id',
-          'origin_app_id',
+        'primary_siem_app_id',
+        'siem_id',
+        'origin_app_id',
 
-          'normalized',
-          'labels',
+        'normalized',
 
-          'subevents',
-          'subevents.time',
+        'subevents',
+        'subevents.time',
 
-          TestHelper.APPLIED_ENRICHMENT_RULES_FIELD
-        ],
-        TestHelper.PROCESS_SYSTEM_ID_SUFFIX
-      );
-      object = JsHelper.sortObjectKeys(object);
-      return JsHelper.formatJsonObject(object);
+        TestHelper.APPLIED_ENRICHMENT_RULES_FIELD
+      ]);
+      if (preserveLabels === 'existing') {
+        // Integration replacements update an explicit assertion normally, but never
+        // infer a new one from nondeterministically ordered enrichment labels.
+        const existing = existingExpectedEvent?.trim() ? JSON.parse(existingExpectedEvent) : {};
+        if (!Object.prototype.hasOwnProperty.call(existing, 'labels')) object = TestHelper.removeKeys(object, ['labels']);
+      } else if (!preserveLabels) object = TestHelper.removeKeys(object, ['labels']);
+      return TestHelper.cleanGeneratedExpectedEvent(JSON.stringify(object), existingExpectedEvent);
     } catch (error) {
       throw new XpException('Полученные данные не являются событием формата json', error);
     }
@@ -495,29 +512,33 @@ export class TestHelper {
     return undefined;
   }
 
-  public static cleanModularTestResult(formattedTestCode: string): string {
+  public static cleanModularTestResult(formattedTestCode: string, keepEnrichmentLabels = false,
+    retainActualProcessFields = false): string {
     if (!formattedTestCode) {
       return '';
     }
+    if (!hasLosslessJsonNumbers(formattedTestCode)) {
+      JSON.parse(formattedTestCode); // Validate, but never reserialize a rounded object.
+      return formattedTestCode;
+    }
 
     let object = JSON.parse(formattedTestCode);
-    object = TestHelper.removeKeys(
-      object,
-      [
-        'generator.version',
-        'uuid',
-        'siem_id',
-        'labels',
+    object = TestHelper.removeKeys(object, [
+      'generator.version',
+      'uuid',
+      'siem_id',
+      ...(keepEnrichmentLabels ? [] : ['labels']),
 
-        '_rule',
-        '_subjects',
-        '_objects',
+      '_rule',
+      '_subjects',
+      '_objects',
 
-        'subevents',
-        'subevents.time'
-      ],
-      TestHelper.PROCESS_SYSTEM_ID_SUFFIX
-    );
+      'subevents',
+      'subevents.time'
+    ]);
+    if (!retainActualProcessFields) {
+      for (const key of Object.keys(object)) if (PROCESS_SYSTEM_ID.test(key)) delete object[key];
+    }
     object = JsHelper.sortObjectKeys(object);
     return JsHelper.formatJsonObject(object);
   }
@@ -573,8 +594,8 @@ export class TestHelper {
    * @param isStrict обязательно ли должен встретиться JSON в строке
    * @returns строка с сырыми событиями, в которых json-события сжаты
    */
-  public static compressJsonRawEvents(rawEvents: string, isStrict = false): string {
-    return this.compressFormattedJsons(rawEvents, /^{$[\s\S]+?^}/gm, isStrict);
+  public static compressJsonRawEvents(rawEvents: string, isStrict = false, preserveBoundarySpace = false): string {
+    return compressJsonTestBlocks(rawEvents, false, isStrict, !isStrict, preserveBoundarySpace);
   }
 
   /**
@@ -584,7 +605,7 @@ export class TestHelper {
    * @returns
    */
   public static compressTestCode(testCode: string, isStrict = false): string {
-    return this.compressFormattedJsons(testCode, /{$[\s\S]+?^}/gm, isStrict);
+    return compressJsonTestBlocks(testCode, true, isStrict);
   }
 
   /**
@@ -594,43 +615,8 @@ export class TestHelper {
    * @param isStrict обязательно ли должен встретиться JSON в строке
    * @returns
    */
-  public static compressFormattedJsons(input: string, regEx: RegExp, isStrict = false): string {
-    let comNormEventResult: RegExpExecArray | null;
-    let compressedJson = input;
-
-    let isJsonDetected = false;
-    if (!isStrict) {
-      isJsonDetected = true;
-    }
-    while ((comNormEventResult = regEx.exec(input))) {
-      if (comNormEventResult.length != 1) {
-        continue;
-      }
-
-      isJsonDetected = true;
-      const jsonRawEvent = comNormEventResult[0];
-      try {
-        const jsonObject = JSON.parse(jsonRawEvent);
-        const compressedEventString = JSON.stringify(jsonObject);
-
-        compressedJson = compressedJson.replace(jsonRawEvent, function () {
-          return compressedEventString;
-        });
-      } catch (error) {
-        throw new XpException(
-          'Не удалось распарсить JSON. Проверьте корректность сохраняемых данных',
-          error
-        );
-      }
-    }
-
-    if (!isJsonDetected) {
-      throw new XpException(
-        'Не удалось обнаружить JSON. Проверьте корректность сохраняемых данных и выбираемый конверт'
-      );
-    }
-
-    return compressedJson.trim();
+  public static compressFormattedJsons(input: string, _regEx: RegExp, isStrict = false): string {
+    return compressJsonTestBlocks(input, true, isStrict);
   }
 
   public static removeFieldsFromJsonl(jsonlStr: string, ...fields: string[]): string {
@@ -639,18 +625,18 @@ export class TestHelper {
       const jsonLines = StringHelper.splitTextOnLines(jsonlStr);
 
       jsonlCleaned = jsonLines
-        .map((nes) => JSON.parse(nes))
+        .map((nes) => hasLosslessJsonNumbers(nes) ? JSON.parse(nes) : parseLosslessJson(nes))
         .map((neo) => {
           // Очищаем поля из списка.
           for (const field of fields) {
-            if (neo[field]) {
+            if (losslessJsonTruthy(neo[field])) {
               delete neo[field];
             }
           }
 
           return neo;
         })
-        .map((neo) => JSON.stringify(neo))
+        .map((neo) => stringifyLosslessJson(neo))
         .join(os.EOL);
     } catch (error) {
       throw new XpException(`Ошибка очистки JSON от полей: ${fields.join(', ')}`, error);
@@ -668,9 +654,10 @@ export class TestHelper {
       return jsonlStr;
     }
     return StringHelper.splitTextOnLines(jsonlStr)
-      .filter((line) => line.trim())
-      .map((line) => {
+      .filter(line => line.trim())
+      .map(line => {
         try {
+          if (!hasLosslessJsonNumbers(line)) { JSON.parse(line); return line; }
           const obj = JSON.parse(line);
           const sorted = JsHelper.sortEventKeys(obj, EVENT_PRIORITY_FIELDS);
           return JsHelper.formatJsonObject(sorted);
@@ -872,39 +859,31 @@ export class TestHelper {
   }
 
   public static formatTestCodeAndEvents(testCode: string, priorityFields: string[] = []): string {
-    const compressedNormalizedEventReg = /({\S.+})\s*$/gm;
-
-    let formattedTestCode = testCode;
-    let comNormEventResult: RegExpExecArray | null;
-    while ((comNormEventResult = compressedNormalizedEventReg.exec(testCode))) {
-      if (comNormEventResult.length != 2) {
-        continue;
-      }
-
-      const compressedEvent = comNormEventResult[1];
-      const escapedCompressedEvent = TestHelper.escapeRawEvent(compressedEvent);
-
-      // Форматируем событие и сортируем поля объекта, чтобы поля групп типа subject.* были рядом.
+    if (!testCode) return testCode;
+    const eol = testCode.includes('\r\n') ? '\r\n' : '\n';
+    let scenario: TestScenario;
+    try { scenario = new TestScenario(testCode); }
+    catch { return testCode; }
+    const directives = scenario.directives;
+    let result = testCode;
+    for (const directive of directives.slice().reverse()) {
+      const { jsonStart, jsonEnd } = directive;
+      if (jsonStart === undefined || jsonEnd === undefined) continue;
+      const json = testCode.slice(jsonStart, jsonEnd);
+      if (json.includes('\n') || !hasLosslessJsonNumbers(json)) continue;
       try {
-        const compressEventJson = JSON.parse(escapedCompressedEvent);
-        // С пустым priorityFields поля сортируются просто по алфавиту.
-        const orderedCompressEventJson = JsHelper.sortEventKeys(compressEventJson, priorityFields);
-        const formattedEvent = JsHelper.formatJsonObject(orderedCompressEventJson);
-        formattedTestCode = formattedTestCode.replace(compressedEvent, function () {
-          return formattedEvent;
-        });
-      } catch (error) {
-        // Если не удалось отформатировать, пропускаем и пишем в лог.
-        Log.error(error, `Не удалось отформатировать событие ${compressedEvent}`);
-        continue;
+        const { parsed, strict } = TestScenario.parseScenarioObject(json);
+        if (!strict || !isLosslessJsonObject(parsed)) continue;
+        const ordered = JsHelper.sortEventKeys(parsed, priorityFields);
+        const formatted = JsHelper.formatJsonObject(ordered).replace(/\r?\n/g, eol);
+        if (preservesJsonMembers(json, formatted)) result = result.slice(0, jsonStart) + formatted + result.slice(jsonEnd);
+      } catch {
+        // Rendering cannot fix invalid input. Keep it visible for editing.
       }
     }
-
-    return formattedTestCode;
+    return result;
   }
 
-  // Пока не используется, может пригодиться в дальнейшем.
-  // Если при сжатии понадобится сортировка.
   public static minifyJSONInText(testCode: string): string {
     const compressedNormalizedEventReg = /\{.*?\}$/gms;
 
@@ -1114,7 +1093,6 @@ export class TestHelper {
 
   public static APPLIED_ENRICHMENT_RULES_FIELD = '_applied_enrichment_rules';
   // Идентификатор процесса в системе-источнике меняется от прогона к прогону.
-  private static readonly PROCESS_SYSTEM_ID_SUFFIX = '.process.system_id';
 
   private static CORRELATION_NAME_COMPARE_REGEX = /correlation_name\s*==\s*"(\w+)"/gm;
   private static LOWER_CORRELATION_NAME_COMPARE_REGEX =
@@ -1124,4 +1102,68 @@ export class TestHelper {
     /in_list\s*\(\s*(\[[\w\W]+\])\s*,\s*lower\s*\(\s*correlation_name\s*\)/gm;
   private static INLIST_CORRELATION_NAME_REGEX =
     /in_list\s*\(\s*(\[[^)]+\])\s*,\s*correlation_name\s*\)/gm;
+
+
+  /** SDK-compatible JSON blocks, without gratuitously stripping the file's outer layout. */
+  public static compressTestCodePreservingLayout(testCode: string): string {
+    const compressed = TestHelper.compressTestCode(testCode);
+    return (/^\s*/.exec(testCode)?.[0] ?? '') + compressed + (/\s*$/.exec(testCode)?.[0] ?? '');
+  }
+
+
+  /** Runtime IDs/bookkeeping are omitted only from generated expectations, never raw/actual data. */
+  public static cleanGeneratedExpectedEvent(
+    actualEvent: string,
+    existingExpectedEvent?: string
+  ): string {
+    if (!hasLosslessJsonNumbers(actualEvent) ||
+        (existingExpectedEvent?.trim() && !hasLosslessJsonNumbers(existingExpectedEvent)))
+      throw new XpException(UNSAFE_JSON_NUMBER_MESSAGE);
+    const object = JSON.parse(actualEvent);
+    if (!object || typeof object !== 'object' || Array.isArray(object)) {
+      throw new XpException('Ожидается одно JSON-событие. Несколько фактических событий нужно проверять явно.');
+    }
+    let existing: Record<string, unknown> = {};
+    if (existingExpectedEvent?.trim()) {
+      existing = JSON.parse(existingExpectedEvent);
+    }
+    for (const key of Object.keys(object)) {
+      if (PROCESS_SYSTEM_ID.test(key)) delete object[key];
+    }
+    // Explicit user assertions retain both the key and its value; do not substitute a new SDK id.
+    for (const [key, value] of Object.entries(existing)) {
+      if (PROCESS_SYSTEM_ID.test(key)) object[key] = value;
+    }
+    if (!Object.prototype.hasOwnProperty.call(existing, TestHelper.APPLIED_ENRICHMENT_RULES_FIELD))
+      delete object[TestHelper.APPLIED_ENRICHMENT_RULES_FIELD];
+    if (existing._dropped === true && object._dropped === true) {
+      // The discarded payload is not an implicit assertion. Correct only authored fields.
+      for (const field of Object.keys(object))
+        if (!Object.prototype.hasOwnProperty.call(existing, field)) delete object[field];
+      for (const field of Object.keys(existing))
+        if (isEventAssertionField(field) && !Object.prototype.hasOwnProperty.call(object, field))
+          throw new XpException('В отброшенном событии нет явно проверяемого поля. Проверьте ожидание вручную.');
+    }
+    return JsHelper.formatJsonObject(JsHelper.sortObjectKeys(preserveServiceExpectationFields(existing, object)));
+  }
+
+
+  public static cleanNormalizationExpectedEvent(actualEvent: string, existingExpectedEvent?: string, appendixFqdn = false): string {
+    // Retain the same lossless-number and explicit service-ID safeguards as the unit editor.
+    const object = JSON.parse(TestHelper.cleanGeneratedExpectedEvent(actualEvent, existingExpectedEvent));
+    const existing = existingExpectedEvent?.trim() ? JSON.parse(existingExpectedEvent) : {};
+    const missing = missingNormalizationHost(existing, object);
+    if (missing) throw new XpException(contentMutationMessage(
+      `В результате нет проверяемого поля ${missing}. Замена отменена. Проверьте формулу и настройку xpConfig.normalizationUnitAppendix.`,
+      `The actual event lacks the asserted field ${missing}. Replacement cancelled. Check the formula and xpConfig.normalizationUnitAppendix.`));
+    for (const field of ['time', 'recv_time']) {
+      if (Object.prototype.hasOwnProperty.call(existing, field) && existing[field]) object[field] = existing[field];
+    }
+    for (const field of normalizationImplicitFields(object, appendixFqdn)) {
+      if (!Object.prototype.hasOwnProperty.call(existing, field)) delete object[field];
+    }
+    const formatted = JsHelper.formatJsonObject(JsHelper.sortObjectKeys(object));
+    return existingExpectedEvent?.trim()
+      ? preserveJsonExpectationLayout(existingExpectedEvent, formatted, { multilineEmptyObject: true }) : formatted;
+  }
 }

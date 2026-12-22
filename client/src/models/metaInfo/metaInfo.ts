@@ -22,38 +22,56 @@ interface YamlNode {
   children: YamlNode[];
 }
 
-export class MetaInfo {
-  public static async fromFile(ruleDirFullPath: string): Promise<MetaInfo> {
-    const metaInfoFullPath = path.join(ruleDirFullPath, this.METAINFO_FILENAME);
+interface MetadataWrite {
+  file: string;
+  content: string;
+  expectedBytes: Buffer | undefined;
+  markSaved(): void;
+}
 
-    if (!fs.existsSync(metaInfoFullPath)) {
+export class MetaInfo {
+  public static async fromFile(
+    ruleDirFullPath: string,
+    parseYaml: (text: string) => unknown = text => YamlHelper.parse(text)
+  ): Promise<MetaInfo> {
+    const metaInfoFullPath = path.join(ruleDirFullPath, this.METAINFO_FILENAME);
+    const bytes = await this.readBytes(metaInfoFullPath);
+
+    if (bytes === undefined) {
       // Заполнение по умолчанию.
       const emptyMetainfo = new MetaInfo();
       emptyMetainfo.setDirectoryPath(ruleDirFullPath);
 
       const defaultRuleName = path.basename(ruleDirFullPath);
       emptyMetainfo.setName(defaultRuleName);
+      this.sources.set(emptyMetainfo, { file: metaInfoFullPath, bytes });
 
       return emptyMetainfo;
     }
 
     // Yaml parsing
-    const yamlContent = await FileSystemHelper.readContentFile(metaInfoFullPath);
-    const metaInfoAsInFile = YamlHelper.parse(yamlContent);
+    const yamlContent = bytes.toString('utf8');
+    const metaInfoAsInFile = parseYaml(yamlContent);
 
     const metaInfo = MetaInfo.create(metaInfoAsInFile);
     metaInfo.setDirectoryPath(ruleDirFullPath);
-    this.sources.set(metaInfo, yamlContent);
+    this.sources.set(metaInfo, { file: metaInfoFullPath, bytes });
 
     // Yaml comments parsing
-    const commentsResult = /^########$[\s\S]+^########$/gm.exec(yamlContent);
-    if (!commentsResult || commentsResult.length !== 1) {
-      return metaInfo;
-    }
-
-    const comments = commentsResult[0];
-    metaInfo.setComments(comments);
+    metaInfo.setComments(this.readComments(yamlContent));
     return metaInfo;
+  }
+
+  private static readComments(yaml: string): string | undefined {
+    return /^########\r?$[\s\S]+^########(?=\r?$)/gm.exec(yaml)?.[0];
+  }
+
+  private static async readBytes(file: string): Promise<Buffer | undefined> {
+    try { return await fs.promises.readFile(file); }
+    catch (error) {
+      if (error.code === 'ENOENT') return undefined;
+      throw error;
+    }
   }
 
   public static create(metaInfoAsInFile: any): MetaInfo {
@@ -236,80 +254,6 @@ export class MetaInfo {
       return new ParseException(Configuration.get().getMessage(`View.Metainfo.Message.${key}`, ...args));
     } catch {
       return new ParseException(fallback);
-    }
-  }
-
-  private metadataFields(): unknown[] {
-    return [
-      this.Name, this.ObjectId, this.Created, this.KnowledgeHolders ?? [], this.Usecases ?? [],
-      this.Falsepositives ?? [], this.References ?? [], this.Improvements ?? [], this.ContentLabels ?? [],
-      this.DataSources.map(source => ({ ...source })), this.ATTACK.map(attack => ({ ...attack })),
-      this.EventDescriptions.map(event => [event.getCriteria(), event.getLocalizationId()])
-    ];
-  }
-
-  private async saveFilterNames(file: string, source: string, original: Record<string, unknown>): Promise<void> {
-    const expected = structuredClone(original);
-    this.updateFilterNames(expected);
-    const oldNames = (MetaInfo.filterLocation(original).Filter as { Name?: Record<string, string> })?.Name;
-    const newNames = (MetaInfo.filterLocation(expected).Filter as { Name?: Record<string, string> })?.Name;
-    if (isDeepStrictEqual(oldNames, newNames)) return;
-
-    const filterPath = MetaInfo.filterLocation(expected) === expected ? ['Filter'] : ['ExpertContext', 'Filter'];
-    let updated = source;
-    for (const language of ['ru', 'en']) {
-      if (oldNames?.[language] !== newNames?.[language]) {
-        updated = MetaInfo.editYamlField(updated, [...filterPath, 'Name', language], newNames?.[language]);
-      }
-    }
-
-    const dateLocation = (expected.ExpertContext || expected) as Record<string, unknown>;
-    if (typeof dateLocation.Updated === 'string' && dateLocation.Updated) {
-      const formatted = DateHelper.dateToString(new Date());
-      if (dateLocation.Updated !== formatted) {
-        const datePath = dateLocation === expected ? ['Updated'] : ['ExpertContext', 'Updated'];
-        updated = MetaInfo.editYamlField(updated, datePath, formatted);
-        dateLocation.Updated = formatted;
-      }
-    }
-
-    if (!isDeepStrictEqual(YamlHelper.parse(updated), expected)) {
-      throw MetaInfo.preserveError('Filter.Name');
-    }
-    await MetaInfo.writeIfCurrent(file, source, updated);
-    MetaInfo.sources.set(this, updated);
-    const saved = MetaInfo.create(expected);
-    this.AsInFile = saved.AsInFile;
-    if (saved.Updated) this.setUpdatedDate(saved.Updated);
-  }
-
-  private static async writeIfCurrent(file: string, source: string, updated: string): Promise<void> {
-    const absolute = path.resolve(file);
-    const key = process.platform === 'win32' ? absolute.toLowerCase() : absolute;
-    const previous = this.writes.get(key);
-    const write = async () => {
-      let current: Buffer;
-      try {
-        current = await fs.promises.readFile(file);
-      } catch (error) {
-        if (error.code === 'ENOENT') throw this.changedOnDisk();
-        throw error;
-      }
-      const encoding = FileSystemHelper._fileEncoding;
-      const next = Buffer.from(updated, encoding);
-      if (current.equals(next)) return;
-      // Comparing raw bytes also rejects lossy UTF-8 decoding.
-      if (!current.equals(Buffer.from(source, encoding))) {
-        throw this.changedOnDisk();
-      }
-      await fs.promises.writeFile(file, next);
-    };
-    const pending = previous ? previous.then(write, write) : write();
-    this.writes.set(key, pending);
-    try {
-      await pending;
-    } finally {
-      if (this.writes.get(key) === pending) this.writes.delete(key);
     }
   }
 
@@ -620,192 +564,250 @@ export class MetaInfo {
     this.EventDescriptions = [];
   }
 
+
   /**
-   * Сериализует метаинформацию в yaml.
-   * @param currentYaml текущее содержимое файла, отступы которого надо сохранить
+   * Сериализует метаинформацию в YAML.
+   * @param currentYaml текущее содержимое файла, оформление которого надо сохранить
    */
   public async toString(currentYaml?: string): Promise<string> {
-    this.updateFilterNames(this.AsInFile);
-    this.setUpdatedDate(new Date());
+    const saved = currentYaml === undefined ? undefined : MetaInfo.parseMapping(currentYaml);
+    return this.render(currentYaml, saved, saved === undefined ? undefined : MetaInfo.create(saved));
+  }
 
-    // Если дата создания не задана, то будет текущая.
-    if (!this.Created) {
-      this.setCreatedDate(this.Updated);
+  private static parseMapping(yaml: string): Record<string, any> {
+    const value = YamlHelper.parse(yaml);
+    if (value === undefined) return {};
+    if (value === null || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) {
+      throw new ParseException('Expected a YAML mapping in metainfo.yaml.');
     }
+    return value;
+  }
 
-    // Для начального заполнения берем текущее состояние файла.
-    // Далее будем менять известные нам поля, а неизвестные останутся как есть.
-    const metaInfoObject = this.AsInFile;
-
-    if (this.Name) metaInfoObject['ContentAutoName'] = this.Name;
-
-    if (!metaInfoObject['ExpertContext']) {
-      metaInfoObject['ExpertContext'] = {};
+  private static metadataDraft(source: Record<string, any>): Record<string, any> {
+    const draft = structuredClone(source);
+    // Keep an edit to these mappings from changing another field with the same YAML anchor.
+    for (const key of ['ExpertContext', 'ContentRelations']) {
+      if (draft[key] && Object.getPrototypeOf(draft[key]) === Object.prototype) draft[key] = { ...draft[key] };
     }
-    metaInfoObject['ExpertContext']['Created'] = DateHelper.dateToString(this.Created);
-    metaInfoObject['ExpertContext']['Updated'] = DateHelper.dateToString(this.Updated);
-
-    if (this.ObjectId) {
-      metaInfoObject['ObjectId'] = this.ObjectId;
+    if (draft.ContentRelations?.Implements && Object.getPrototypeOf(draft.ContentRelations.Implements) === Object.prototype) {
+      draft.ContentRelations.Implements = { ...draft.ContentRelations.Implements };
     }
+    return draft;
+  }
 
-    if (this.KnowledgeHolders) {
-      metaInfoObject['ExpertContext']['KnowledgeHolders'] = this.KnowledgeHolders;
-    }
-
-    if (this.Usecases) {
-      metaInfoObject['ExpertContext']['Usecases'] = this.Usecases;
-    }
-
-    if (this.Falsepositives) {
-      metaInfoObject['ExpertContext']['Falsepositives'] = this.Falsepositives;
-    }
-
-    if (this.References) {
-      metaInfoObject['ExpertContext']['References'] = this.References;
-    }
-
-    if (this.Improvements) {
-      metaInfoObject['ExpertContext']['Improvements'] = this.Improvements;
-    }
-    if (this.ContentLabels) {
-      metaInfoObject['ContentLabels'] = this.ContentLabels;
-    }
-
-    if (this.EventDescriptions.length != 0) {
-      metaInfoObject['EventDescriptions'] = this.EventDescriptions.map(function (ed, index) {
-        return { Criteria: ed.getCriteria(), LocalizationId: ed.getLocalizationId() };
-      });
-    }
-
-    const attackPlain = {};
-    this.ATTACK.forEach((attack) => {
-      const tactic = attack.Tactic as string;
-      const techniques = attack.Techniques as string[];
-
-      if (!attackPlain[tactic]) attackPlain[tactic] = [];
-      attackPlain[tactic] = attackPlain[tactic].concat(techniques);
-    });
-
-    if (!JsHelper.isEmptyObj(attackPlain)) {
-      if (metaInfoObject['ContentRelations']) {
-        if (!metaInfoObject['ContentRelations']['Implements']) {
-          metaInfoObject['ContentRelations']['Implements'] = {};
-        }
-      } else {
-        metaInfoObject['ContentRelations'] = { Implements: {} };
+  private async render(
+    source: string | undefined, saved: Record<string, any> | undefined, baseline: MetaInfo | undefined,
+    commentsChanged = false
+  ): Promise<string> {
+    const metadata = MetaInfo.metadataDraft(saved ?? this.AsInFile);
+    this.updateFilterNames(metadata);
+    const inPlace = saved !== undefined;
+    const filterLocation = MetaInfo.filterLocation(metadata);
+    const hasFilter = Object.prototype.hasOwnProperty.call(filterLocation, 'Filter');
+    const changed = (left: unknown, right: unknown) => !baseline || !isDeepStrictEqual(left, right);
+    const changedList = (left: unknown[] | undefined, right: unknown[] | undefined) => changed(left ?? [], right ?? []);
+    const context = (key: string) => {
+      if (inPlace && (Object.prototype.hasOwnProperty.call(metadata, key) ||
+          Object.prototype.hasOwnProperty.call(metadata.ExpertContext ?? {}, key))) {
+        return metadata.ExpertContext && (Object.prototype.hasOwnProperty.call(metadata.ExpertContext, key) ||
+          !Object.prototype.hasOwnProperty.call(metadata, key)) ? metadata.ExpertContext : metadata;
       }
-      metaInfoObject['ContentRelations']['Implements']['ATTACK'] = attackPlain;
-    }
-    // else {
-    // 	delete metaInfoObject["ContentRelations"];
-    // }
+      metadata.ExpertContext ??= {};
+      if (Object.getPrototypeOf(metadata.ExpertContext) !== Object.prototype) {
+        throw MetaInfo.preserveError('ExpertContext');
+      }
+      return metadata.ExpertContext;
+    };
 
-    if (this.DataSources.length != 0) {
-      metaInfoObject['ExpertContext']['DataSources'] = this.DataSources.map(source => {
-        if (!Array.isArray(source?.EventID)) return source;
-        return { ...source, EventID: source.EventID.map(id => {
-          if (typeof id !== 'string' || !/^(?:0|[1-9]\d*)$/.test(id)) return id;
-          const number = Number(id);
-          return Number.isSafeInteger(number) ? number : id;
-        }) };
-      });
+    if (this.Name && changed(this.Name, baseline?.Name)) {
+      const key = inPlace && metadata.Name ? 'Name' : 'ContentAutoName';
+      metadata[key] = this.Name;
+    }
+    if (this.ObjectId && changed(this.ObjectId, baseline?.ObjectId)) metadata.ObjectId = this.ObjectId;
+    for (const key of ['KnowledgeHolders', 'Usecases', 'Falsepositives', 'References', 'Improvements'] as const) {
+      if (this[key] && changedList(this[key], baseline?.[key])) context(key)[key] = this[key];
+    }
+    if (this.ContentLabels && changedList(this.ContentLabels, baseline?.ContentLabels)) {
+      if (inPlace && Object.prototype.hasOwnProperty.call(metadata.ExpertContext ?? {}, 'ContentLabels')) {
+        metadata.ExpertContext.ContentLabels = this.ContentLabels;
+      } else {
+        metadata.ContentLabels = this.ContentLabels;
+      }
+    }
+
+    const entries = this.EventDescriptions.map(description => ({
+      Criteria: description.getCriteria(), LocalizationId: description.getLocalizationId()
+    }));
+    const previous = Array.isArray(metadata.EventDescriptions) ? metadata.EventDescriptions : [];
+    const baselineEntries = baseline?.EventDescriptions.map(description => ({
+      Criteria: description.getCriteria(), LocalizationId: description.getLocalizationId()
+    }));
+    if (changed(entries, baselineEntries) && (entries.length || (baseline && previous.length))) {
+      const matches = YamlHelper.matchMetadataDescriptions(previous, entries);
+      metadata.EventDescriptions = entries.map((entry, index) => ({ ...previous[matches[index]], ...entry }));
+    }
+
+    const techniques: Record<string, string[]> = Object.create(null);
+    if (changedList(this.ATTACK.map(attack => ({ ...attack })), baseline?.ATTACK.map(attack => ({ ...attack })))) {
+      for (const attack of this.ATTACK) {
+        techniques[attack.Tactic] = (techniques[attack.Tactic] ?? []).concat(attack.Techniques);
+      }
+      if (!JsHelper.isEmptyObj(techniques)) {
+        if (inPlace && metadata.ATTACK && !metadata.ContentRelations?.Implements?.ATTACK) {
+          metadata.ATTACK = { ...techniques };
+        } else {
+          metadata.ContentRelations ??= {};
+          metadata.ContentRelations.Implements ??= {};
+          metadata.ContentRelations.Implements.ATTACK = { ...techniques };
+        }
+      }
+    }
+
+    const sources = this.DataSources.map(source => ({ ...source }));
+    if (changed(sources, baseline?.DataSources.map(source => ({ ...source })))) {
+      const prior = saved?.ExpertContext?.DataSources ?? saved?.DataSources;
+      if (sources.length) {
+        context('DataSources').DataSources = sources.map(item => {
+          if (!Array.isArray(item.EventID) || prior?.some?.(value => isDeepStrictEqual(value, item))) return item;
+          return { ...item, EventID: item.EventID.map(id => {
+            if (typeof id !== 'string' || !/^(?:0|[1-9]\d*)$/.test(id)) return id;
+            const number = Number(id);
+            return Number.isSafeInteger(number) ? number : id;
+          }) };
+        });
+      } else if (metadata.ExpertContext?.DataSources !== undefined || metadata.DataSources !== undefined) {
+        delete context('DataSources').DataSources;
+      }
+    }
+
+    const createdChanged = this.Created && !Object.is(this.Created.getTime(), baseline?.Created?.getTime());
+    if (saved && isDeepStrictEqual(metadata, saved) && !createdChanged && !commentsChanged) return source;
+    const today = DateHelper.dateToString(new Date());
+    const dateLocation = (metadata.ExpertContext || metadata) as Record<string, unknown>;
+    if (hasFilter && inPlace) {
+      // Preserve the filter format, including absent dates and the old root layout.
+      if (typeof dateLocation.Updated === 'string' && dateLocation.Updated) dateLocation.Updated = today;
+      if (createdChanged) context('Created').Created = DateHelper.dateToString(this.Created);
     } else {
-      delete metaInfoObject['ExpertContext']['DataSources'];
+      const dates = context('Created');
+      if (typeof dates.Created !== 'string' || createdChanged) {
+        dates.Created = this.Created ? DateHelper.dateToString(this.Created) : today;
+      }
+      context('Updated').Updated = today;
     }
 
-    return YamlHelper.stringify(metaInfoObject, undefined, currentYaml);
+    if (source === undefined) return YamlHelper.stringify(metadata);
+
+    // Keep the exact filter tokens for insertions, deletions and mixed edits. The
+    // shared metadata patcher handles every remaining change in the same draft.
+    let localized = source;
+    if (hasFilter) {
+      const oldNames = (MetaInfo.filterLocation(saved).Filter as { Name?: Record<string, string> })?.Name;
+      const newNames = (filterLocation.Filter as { Name?: Record<string, string> })?.Name;
+      const filterPath = filterLocation === metadata ? ['Filter'] : ['ExpertContext', 'Filter'];
+      for (const language of ['ru', 'en']) {
+        if (oldNames?.[language] !== newNames?.[language]) {
+          localized = MetaInfo.editYamlField(localized, [...filterPath, 'Name', language], newNames?.[language]);
+        }
+      }
+      if (localized !== source) {
+        const originalDateLocation = saved.ExpertContext || saved;
+        const expected = MetaInfo.metadataDraft(saved);
+        this.updateFilterNames(expected);
+        if (originalDateLocation.Updated !== dateLocation.Updated) {
+          const path = dateLocation === metadata ? ['Updated'] : ['ExpertContext', 'Updated'];
+          localized = MetaInfo.editYamlField(localized, path, today);
+          (expected.ExpertContext || expected).Updated = today;
+        }
+        if (!isDeepStrictEqual(YamlHelper.parse(localized), expected)) throw MetaInfo.preserveError('Filter.Name');
+        if (isDeepStrictEqual(expected, metadata)) return localized;
+      }
+    }
+    return YamlHelper.patchPreservingComments(metadata, localized, 'metadata');
   }
 
   public async save(ruleDirectoryFullPath?: string): Promise<void> {
-    let metaInfoFullPath: string;
-    if (ruleDirectoryFullPath) {
-      metaInfoFullPath = path.join(ruleDirectoryFullPath, MetaInfo.METAINFO_FILENAME);
-    } else {
-      metaInfoFullPath = path.join(this.getDirectoryPath(), MetaInfo.METAINFO_FILENAME);
-    }
-
-    const source = this.directoryPath && !path.relative(this.directoryPath, path.dirname(metaInfoFullPath))
-      ? MetaInfo.sources.get(this) : undefined;
-    const filterSave = source !== undefined && (
-      Object.prototype.hasOwnProperty.call(MetaInfo.filterLocation(this.AsInFile), 'Filter') ||
-      this.getRuDescription() !== undefined || this.getEnDescription() !== undefined
-    );
-    if (filterSave) {
-      const original = YamlHelper.parse(source) ?? {};
-      if (isDeepStrictEqual(this.metadataFields(), MetaInfo.create(original).metadataFields()) &&
-          this.getComments() === /^########$[\s\S]+^########$/gm.exec(source)?.[0]) {
-        return this.saveFilterNames(metaInfoFullPath, source, original);
+    const file = this.filePath(ruleDirectoryFullPath);
+    const draft = this.copyForSave();
+    const key = process.platform === 'win32' ? path.resolve(file).toLowerCase() : path.resolve(file);
+    const write = async () => {
+      const result = await this.prepareWrite(file, draft);
+      if (!result) return;
+      if (result.expectedBytes?.toString('utf8') !== result.content) {
+        await FileSystemHelper.writeContentFileIfChanged(file, result.content, { bytes: result.expectedBytes });
       }
-    }
-
-    const currentYamlFileContent = fs.existsSync(metaInfoFullPath)
-      ? await FileSystemHelper.readContentFile(metaInfoFullPath)
-      : undefined;
-    if (filterSave && currentYamlFileContent !== source) {
-      throw MetaInfo.changedOnDisk();
-    }
-
-    // Combine yaml file content
-    const yamlContent = await this.toString(currentYamlFileContent);
-    const yamlComments = this.getComments();
-    let yamlFileContent: string;
-    if (yamlComments) {
-      if (yamlContent.endsWith(os.EOL)) {
-        yamlFileContent = yamlContent + yamlComments;
-      } else {
-        yamlFileContent = yamlContent + os.EOL + yamlComments;
-      }
-    } else {
-      yamlFileContent = yamlContent;
-      if (yamlComments === undefined && currentYamlFileContent && this.directoryPath &&
-          !path.relative(this.directoryPath, path.dirname(metaInfoFullPath)) &&
-          Object.prototype.hasOwnProperty.call(MetaInfo.filterLocation(this.AsInFile), 'Filter')) {
-        yamlFileContent = MetaInfo.preserveFilterFooter(currentYamlFileContent, yamlContent);
-      }
-    }
-
-    // Дата обновления меняется при каждой сериализации, поэтому без других изменений
-    // не перезаписываем файл, чтобы не изменить его форматирование.
-    if (
-      currentYamlFileContent &&
-      YamlHelper.isSameContent(currentYamlFileContent, yamlFileContent, MetaInfo.removeUpdatedDate)
-    ) {
-      return;
-    }
-
-    if (filterSave) await MetaInfo.writeIfCurrent(metaInfoFullPath, source, yamlFileContent);
-    else await FileSystemHelper.writeContentFileIfChanged(metaInfoFullPath, yamlFileContent);
-    if (source !== undefined) MetaInfo.sources.set(this, yamlFileContent);
-  }
-
-  private static preserveFilterFooter(currentYaml: string, savedYaml: string): string {
-    // Only standalone, unindented comments at the end of the current file.
-    const lines = currentYaml.match(/[^\n]*\n|[^\n]+$/g) ?? [];
-    let start = lines.length, hasComment = false;
-    while (start > 0) {
-      const line = lines[start - 1];
-      if (line.startsWith('#')) hasComment = true;
-      else if (line.trim()) break;
-      start--;
-    }
-    if (!hasComment) return savedYaml;
-    const footer = lines.slice(start).join('');
-    if (savedYaml.endsWith(footer)) return savedYaml;
-    const withFooter = savedYaml + (savedYaml.endsWith('\n') ? '' : os.EOL) + footer;
+      result.markSaved();
+    };
+    const previous = MetaInfo.writes.get(key);
+    const pending = previous ? previous.then(write, write) : write();
+    MetaInfo.writes.set(key, pending);
     try {
-      const before = YamlHelper.parse(currentYaml);
-      const withoutFooter = YamlHelper.parse(currentYaml.slice(0, -footer.length));
-      if (isDeepStrictEqual(before, withoutFooter) &&
-          isDeepStrictEqual(YamlHelper.parse(savedYaml), YamlHelper.parse(withFooter))) return withFooter;
-    } catch { /* Leave a fragment in place only when it is safe to treat it as comments. */ }
-    return savedYaml;
+      await pending;
+    } finally {
+      if (MetaInfo.writes.get(key) === pending) MetaInfo.writes.delete(key);
+    }
   }
 
-  private static removeUpdatedDate(metaInfoObject: any): void {
-    delete metaInfoObject?.Updated;
-    delete metaInfoObject?.ExpertContext?.Updated;
+  public async serializeForSave(ruleDirectoryFullPath?: string): Promise<MetadataWrite> {
+    const write = await this.prepareWrite(this.filePath(ruleDirectoryFullPath), this.copyForSave());
+    if (!write) throw MetaInfo.changedOnDisk();
+    return write;
   }
+
+  private filePath(directory?: string): string {
+    return path.join(directory ?? this.getDirectoryPath(), MetaInfo.METAINFO_FILENAME);
+  }
+
+  private copyForSave(): MetaInfo {
+    const { EventDescriptions, ...fields } = this;
+    return Object.assign(new MetaInfo(), structuredClone(fields), {
+      EventDescriptions: EventDescriptions.map(description => Object.assign(new MetaInfoEventDescription(), description))
+    });
+  }
+
+  private async prepareWrite(file: string, draft: MetaInfo): Promise<MetadataWrite | undefined> {
+    const snapshot = MetaInfo.sources.get(this);
+    const original = snapshot && !path.relative(snapshot.file, file) ? snapshot : undefined;
+    const expectedBytes = await MetaInfo.readBytes(file);
+    const current = expectedBytes?.toString('utf8');
+    if (expectedBytes && !Buffer.from(current, 'utf8').equals(expectedBytes)) throw MetaInfo.changedOnDisk();
+    const source = original ? original.bytes?.toString('utf8') : current;
+    const saved = source === undefined ? undefined : MetaInfo.parseMapping(source);
+    const baseline = original && saved !== undefined ? MetaInfo.create(saved) : undefined;
+    const originalComments = source === undefined ? undefined : MetaInfo.readComments(source);
+    const commentsChanged = draft.comments !== originalComments && (draft.comments !== undefined || !!original);
+    let content = await draft.render(source, saved, baseline, commentsChanged);
+    if (commentsChanged) {
+      const eol = source?.match(/\r?\n/)?.[0] ?? os.EOL;
+      const comments = draft.comments?.replace(/\r?\n/g, eol) ?? '';
+      if (originalComments) {
+        if (!content.includes(originalComments)) throw MetaInfo.preserveError('metainfo.yaml');
+        content = content.replace(originalComments, () => comments);
+      } else if (comments && !content.includes(comments)) {
+        content += (content.endsWith('\n') ? '' : eol) + comments;
+      }
+    }
+    if (original) {
+      // A no-op keeps its snapshot, including after an external edit or removal.
+      if (content === source) return current === undefined ? undefined
+        : { file, content: current, expectedBytes, markSaved() { /* No write. */ } };
+      if (!isDeepStrictEqual(original.bytes, expectedBytes) && content !== current) throw MetaInfo.changedOnDisk();
+    }
+    const bytes = Buffer.from(content, 'utf8');
+    const stored = content === source ? saved : MetaInfo.parseMapping(content);
+    const dates = stored?.ExpertContext || stored;
+    const created = dates?.Created && dates.Created.length !== 0 ? DateHelper.parseDate(dates.Created) : undefined;
+    const updated = dates?.Updated && dates.Updated.length !== 0 ? DateHelper.parseDate(dates.Updated) : undefined;
+    const markSaved = () => {
+      if (MetaInfo.sources.get(this) !== snapshot || (snapshot && !original)) return;
+      MetaInfo.sources.set(this, { file, bytes });
+      this.AsInFile = stored;
+      if (created && this.Created === undefined) this.setCreatedDate(created);
+      if (updated) this.setUpdatedDate(updated);
+    };
+    return { file, content, expectedBytes, markSaved };
+  }
+
 
   public correctEventIds(metaInfoContent: string): string {
     if (!metaInfoContent) {
@@ -827,7 +829,7 @@ export class MetaInfo {
 
   public static METAINFO_FILENAME = 'metainfo.yaml';
 
-  private static readonly sources = new WeakMap<MetaInfo, string>();
+  private static readonly sources = new WeakMap<MetaInfo, { file: string; bytes: Buffer | undefined }>();
   private static readonly writes = new Map<string, Promise<void>>();
 
   private comments: string;

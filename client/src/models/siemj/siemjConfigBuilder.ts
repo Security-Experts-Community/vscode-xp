@@ -1,5 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { env } from 'vscode';
+import { containsOutputPath, resolveOutputPath } from '../../helpers/outputLocation';
 
 import { Configuration } from '../configuration';
 import { FileSystemHelper } from '../../helpers/fileSystemHelper';
@@ -10,14 +12,64 @@ import { EventMimeType } from '../../helpers/testHelper';
 import { SiemJOutputParser } from './siemJOutputParser';
 import { GetNormalizedSIEMJVersion, SIEMJVersion } from './siemjManager';
 
+function tempDirectoryError(ru: string, en: string): XpException {
+  return new XpException(env?.language?.startsWith('ru') ? ru : en);
+}
+
 export class LocalizationsBuildingOptions {
   rulesSrcPath?: string;
   force = true;
 }
 
-interface TestsRunOptions {
+/** The SDK clears its report directory before executing a test pipeline. */
+export function ensureSdkTestTempDirectory(config: Configuration, directory: unknown,
+  paths: { inputs?: readonly string[]; artifacts?: readonly string[]; leaseDirectory?: string } = {}): asserts directory is string {
+  const windows = process.platform === 'win32';
+  if (typeof directory !== 'string' || !path.isAbsolute(directory) || /[\0\r\n]|\$\{/.test(directory) ||
+      windows && /^[\\/](?![\\/])|^[\\/]{2}\.[\\/]/.test(directory) ||
+      directory.split(windows ? /[\\/]/ : '/').includes('..')) {
+    throw tempDirectoryError('Укажите для отчётов SDK абсолютный путь без подстановок и переходов к родительскому каталогу.',
+      'Use an absolute SDK reports path without substitutions or parent directory segments.');
+  }
+  const comparable = path.toNamespacedPath;
+  const target = comparable(directory), physical = comparable(resolveOutputPath(directory));
+  const existing = fs.lstatSync(target, { throwIfNoEntry: false });
+  if (path.relative(target, physical) || existing && !existing.isDirectory()) {
+    throw tempDirectoryError('Каталог отчётов SDK должен быть обычной папкой без ссылок в её пути.',
+      'Use a regular SDK reports directory whose path does not traverse links.');
+  }
+  if (paths.leaseDirectory !== undefined) {
+    const expected = comparable(path.join(paths.leaseDirectory, 't'));
+    if (path.relative(expected, target))
+      throw tempDirectoryError('Папка отчётов SDK больше не принадлежит этому редактору. Откройте редактор тестов заново.',
+        'The SDK reports directory no longer belongs to this editor. Reopen the test editor.');
+  }
+  const roots = config.getContentRoots?.() ?? [];
+  const inputs = [...paths.inputs ?? [], ...roots, ...roots.map(root => config.getRulesDirFiltersByContentRoot?.(root)),
+    config.getBuildArtifactsCacheDirectoryPath?.()];
+  const outputs = [config.getOutputRootDirectoryPath?.(), config.getBaseOutputDirectoryPath()].filter(Boolean);
+  const selectedSchema = config.getKBTLSPConfiguration?.()?.get?.<string>('schema_path');
+  const protectedPaths = [
+    ...paths.artifacts ?? [], ...inputs, ...outputs, config.getKbFullPath?.(),
+    ...roots.map(root => config.getOutputDirectoryPath(path.basename(root))), config.getActiveLspSchemaPath?.(),
+    typeof selectedSchema === 'string' ? selectedSchema.trim() : undefined,
+  ];
+  if (containsOutputPath(directory, protectedPaths) || inputs.some(root => root && containsOutputPath(root, [directory]))) {
+    throw tempDirectoryError(`Очистка каталога отчётов SDK затронет защищённый путь: ${directory}`,
+      `Clearing the SDK reports directory would affect a protected path: ${directory}`);
+  }
+  if (outputs.length && !outputs.some(output => containsOutputPath(output, [directory]))) {
+    throw tempDirectoryError('Каталог отчётов SDK находится вне настроенного выхода XP. Откройте редактор тестов заново после смены выхода.',
+      'The SDK reports directory is outside the configured XP output. Reopen the test editor after changing the output.');
+  }
+}
+
+export interface TestsRunOptions {
   tmpFilesPath?: string;
   includeCorrelation: boolean;
+  testIncludes?: readonly string[];
+  artifactsDirectory?: string;
+  reportsDirectoryIsOwned?: boolean;
 }
 
 export abstract class AbstractSiemjConfBuilder {
@@ -25,6 +77,7 @@ export abstract class AbstractSiemjConfBuilder {
   public readonly contentRootPath: string;
   public readonly outputFolder: string;
   private readonly ownsOutputFolder: boolean;
+  private readonly reportPaths: Array<{ directory: string; inputs: string[]; artifacts: string[] }> = [];
   protected siemjConfigSection: string;
 
   constructor(config: Configuration, contentRootPath: string, outputFolder?: string) {
@@ -68,7 +121,7 @@ export abstract class AbstractSiemjConfBuilder {
       );
     }
 
-    const xpAppendixPath = this.config.getAppendixFullPath();
+    const xpAppendixPath = this.config.getAppendixFullPath('graph');
 
     const output = path.join('${output_folder}', this.config.getNormalizationsGraphFileName());
     const nfgraphBuildingSection = `
@@ -121,7 +174,7 @@ out=${output}`;
     this.scenarios.push(SiemjConfBuilder.MAKE_ARGRAPH_SCENARIO);
   }
 
-  abstract addTablesSchemaBuilding(force?: boolean): void;
+  abstract addTablesSchemaBuilding(force?: boolean, hasTableDeclarations?: boolean): void;
 
   // will have it's own implementation for different SIEMJ versions
   abstract addTablesDbBuilding(force?: boolean): void;
@@ -292,16 +345,24 @@ out=${output}`;
 
   abstract addTestsRun(testsRuleFullPath: string, options: TestsRunOptions): void;
 
-  protected getTestsTempDirectory(tmpFilesPath?: string): string {
-    // Утилита очищает temp перед запуском. Там не должно быть графов и схемы для LSP.
-    if (
-      !tmpFilesPath ||
-      isWithinHostPath(this.outputFolder, tmpFilesPath) ||
-      !isWithinHostPath(tmpFilesPath, this.config.getRuntimeDirectories().runs)
-    ) {
-      return path.join(this.outputFolder, 'reports');
+  public getTestsTempDirectory(options: TestsRunOptions, testsRoot?: string): string {
+    const { tmpFilesPath } = options;
+    const runs = this.config.getRuntimeDirectories().runs;
+    const directory = tmpFilesPath && (options.reportsDirectoryIsOwned ||
+      (isWithinHostPath(tmpFilesPath, runs) && !isWithinHostPath(this.outputFolder, tmpFilesPath)))
+      ? tmpFilesPath
+      : path.join(this.outputFolder, 'reports');
+    const inputs = [this.contentRootPath, testsRoot].filter(Boolean);
+    const artifacts = [this.outputFolder, options.artifactsDirectory].filter(Boolean);
+    ensureSdkTestTempDirectory(this.config, directory, { inputs, artifacts });
+    this.reportPaths.push({ directory, inputs, artifacts });
+    return directory;
+  }
+
+  public validateTestRuntime(): void {
+    for (const { directory, inputs, artifacts } of this.reportPaths) {
+      ensureSdkTestTempDirectory(this.config, directory, { inputs, artifacts });
     }
-    return tmpFilesPath;
   }
 
   public addCorrelateEnrichedEvents(): void {
@@ -412,10 +473,8 @@ export class SiemjConfBuilder extends AbstractSiemjConfBuilder {
     return new SiemJOutputParser(this.config, SIEMJVersion.First);
   }
 
-  public addTablesSchemaBuilding(force = true): void {
-    // Если нет табличных списков, то не собираем схему
-    // TODO: данная логика тут лишняя, вынести на уровень выше.
-    if (!FileSystemHelper.checkIfFilesIsExisting(this.contentRootPath, /\.tl$/)) {
+  public addTablesSchemaBuilding(force = true, hasTableDeclarations?: boolean): void {
+    if (!(hasTableDeclarations ?? FileSystemHelper.checkIfFilesIsExisting(this.contentRootPath, /\.tl$/))) {
       Log.info(
         'Компиляция схемы не требуется, так как в дереве контента не найдено ни одного файла с расширением .tl'
       );
@@ -480,12 +539,15 @@ out=${output}`;
       throw new XpException(this.config.getMessage('Error.InvalidPath', testsRuleFullPath));
     }
 
-    const formulas = path.join('${output_folder}', this.config.getNormalizationsGraphFileName());
-    const enrules = path.join('${output_folder}', this.config.getEnrichmentsGraphFileName());
-    const argrules = path.join('${output_folder}', this.config.getAggregationGraphFileName());
+    const artifacts = options.artifactsDirectory
+      ? this.config.mapPathForExecution(options.artifactsDirectory)
+      : '${output_folder}';
+    const formulas = path.join(artifacts, this.config.getNormalizationsGraphFileName());
+    const enrules = path.join(artifacts, this.config.getEnrichmentsGraphFileName());
+    const argrules = path.join(artifacts, this.config.getAggregationGraphFileName());
 
     const table_list_defaults = path.join(
-      '${output_folder}',
+      artifacts,
       this.config.getCorrelationDefaultsFileName()
     );
     const crTimeout = this.config.getСorrelatorTimeoutPerSecond();
@@ -499,10 +561,10 @@ enrules=${enrules}
 aggrules=${argrules}
 table_list_defaults=${table_list_defaults}
 rules_src=${testsRuleFullPath}
-temp=${this.getTestsTempDirectory(options.tmpFilesPath)}`;
+temp=${this.getTestsTempDirectory(options, testsRuleFullPath)}`;
 
     if (options.includeCorrelation) {
-      rulesTestsSection += `\ncorrules=${path.join('${output_folder}', this.config.getCorrelationsGraphFileName())}`;
+      rulesTestsSection += `\ncorrules=${path.join(artifacts, this.config.getCorrelationsGraphFileName())}`;
     }
 
     if (options.tmpFilesPath) {
@@ -531,10 +593,8 @@ export class Siemj2ConfBuilder extends AbstractSiemjConfBuilder {
     return new SiemJOutputParser(this.config, SIEMJVersion.Second);
   }
 
-  public addTablesSchemaBuilding(force = true): void {
-    // Если нет табличных списков, то не собираем схему
-    // TODO: данная логика тут лишняя, вынести на уровень выше.
-    if (!FileSystemHelper.checkIfFilesIsExisting(this.contentRootPath, /\.tl$/)) {
+  public addTablesSchemaBuilding(force = true, hasTableDeclarations?: boolean): void {
+    if (!(hasTableDeclarations ?? FileSystemHelper.checkIfFilesIsExisting(this.contentRootPath, /\.tl$/))) {
       Log.info(
         'Компиляция схемы не требуется, так как в дереве контента не найдено ни одного файла с расширением .tl'
       );
@@ -612,7 +672,7 @@ out=${output}
 
     const config = this.config;
     const outputPath = (name: string) =>
-      config.mapPathForExecution(path.join(this.outputFolder, name));
+      config.mapPathForExecution(path.join(options.artifactsDirectory ?? this.outputFolder, name));
     const pipeline = {
       graphs: {
         normalization: outputPath(config.getNormalizationsGraphFileName()),
@@ -629,13 +689,14 @@ out=${output}
         'filter-expect-events': ['correlation_name', 'aggregation_name']
       },
       root: config.mapPathForExecution(testsRuleFullPath),
+      tests: options.testIncludes && { include: options.testIncludes, exclude: [] },
       'rules-filters': config.mapPathForExecution(
         config.getRulesDirFiltersByContentRoot(this.contentRootPath)
       ),
       'fpta-defaults': outputPath(config.getCorrelationDefaultsFileName()),
       taxonomy: config.mapPathForExecution(config.getTaxonomyFullPath()),
       schema: outputPath(config.getSchemaFileName()),
-      appendix: config.mapPathForExecution(config.getAppendixFullPath())
+      appendix: config.mapPathForExecution(config.getAppendixFullPath('graph'))
     };
 
     const configName = config.getTestPipelineConfigName();
@@ -647,7 +708,7 @@ out=${output}
 type=TEST_PIPELINE
 test_pipeline_config=${path.join('${output_folder}', configName)}
 test_pipeline_local = yes
-temp=${this.getTestsTempDirectory(options.tmpFilesPath)}`;
+temp=${this.getTestsTempDirectory(options, testsRuleFullPath)}`;
     this.scenarios.push('evt-tests-local');
   }
 }

@@ -70,3 +70,40 @@ export function getXpStringAtOffset(text: string, offset: number): { start: numb
   }
   return quote ? { start, quote } : undefined;
 }
+
+export interface XpFilterDeclaration {
+  name: string;
+  start: number;
+  end: number;
+  code: string;
+}
+
+/** Braces in strings/comments cannot truncate a filter body. */
+export function parseXpFilters(text: string): XpFilterDeclaration[] {
+  const code = maskXpSource(text);
+  const declarations: XpFilterDeclaration[] = [];
+  const headers = /^\s*filter\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/gm;
+  let match: RegExpExecArray;
+  while ((match = headers.exec(code))) {
+    const start = match.index + match[0].indexOf('filter');
+    let parametersEnd = headers.lastIndex;
+    let parameterDepth = 1;
+    for (; parametersEnd < code.length && parameterDepth; parametersEnd++) {
+      if (code[parametersEnd] === '(') parameterDepth++;
+      else if (code[parametersEnd] === ')') parameterDepth--;
+    }
+    if (parameterDepth) continue;
+    const open = parametersEnd + /^\s*/.exec(code.slice(parametersEnd))[0].length;
+    if (code[open] !== '{') continue;
+    let depth = 1;
+    let end = open + 1;
+    for (; end < code.length && depth; end++) {
+      if (code[end] === '{') depth++;
+      else if (code[end] === '}') depth--;
+    }
+    if (depth !== 0) continue;
+    declarations.push({ name: match[1], start, end, code: text.slice(start, end) });
+    headers.lastIndex = end;
+  }
+  return declarations;
+}

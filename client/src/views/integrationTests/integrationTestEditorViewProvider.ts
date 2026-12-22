@@ -211,7 +211,10 @@ export class IntegrationTestEditorViewProvider {
       return;
     }
 
-    const resultFocusTestNumber = focusTestNumber ?? 1;
+    const integrationTests = this.rule.getIntegrationTests();
+    const resultFocusTestNumber = integrationTests.some(test => test.getNumber() === focusTestNumber)
+      ? focusTestNumber
+      : integrationTests[0]?.getNumber() ?? 1;
     Log.debug(
       `The integration test webview has been uploaded/updated. Current Test #${resultFocusTestNumber ?? '1'}`
     );
@@ -246,10 +249,8 @@ export class IntegrationTestEditorViewProvider {
     };
 
     try {
-      const integrationTest = this.rule.getIntegrationTests();
-
       // Если тестов нет, то создаем пустую форму для первого теста
-      if (integrationTest.length === 0) {
+      if (integrationTests.length === 0) {
         plain['IntegrationTests'].push({
           TestNumber: 1,
           RawEvents: '',
@@ -260,7 +261,7 @@ export class IntegrationTestEditorViewProvider {
           TestStatus: ''
         });
       } else {
-        for (const it of integrationTest) {
+        for (const it of integrationTests) {
           const jsonedTestObject = JSON.stringify(it);
 
           const rawEvents = it.getRawEvents();
@@ -465,7 +466,7 @@ export class IntegrationTestEditorViewProvider {
       case 'saveAllTests': {
         try {
           IntegrationTestEditorViewProvider.SAVING_IN_PROGRESS = true;
-          this.rule = await this.saveAllTests(message);
+          await this.saveAllTests(message);
         } catch (error) {
           ExceptionHelper.show(
             error,
@@ -658,19 +659,21 @@ export class IntegrationTestEditorViewProvider {
           IntegrationTestEditorViewProvider.SAVING_IN_PROGRESS = false;
         }
 
+        if (!rule || rule !== this.rule) return true;
+        const tmpDirPath = this.testsTmpFilesPath;
         try {
           IntegrationTestEditorViewProvider.SAVING_IN_PROGRESS = true;
-          await FileSystemHelper.recursivelyDeleteDirectory(this.testsTmpFilesPath);
+          await FileSystemHelper.recursivelyDeleteDirectory(tmpDirPath);
 
           const command = new RunIntegrationTestsCommand({
             config: this.config,
             rule: rule,
-            tmpDirPath: this.testsTmpFilesPath
+            tmpDirPath
           });
 
           const shouldUpdateViewAfterTestsRunned = await command.execute();
           // Обновляем только в том случае, если есть что нового показать пользователю.
-          if (shouldUpdateViewAfterTestsRunned) {
+          if (shouldUpdateViewAfterTestsRunned && rule === this.rule) {
             await this.updateView(this.getSelectedTestNumber(message));
           }
         } catch (error) {
@@ -703,16 +706,17 @@ export class IntegrationTestEditorViewProvider {
       return;
     }
 
-    const activeTestNumber = parseInt(message?.activeTestNumber);
-    if (!activeTestNumber) {
+    const activeTestNumber = Number(message.activeTestNumber);
+    if (!Number.isSafeInteger(activeTestNumber) || activeTestNumber < 1) {
       throw new XpException(
         `Переданное значение ${message?.activeTestNumber} не является номером интеграционного теста`
       );
     }
 
+    const rule = this.rule;
     const command = new SaveAllCommand({
       config: this.config,
-      rule: this.rule,
+      rule,
       tmpDirPath: this.testsTmpFilesPath,
       testNumber: activeTestNumber,
       tests: message.tests,
@@ -721,10 +725,10 @@ export class IntegrationTestEditorViewProvider {
 
     const saved = await command.execute();
     if (saved) {
-      Log.info(`Saved all tests for ${this.rule.getName()}`);
-      await this.updateView(activeTestNumber);
+      Log.info(`Saved all tests for ${rule.getName()}`);
+      if (rule === this.rule) await this.updateView(activeTestNumber);
     }
-    return this.rule;
+    return rule;
   }
 
   private lastTest() {

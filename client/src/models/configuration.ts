@@ -1,10 +1,12 @@
 import * as fs from 'fs';
+import { createHash } from 'crypto';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 
 import { CleanupTarget, ResultKind, RuntimeDirectories } from '../tools/runtimeDirectories';
 import { ensureSchema, publishSchema } from '../tools/lspSchema';
+import { isManagedLspSchemaSelection, readLspSchemaSelection } from '../tools/nativeLspSchema';
 import { XpException as XpException } from './xpException';
 import { ContentType } from '../contentType/contentType';
 import { Localization } from './content/localization';
@@ -34,11 +36,36 @@ import {
   storeHostPath
 } from '../tools/hostStoragePaths';
 import { ProcessHelper } from '../helpers/processHelper';
+import { graphAppendix, GraphAppendixSource } from './graphAppendix';
 
 export type EncodingType = 'windows-1251' | 'utf-8' | 'utf-16';
+export type LspTaxonomyPaths = { taxonomyPath: string; taxonomyI18nPath: string };
 
 export class Configuration {
+  private contentRevision = 0;
+  private contentTypeGeneration = 0;
+  private activeContentType?: ContentType;
+  private readonly contentTypeChanges = new vscode.EventEmitter<ContentType>();
+  public readonly onDidChangeContentType = this.contentTypeChanges.event;
+
+  public getContentRevision(): number {
+    return this.contentRevision;
+  }
+
+  public invalidateContent(): void {
+    this.contentRevision++;
+  }
+
+  public getBuildArtifactsCacheDirectoryPath(): string {
+    return this.getRuntimeDirectories().cache;
+  }
+
+  public getOutputRootDirectoryPath(): string {
+    return this.getBaseOutputDirectoryPath();
+  }
+
   private SIEMJVersion: string;
+  private lspTaxonomyPath?: string;
   private kbtPathSettingsSnapshot: string | undefined;
   private isPersistingKbtPaths = false;
   private isResettingKbtPaths = false;
@@ -66,7 +93,7 @@ export class Configuration {
     this.localizationService = new LocalizationService(vscode.env.language, context.extensionPath);
 
     this.diagnosticCollection = vscode.languages.createDiagnosticCollection(extensionName);
-    context.subscriptions.push(this.diagnosticCollection);
+    context.subscriptions.push(this.diagnosticCollection, this.contentTypeChanges);
   }
 
   public getRulesDirFilters(): string {
@@ -104,17 +131,24 @@ export class Configuration {
   }
 
   public setContentType(contentType: ContentType): void {
+    const previous = this.getContentType();
     if (contentType === ContentType.EDR) {
       this.pathHelper = EDRPathHelper.get();
     } else {
       this.pathHelper = SIEMPathHelper.get();
     }
-    this.context.workspaceState.update('ContentType', contentType);
+    this.activeContentType = contentType;
+    if (previous !== contentType) this.invalidateContent();
+    const generation = previous !== contentType ? ++this.contentTypeGeneration : this.contentTypeGeneration;
+    void Promise.resolve(this.context.workspaceState.update('ContentType', contentType)).then(() => {
+      if (previous !== contentType && this.contentTypeGeneration === generation) this.contentTypeChanges.fire(contentType);
+    }, (error) => Log.warn('Failed to store XP content type', error));
   }
 
   public setKBTVersion(kbtVersion: string): Thenable<void> {
     // Версия SIEMJ относится к конкретной поставке KBT, поэтому её кеш надо сбросить.
     this.SIEMJVersion = undefined;
+    this.invalidateContent();
     return this.context.workspaceState.update('KBTVersion', kbtVersion);
   }
 
@@ -162,18 +196,40 @@ export class Configuration {
     return this.getTaxonomyFullPath();
   }
 
-  public async updateLspTaxonomyPaths(): Promise<{
-    taxonomyPath: string;
-    taxonomyI18nPath: string;
-  }> {
+  public async prepareLspTaxonomyPaths(containerPaths?: LspTaxonomyPaths): Promise<LspTaxonomyPaths> {
+    if (containerPaths) {
+      this.lspTaxonomyPath = containerPaths.taxonomyPath;
+      return containerPaths;
+    }
     const stagedTaxonomy = this.isHostLspWithDockerBackend()
       ? await this.stageTaxonomyFromContainer()
       : undefined;
     const taxonomyPath = stagedTaxonomy ?? this.craftLSPTaxonomyPath();
     const taxonomyI18nPath = path.join(path.dirname(taxonomyPath), 'i18n');
-    await this.updateKbtLspSetting('taxonomy_path', taxonomyPath);
-    await this.updateKbtLspSetting('taxonomy_i18n_path', taxonomyI18nPath);
+    this.lspTaxonomyPath = taxonomyPath;
     return { taxonomyPath, taxonomyI18nPath };
+  }
+
+  public getLSPTaxonomyPath(): string | undefined {
+    return this.lspTaxonomyPath ?? this.getKBTLSPConfiguration().get<string>('taxonomy_path');
+  }
+
+  public getActiveLspSchemaFingerprint(): string | undefined {
+    const source = this.getActiveLspSchemaPath();
+    if (!source) return;
+    try { return createHash('sha256').update(fs.readFileSync(source)).digest('hex'); }
+    catch { return undefined; }
+  }
+
+  public getActiveLspSchemaPath(): string | undefined {
+    const { file: configured, fromUserSettings } = readLspSchemaSelection(this);
+    const hasKb = !!this.getKbFullPath();
+    const target = hasKb ? this.getLspSchemaPath() : undefined;
+    const legacy = hasKb && configured ? this.getContentRoots().map(root =>
+      path.join(this.getBaseOutputDirectoryPath(), path.basename(root), this.getSchemaFileName())) : [];
+    if (configured && !isManagedLspSchemaSelection(configured, fromUserSettings, target, legacy) &&
+        fs.existsSync(configured)) return configured;
+    return target && fs.existsSync(target) ? target : undefined;
   }
 
   public getLspSchemaPath(): string {
@@ -209,20 +265,11 @@ export class Configuration {
       target,
       selected ? [selected, ...candidates.filter((file) => file !== selected)] : candidates
     );
-    if (workspaceValue !== target) {
-      await configuration.update(
-        'schema_path',
-        target,
-        setting?.workspaceFolderValue !== undefined
-          ? vscode.ConfigurationTarget.WorkspaceFolder
-          : vscode.ConfigurationTarget.Workspace
-      );
-    }
     return target;
   }
 
-  public async publishLspSchema(file: string, restoreOnly = false): Promise<boolean> {
-    return publishSchema(file, this.getLspSchemaPath(), restoreOnly);
+  public async publishLspSchema(file: string, restoreOnly = false, beforeWrite?: () => Promise<void>): Promise<boolean> {
+    return publishSchema(file, this.getLspSchemaPath(), restoreOnly, beforeWrite);
   }
 
   /**
@@ -248,7 +295,7 @@ export class Configuration {
   /**
    * Копирует каталог таксономии (`taxonomy.json` + `i18n/`) из запущенного контейнера на хост
    * и возвращает путь к файлу таксономии на хосте. Возвращает `undefined`,
-   * если контейнер не настроен/недоступен или копирование не удалось — в этом случае вызывающий
+   * если контейнер не настроен/недоступен или копирование не удалось - в этом случае вызывающий
    * код откатывается на обычную логику вычисления путей.
    */
   private async stageTaxonomyFromContainer(): Promise<string | undefined> {
@@ -456,7 +503,7 @@ export class Configuration {
         containerName: this.getWorkspaceConfiguration().get<string>('docker.containerName'),
         composeFile: this.getWorkspaceConfiguration().get<string>('docker.composeFile'),
         serviceName: this.getWorkspaceConfiguration().get<string>('docker.serviceName'),
-        workspaceHostPath: this.getDockerWorkspaceHostPath(),
+        workspaceHostPath: this.getWorkspaceConfiguration().get<string>('docker.workspaceHostPath'),
         workspaceContainerPath: this.getWorkspaceConfiguration().get<string>(
           'docker.workspaceContainerPath'
         ),
@@ -959,6 +1006,7 @@ export class Configuration {
    * они не переиспользовались.
    */
   private async resetKbtCaches(): Promise<void> {
+    this.invalidateContent();
     this.SIEMJVersion = undefined;
     await this.context.workspaceState.update('KBTVersion', undefined);
   }
@@ -991,6 +1039,7 @@ export class Configuration {
   }
 
   public getContentType(): ContentType {
+    if (this.activeContentType !== undefined) return this.activeContentType;
     const contentTypeString = this.context.workspaceState.get<string>('ContentType');
     const contentType: ContentType = ContentType[contentTypeString];
     return contentType;
@@ -1601,7 +1650,15 @@ export class Configuration {
    * Возвращает путь к файлу дополнения формул нормализации.
    * @returns путь к файлу дополнения формул нормализации.
    */
-  public getAppendixFullPath(): string {
+  public getAppendixFullPath(purpose?: 'graph'): string {
+    if (purpose === 'graph') {
+      const mode = this.getWorkspaceConfiguration().get<GraphAppendixSource>('graphAppendixSource', 'kbt');
+      const local = mode !== 'kbt' && vscode.workspace.isTrusted && !this.shouldUseDockerToolRunner() &&
+        this.getContentType() !== ContentType.EDR;
+      const file = graphAppendix(local ? this.getKbFullPath() : undefined, mode,
+        name => new XpException(this.getMessage('Error.GraphAppendixUnavailable', name)));
+      if (file) return file;
+    }
     const appendixFileName = 'appendix.xp';
     const fullPath = path.join(this.getContractsDirectory(), 'xp_appendix', appendixFileName);
     this.checkReadablePath(fullPath);
@@ -1648,23 +1705,6 @@ export class Configuration {
 
   public getKBTLSPConfiguration(): vscode.WorkspaceConfiguration {
     return vscode.workspace.getConfiguration(this.LSP_CONFIGURATION_PREFIX);
-  }
-
-  private async updateKbtLspSetting(
-    section: 'taxonomy_path' | 'taxonomy_i18n_path',
-    value: string
-  ): Promise<void> {
-    const configuration = this.getKBTLSPConfiguration();
-    const setting = configuration.inspect<string>(section);
-    if (setting?.globalValue !== value) {
-      await configuration.update(section, value, vscode.ConfigurationTarget.Global, false);
-    }
-    if (
-      (vscode.workspace.workspaceFile || vscode.workspace.workspaceFolders?.length) &&
-      setting?.workspaceValue !== value
-    ) {
-      await configuration.update(section, value, vscode.ConfigurationTarget.Workspace, false);
-    }
   }
 
   /**
@@ -2038,7 +2078,7 @@ export class Configuration {
       return '2';
     }
 
-    // От версии siemj зависит формат siemj.conf (в первой версии — ptsiem_sdk, во второй — sdk),
+    // От версии siemj зависит формат siemj.conf (в первой версии - ptsiem_sdk, во второй - sdk),
     // поэтому спрашиваем версию у самой утилиты, а не выводим её по составу поставки KBT.
     try {
       const output = ProcessHelper.executeSync(this.getSiemjPath(), ['-v']).trim();
@@ -2120,4 +2160,16 @@ export class Configuration {
   public static readonly TAXONOMY_DIR_NAME = 'taxonomy';
   public static readonly CONTRACTS_DIR_NAME = 'contracts';
   public static readonly SIEMJ_CONFIG_FILENAME = 'siemj.conf';
+
+
+  public getOptionalAppendixFullPath(): string | undefined {
+    try { return this.getAppendixFullPath(); } catch { return undefined; }
+  }
+
+
+  /** The KB CI runs evt-tests with the appendix; a KB without one still runs NF tests without it. */
+  /** Only the standalone NF comparison can opt out. Graph and localization have their own contracts. */
+  public useAppendixInUnitTests(): boolean {
+    return this.getWorkspaceConfiguration().get<boolean>('normalizationUnitAppendix', true) !== false;
+  }
 }

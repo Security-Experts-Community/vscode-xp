@@ -1,6 +1,5 @@
 import * as path from 'path';
 import * as fs from 'fs';
-import * as vscode from 'vscode';
 
 import { RuleBaseItem } from './ruleBaseItem';
 import { ContentTreeProvider } from '../../views/contentTree/contentTreeProvider';
@@ -9,8 +8,9 @@ import { UnitTestOutputParser } from '../tests/unitTestOutputParser';
 import { UnitTestRunner } from '../tests/unitTestsRunner';
 import { XpException } from '../xpException';
 import { XPObjectType } from './xpObjectType';
-import { ContentHelper } from '../../helpers/contentHelper';
 import { FileSystemHelper } from '../../helpers/fileSystemHelper';
+import { ContentIdentity, readDeclaredContentName, renameAggregationCriteria, renameAggregationLocalizationId,
+  renameContentSource, renameTestIdentity } from '../../helpers/contentIdentityEdit';
 import { Localization } from './localization';
 import { CorrelationUnitTest } from '../tests/correlationUnitTest';
 import { IntegrationTest } from '../tests/integrationTest';
@@ -39,90 +39,31 @@ export class Aggregation extends RuleBaseItem {
     throw new XpException('Method not implemented.');
   }
   public async rename(newRuleName: string): Promise<void> {
-    // Старые значения.
-    const oldRuleName = this.getName();
-
-    // Переименовываем директорию с правилом
-    const parentDirectoryPath = this.getParentPath();
-    if (parentDirectoryPath && fs.existsSync(parentDirectoryPath)) {
-      // Переименовываем в коде правила.
-      const ruleCode = await this.getRuleCode();
-
-      // Модифицируем код, если он есть
-      if (ruleCode) {
-        const newRuleCode = ContentHelper.replaceAllCorrelationNameWithinCode(
-          newRuleName,
-          ruleCode
-        );
-        await this.setRuleCode(newRuleCode, false);
-      }
-    }
-
-    // В метаинформации.
+    const oldDirectoryName = this.getName();
+    const parent = this.getParentPath();
+    const source = parent && fs.existsSync(parent) ? await this.getRuleCode() : '';
+    const identity: ContentIdentity = { kind: 'AR', oldDirectoryName,
+      oldName: readDeclaredContentName(source, 'AR') ?? oldDirectoryName, newName: newRuleName };
+    const newSource = source.split(/\r\n?|\n/).some(line => !/^\s*(?:#.*)?$/.test(line))
+      ? renameContentSource(source, identity) : source;
+    const integrationTests = this.getIntegrationTests().map(test => ({ test,
+      code: renameTestIdentity(test.getTestCode() || '', identity) }));
+    const unitTests = this.getUnitTests().map(test => ({ test,
+      expected: renameTestIdentity(test.getTestExpectation() || '', identity) }));
+    if (newSource !== source) await this.setRuleCode(newSource, false);
     const metainfo = this.getMetaInfo();
     this.setName(newRuleName);
     metainfo.setName(newRuleName);
-
-    // Замена в критериях.
-    this.getMetaInfo()
-      .getEventDescriptions()
-      .forEach((ed) => {
-        const criteria = ed.getCriteria();
-        const newCriteria = ContentHelper.replaceAllRuleNamesWithinString(
-          oldRuleName,
-          newRuleName,
-          criteria
-        );
-        ed.setCriteria(newCriteria);
-
-        const localizationId = ed.getLocalizationId();
-        const newLocalizationId = ContentHelper.replaceRuleNameWithinIdentifier(
-          oldRuleName,
-          newRuleName,
-          localizationId
-        );
-        ed.setLocalizationId(newLocalizationId);
-      });
-
-    // Замена в тестах.
-    this.getIntegrationTests().forEach((integrationTest) => {
-      const testCode = integrationTest.getTestCode();
-      const newTestCode = ContentHelper.replaceAllRuleNamesWithinString(
-        oldRuleName,
-        newRuleName,
-        testCode
-      );
-      integrationTest.setTestCode(newTestCode);
-    });
-
-    this.getUnitTests().forEach((unitTest) => {
-      const testExpectation = unitTest.getTestExpectation();
-      const newTestExpectation = ContentHelper.replaceAllRuleNamesWithinString(
-        oldRuleName,
-        newRuleName,
-        testExpectation
-      );
-      unitTest.setTestExpectation(newTestExpectation);
-
-      const testInputData = unitTest.getTestInputData();
-      const newTestInputData = ContentHelper.replaceAllRuleNamesWithinString(
-        oldRuleName,
-        newRuleName,
-        testInputData
-      );
-      unitTest.setTestInputData(newTestInputData);
-    });
-
-    // Замена в правилах локализации
-    this.getLocalizations().forEach((loc) => {
-      const localizationId = loc.getLocalizationId();
-      const newLocalizationId = ContentHelper.replaceRuleNameWithinIdentifier(
-        oldRuleName,
-        newRuleName,
-        localizationId
-      );
-      loc.setLocalizationId(newLocalizationId);
-    });
+    for (const entry of metainfo.getEventDescriptions()) {
+      entry.setCriteria(renameAggregationCriteria(entry.getCriteria() || '', identity));
+      entry.setLocalizationId(renameAggregationLocalizationId(entry.getLocalizationId() || '', identity));
+    }
+    for (const { test, code } of integrationTests) test.setTestCode(code);
+    for (const { test, expected } of unitTests) test.setTestExpectation(expected);
+    for (const localization of this.getLocalizations()) {
+      localization.setCriteria(renameAggregationCriteria(localization.getCriteria() || '', identity));
+      localization.setLocalizationId(renameAggregationLocalizationId(localization.getLocalizationId() || '', identity));
+    }
   }
 
   private constructor(name: string, parentDirectoryPath?: string) {
@@ -171,7 +112,8 @@ export class Aggregation extends RuleBaseItem {
     });
 
     const ruleCode = await FileSystemHelper.readContentFile(ruleFilePath);
-    aggregation.setRuleCode(ruleCode, false);
+    // Parsing reads; it must never rewrite the rule file (encoding/BOM, external editors).
+    await aggregation.setRuleCode(ruleCode, false);
 
     // Парсим описания на разных языках.
     const ruDescription = await Localization.parseRuDescription(directoryPath);
@@ -213,25 +155,7 @@ export class Aggregation extends RuleBaseItem {
       corrDirPath = this.getDirectoryPath();
     }
 
-    if (!fs.existsSync(corrDirPath)) {
-      await fs.promises.mkdir(corrDirPath, { recursive: true });
-    }
-
-    const ruleFullPath = this.getRuleFilePath();
-    const ruleCode = await this.getRuleCode();
-    await FileSystemHelper.writeContentFile(ruleFullPath, ruleCode);
-
-    // Параллельно сохраняем все данные правила.
-    const metainfoPromise = this.getMetaInfo().save(corrDirPath);
-    const localizationPromise = this.saveLocalization(corrDirPath);
-    const integrationTestsPromise = this.saveIntegrationTests(corrDirPath);
-    const unitTestsPromise = this.saveUnitTests();
-    await Promise.all([
-      metainfoPromise,
-      localizationPromise,
-      integrationTestsPromise,
-      unitTestsPromise
-    ]);
+    await RuleBaseItem.saveRuleDirectory(this, corrDirPath);
   }
 
   public static create(name: string, parentPath?: string, fileName?: string): Aggregation {
@@ -251,10 +175,6 @@ export class Aggregation extends RuleBaseItem {
     });
 
     return aggregation;
-  }
-
-  protected getTypeIcon(): vscode.ThemeIcon {
-    return new vscode.ThemeIcon('symbol-array', new vscode.ThemeColor('symbolIcon.arrayForeground'));
   }
 
   contextValue = 'Aggregation';

@@ -52,10 +52,17 @@ export async function ensureSchema(target: string, legacyFiles: string[]): Promi
 export async function publishSchema(
   source: string,
   target: string,
-  restoreOnly = false
+  restoreOnly = false,
+  beforeWrite?: () => Promise<void>
 ): Promise<boolean> {
-  const current = await readSchema(target);
+  let current = await readSchema(target);
   if (restoreOnly && current) return true;
+  if (beforeWrite) {
+    await beforeWrite();
+    // Another window may have restored or replaced the schema during the fence.
+    current = await readSchema(target);
+    if (restoreOnly && current) return true;
+  }
   const text = await readSchema(source);
   // SIEMJ создаёт пустой объект и при отсутствии исходных ТС.
   if (!text) return false;

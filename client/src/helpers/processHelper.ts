@@ -15,6 +15,15 @@ export interface ExecutionProcessOptions {
    * без мутации глобального окружения расширения.
    */
   env?: Record<string, string>;
+  /** Finite UTF-8 protocol input; never interpolated into a command or logged. */
+  stdinText?: string;
+  /** Optional bound for finite protocols whose output is retained in memory. */
+  maxOutputBytes?: number;
+  /**
+   * Stop the process tree after this many milliseconds and fail with a clear message. Only for
+   * operations with a known bound (version probes, single unit tests); long builds stay cancellable.
+   */
+  timeoutMs?: number;
   /**
    * Проверяет выполнимость команды (например, отсутствия нужного модуля в директориях PATH).
    * Если команда не выполнима, будет прошено исключение.
@@ -24,11 +33,18 @@ export interface ExecutionProcessOptions {
 
 export class ExecutionResult {
   output: string;
+  /** Set when the process was stopped by `timeoutMs`. */
+  timedOut?: boolean;
   exitCode: number;
   isInterrupted = false;
 }
 
 export class ProcessHelper {
+  private static readonly running = new Set<() => void>();
+
+  public static stopAll(): void {
+    for (const stop of [...ProcessHelper.running]) stop();
+  }
   /**
    * Позволяет собрать сложную команду в виде запускаемого модуля и списка параметров *без экранирования*
    * @param command базовая команда для запуска процесса
@@ -92,98 +108,141 @@ export class ProcessHelper {
   public static async execute(
     command: string,
     params: string[],
-    options: ExecutionProcessOptions
+    options: ExecutionProcessOptions = {}
   ): Promise<ExecutionResult> {
+    if (options.maxOutputBytes !== undefined && (!Number.isSafeInteger(options.maxOutputBytes) || options.maxOutputBytes < 1))
+      throw new Error('Process output limit must be a positive safe integer');
+    const executionResult = new ExecutionResult();
+    executionResult.output = '';
+    executionResult.exitCode = -1;
+    if (options.cancellationToken?.isCancellationRequested) {
+      executionResult.isInterrupted = true;
+      return executionResult;
+    }
     return new Promise(function (resolve, reject) {
       let child: child_process.ChildProcessWithoutNullStreams;
+      let cancellation: vscode.Disposable | undefined;
+      let settled = false;
+      let failure: Error | undefined;
+      let stopRequested = false;
+      let closed = false;
+      const stdoutDecoder = iconv.getDecoder(options.encoding ?? 'utf-8');
+      const stderrDecoder = iconv.getDecoder(options.encoding ?? 'utf-8');
+      let outputBytes = 0;
+      const append = (text: string | undefined) => {
+        if (text === undefined || text.length === 0) return;
+        if (options.maxOutputBytes !== undefined) {
+          if (failure) return;
+          outputBytes += Buffer.byteLength(text,'utf8');
+          if (outputBytes > options.maxOutputBytes) {fail(new Error('Process output exceeded its finite protocol limit'));return;}
+        }
+        executionResult.output += text;
+        try { options.outputChannel?.append(text); } catch (error) { fail(error as Error); }
+      };
+      const fail = (error: Error) => {
+        if (settled) return;
+        failure ??= error;
+        if (!child) { settled = true; cancellation?.dispose(); reject(failure); return; }
+        // Even a stream/spawn error is not proof that descendants stopped writing.
+        if (!closed) stopChild();
+      };
+      const stopChild = () => {
+        if (settled || closed || stopRequested) return;
+        stopRequested = true;
+        // Close, not kill(), marks completion: child workers may still write outputs.
+        if (process.platform === 'win32' && child.pid) {
+          const killer = child_process.spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+            windowsHide: true,
+            stdio: 'ignore'
+          });
+          killer.once('error', () => child.kill());
+          killer.once('close', (code) => {
+            if (code !== 0) child.kill();
+          });
+        } else {
+          try {
+            process.kill(-child.pid, 'SIGTERM');
+          } catch {
+            child.kill();
+          }
+          // A tool that ignores SIGTERM would otherwise keep the operation (and its lock) forever.
+          const escalate = setTimeout(() => {
+            if (closed) return;
+            try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch { /* already gone */ } }
+          }, 5000);
+          escalate.unref?.();
+        }
+      };
+      const cancel = () => {
+        if (settled || executionResult.isInterrupted) return;
+        executionResult.isInterrupted = true;
+        stopChild();
+      };
 
       // Вывод выполняемой команды для локализации ошибки.
-      Log.info(`${command} ${params.join(' ')}`);
-
-      if (!options?.encoding) {
-        options.encoding = 'utf-8';
-      }
+      Log?.info(`${command} ${params.join(' ')}`);
 
       try {
-        if (options.checkCommandBeforeExecution) {
-          const result = child_process.spawnSync(command);
-          if (result.error !== undefined) {
-            throw result.error;
-          }
-        }
         child = child_process.spawn(command, params, {
           cwd: options.cwd,
-          env: options.env ? { ...process.env, ...options.env } : process.env
+          env: { ...process.env, ...options.env },
+          windowsHide: true,
+          detached: process.platform !== 'win32'
         });
       } catch (error) {
-        reject(error);
+        fail(error as Error);
         return;
       }
-
-      const executionResult: ExecutionResult = new ExecutionResult();
-      executionResult.output = '';
-
-      if (options.cancellationToken) {
-        options.cancellationToken.onCancellationRequested(() => {
-          child.kill();
-          executionResult.exitCode = child.exitCode;
-          executionResult.isInterrupted = true;
-          resolve(executionResult);
-        });
+      ProcessHelper.running.add(cancel);
+      child.once('error', fail);
+      child.stdout.on('data', (data: Buffer) => { try { append(stdoutDecoder.write(data)); } catch (error) { fail(error as Error); } });
+      child.stderr.on('data', (data: Buffer) => { try { append(stderrDecoder.write(data)); } catch (error) { fail(error as Error); } });
+      child.stdout.once('error', (error) => {
+        fail(error);
+      });
+      child.stderr.once('error', (error) => {
+        fail(error);
+      });
+      if (options.stdinText !== undefined) child.stdin.once('error', error => {
+        // Killing a child with a pending finite write can emit EOF/EPIPE on
+        // stdin. It is a consequence of the already requested cancellation,
+        // not a new failure; an earlier input failure is still preserved.
+        if (options.cancellationToken?.isCancellationRequested) cancel();
+        if (!executionResult.isInterrupted) fail(error);
+      });
+      child.once('close', function (code: number) {
+        ProcessHelper.running.delete(cancel);
+        if (settled) return;
+        closed = true;
+        cancellation?.dispose();
+        try { append(stdoutDecoder.end()); } catch (error) { fail(error as Error); }
+        try { append(stderrDecoder.end()); } catch (error) { fail(error as Error); }
+        settled = true;
+        executionResult.exitCode = code ?? -1;
+        if (failure) reject(failure);
+        else resolve(executionResult);
+      });
+      cancellation = options.cancellationToken?.onCancellationRequested(cancel);
+      if (options.cancellationToken?.isCancellationRequested) cancel();
+      if (options.timeoutMs !== undefined && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0) {
+        const timer = setTimeout(() => {
+          if (settled || closed) return;
+          executionResult.timedOut = true;
+          const seconds = Math.round(options.timeoutMs / 1000);
+          fail(new Error(vscode.env.language.startsWith('ru')
+            ? `Процесс ${command} не завершился за ${seconds} с и был остановлен`
+            : `Process ${command} did not finish in ${seconds} s and was stopped`));
+        }, options.timeoutMs);
+        timer.unref?.();
+        child.once('close', () => clearTimeout(timer));
       }
-
-      child.stdout.on('data', function (data: Buffer) {
-        const encodedData = ProcessHelper.encodeOutputToString(data, options.encoding);
-        executionResult.output += encodedData;
-
-        if (options.outputChannel) {
-          options.outputChannel.append(encodedData);
-        }
-
-        if (options.cancellationToken?.isCancellationRequested) {
-          child.kill();
-          executionResult.exitCode = child.exitCode;
-          executionResult.isInterrupted = true;
-          resolve(executionResult);
-        }
-      });
-
-      child.stdout.on('error', function (exception: Error) {
-        const encodedData = exception.toString();
-        executionResult.output += encodedData;
-
-        if (options.outputChannel) {
-          options.outputChannel.append(encodedData);
-        }
-
-        if (options.cancellationToken?.isCancellationRequested) {
-          child.kill();
-          executionResult.exitCode = child.exitCode;
-          executionResult.isInterrupted = true;
-          resolve(executionResult);
-        }
-      });
-
-      child.stderr.on('data', function (exception: Error) {
-        const encodedData = exception.toString();
-        executionResult.output += encodedData;
-
-        if (options.outputChannel) {
-          options.outputChannel.append(encodedData);
-        }
-
-        if (options.cancellationToken?.isCancellationRequested) {
-          child.kill();
-          executionResult.exitCode = child.exitCode;
-          executionResult.isInterrupted = true;
-          resolve(executionResult);
-        }
-      });
-
-      child.on('close', function (code: number) {
-        executionResult.exitCode = code;
-        resolve(executionResult);
-      });
+      if (options.stdinText !== undefined && !executionResult.isInterrupted) {
+        try { child.stdin.end(options.stdinText, 'utf8'); } catch (error) { fail(error as Error); }
+      } else if (options.stdinText === undefined) {
+        // SDK tools take no input: an open stdin pipe could keep one waiting forever.
+        child.stdin?.once('error', () => { /* EPIPE from an already exited child */ });
+        try { child.stdin?.end(); } catch { /* the child may already be gone */ }
+      }
     });
   }
 
@@ -230,7 +289,4 @@ export class ProcessHelper {
     });
   }
 
-  private static encodeOutputToString(data: Buffer, inputEncoding: EncodingType) {
-    return iconv.decode(data, inputEncoding, { defaultEncoding: 'utf-8' });
-  }
 }

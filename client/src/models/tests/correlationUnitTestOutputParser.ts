@@ -1,59 +1,16 @@
 import * as vscode from 'vscode';
 import { UnitTestOutputParser } from './unitTestOutputParser';
 import { TestHelper } from '../../helpers/testHelper';
-import { diffJson } from 'diff';
 import { VsCodeApiHelper } from '../../helpers/vsCodeApiHelper';
+import { setUnitDiagnosticFile } from './unitTestDiagnostics';
 
 export class CorrelationUnitTestOutputParser implements UnitTestOutputParser {
+  /**
+   * Legacy display API. Keep the complete SDK report, including every assertion,
+   * actual event and diagnostic. Structured actuals are parsed by sdkTestResult.
+   */
   public parseFailedOutput(output: string, expectation: string): string {
-    if (/Got no resulting events/.exec(output)) {
-      return output;
-    }
-
-    const testResults = /(?:Got these results:\s*)(\{.*\})(?:\s*(\{.*\}))*/ms.exec(output);
-    if (!testResults || testResults.length < 2) {
-      return output;
-    }
-
-    return testResults[1];
-
-    // const pattern = testResults.filter((s): s is string => !!s);
-    // if (pattern && pattern.length > 1) {
-    //   const results = pattern.slice(1);
-    //   const expected = /\{.*?\}/m.exec(expectation);
-    //   const multipleExpectation = !!/expect\s+(\d+|not).*expect\s+(\d+|not)/ms.exec(expectation);
-    //   if (results.length == 1 && !multipleExpectation) {
-    //     const result = JSON.parse(results[0]);
-    //     if (expected) {
-    //       const expectedJson = JSON.parse(expected[0]);
-    //       const expectedKeys = Object.keys(expectedJson);
-    //       const filteredResult = Object.keys(result)
-    //         .filter((key) => expectedKeys.includes(key))
-    //         .reduce((obj, key) => {
-    //           obj[key] = result[key];
-    //           return obj;
-    //         }, {});
-
-    //       const difference = diffJson(filteredResult, expectedJson);
-
-    //       let result_diff = '';
-    //       for (const part of difference) {
-    //         const sign = part.added ? '+' : part.removed ? '-' : ' ';
-    //         const lines = part.value.split(/\r?\n/).filter((line) => {
-    //           return line != '';
-    //         });
-    //         for (const line of lines) {
-    //           result_diff += sign + line + '\n';
-    //         }
-    //       }
-    //       return result_diff;
-    //     } else {
-    //       return results[0];
-    //     }
-    //   } else {
-    //     return output;
-    //   }
-    // }
+    return output;
   }
 
   public parseSuccessOutput(output: string): string {
@@ -95,7 +52,7 @@ export class CorrelationUnitTestOutputParser implements UnitTestOutputParser {
 
     // [ERROR] Compilation failed:
     // c:\Work\-=SIEM=-\Content\knowledgebase\packages\esc\correlation_rules\active_directory\Active_Directory_Snapshot\rule.co:27:29: syntax error, unexpected '='
-    const pattern = /^(\S+?):(\d+):(\d+):([\S ]+)/gm;
+    const pattern = /^[\t ]*([^"\r\n]+?\.(?:co|en|agr|xp|flt)):(\d+):(\d+):([^\r\n]+)/gim;
     let m: RegExpExecArray | null;
     while ((m = pattern.exec(testOutput))) {
       const ruleLineNumber = parseInt(m[2]) - 1;
@@ -110,7 +67,13 @@ export class CorrelationUnitTestOutputParser implements UnitTestOutputParser {
         ruleCharNumber,
         errorDescription
       );
-      diagnostic.severity = vscode.DiagnosticSeverity.Error;
+      if (errorDescription.startsWith('warning: ')) {
+        diagnostic.severity = vscode.DiagnosticSeverity.Warning;
+        diagnostic.message = errorDescription.substring('warning: '.length);
+      } else {
+        diagnostic.severity = vscode.DiagnosticSeverity.Error;
+      }
+      setUnitDiagnosticFile(diagnostic, m[1].trim());
       diagnostics.push(diagnostic);
     }
     return diagnostics;

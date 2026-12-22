@@ -40,11 +40,12 @@ Removing temp directory c:\\tmp\\DemoVSCodeXP\\xp-rules\\out\\windows\\temp\\202
     assert.strictEqual(diagnostics.length, 1);
     assert.strictEqual(diagnostics[0].message, "syntax error, unexpected '=', expecting '('");
 
-    assert.strictEqual(diagnostics[0].range.start.line, 18);
-    assert.strictEqual(diagnostics[0].range.start.character, 9);
+    // The SDK prints the one-based location used in the editor UI. VS Code ranges use zero-based indices.
+    assert.strictEqual(diagnostics[0].range.start.line + 1, 18);
+    assert.strictEqual(diagnostics[0].range.start.character + 1, 9);
 
-    assert.strictEqual(diagnostics[0].range.end.line, 18);
-    assert.strictEqual(diagnostics[0].range.end.character, 9);
+    assert.strictEqual(diagnostics[0].range.end.line + 1, 18);
+    assert.strictEqual(diagnostics[0].range.end.character + 1, 9);
   });
 
   // test('Одна строка', () => {

@@ -1,0 +1,89 @@
+body {
+  --xp-output-key: #9cdcfe;
+  --xp-output-string: #e6a483;
+  --xp-output-number: #b5cea8;
+  --xp-output-literal: #c5a5e9;
+  --xp-diff-before-fill: #cf51502e;
+  --xp-diff-after-fill: #47a76a2b;
+  --xp-diff-before-edge: #ef8582;
+  --xp-diff-after-edge: #85c89b;
+  --xp-expected: #94baff;
+  --xp-actual: #ffb48b;
+}
+body:is(.vscode-light, .vscode-high-contrast-light) {
+  --xp-output-key: #00559b;
+  --xp-output-string: #913808;
+  --xp-output-number: #14624d;
+  --xp-output-literal: #673096;
+  --xp-diff-before-fill: #d32f2f1e;
+  --xp-diff-after-fill: #1b7b3b20;
+  --xp-diff-before-edge: #ad3636;
+  --xp-diff-after-edge: #287341;
+  --xp-expected: #264f99;
+  --xp-actual: #914314;
+}
+.xp-output-key { color: var(--xp-output-key); }
+.xp-output-string { color: var(--xp-output-string); }
+.xp-output-number { color: var(--xp-output-number); }
+.xp-output-literal { color: var(--xp-output-literal); }
+.xp-output-keyword { color: var(--xp-output-key); font-weight: 600; }
+.xp-output-comment { color: var(--vscode-descriptionForeground); font-style: italic; }
+.field-before {
+  --xp-diff-edge: var(--xp-diff-before-edge);
+  background-color: var(--xp-diff-before-fill);
+}
+.field-after {
+  --xp-diff-edge: var(--xp-diff-after-edge);
+  background-color: var(--xp-diff-after-fill);
+}
+:is(.field-before, .field-after) {
+  border-inline-start: 2px solid var(--xp-diff-edge);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+span:is(.field-before, .field-after) { padding-inline: 4px; }
+:is(.field-before, .field-after).field-missing {
+  background-color: transparent;
+  border-inline-start-style: dashed;
+  color: var(--vscode-editor-foreground, var(--vscode-foreground));
+  font-style: italic;
+  font-weight: 600;
+}
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.field-before, .field-after) {
+  outline: 1px solid var(--xp-diff-edge);
+  outline-offset: -1px;
+}
+.field-comparison {
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+  border-collapse: collapse;
+  color: var(--vscode-editor-foreground, var(--vscode-foreground));
+  user-select: text;
+}
+.field-comparison > :is(thead, tbody) > tr > :is(th, td) {
+  padding: 6px clamp(4px, 1vw, 8px);
+  border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-contrastBorder));
+  text-align: start;
+  vertical-align: top;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.field-comparison > thead th {
+  position: static;
+  z-index: auto;
+  font-weight: 600;
+  background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+}
+.field-comparison > thead th:first-child { width: 29%; }
+.field-comparison > tbody :is(th, td) { font-family: var(--vscode-editor-font-family, monospace); }
+.field-comparison > tbody th {
+  position: static;
+  z-index: auto;
+  color: var(--xp-output-key);
+  background: var(--vscode-textCodeBlock-background, var(--vscode-editorWidget-background));
+  font-weight: 600;
+}
+.field-comparison-tinted .field-before:not(.field-missing) { color: var(--xp-expected); }
+.field-comparison-tinted .field-after:not(.field-missing) { color: var(--xp-actual); }

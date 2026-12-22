@@ -1,12 +1,10 @@
 import * as path from 'path';
 import * as fs from 'fs';
-import * as vscode from 'vscode';
 
 import { RuleBaseItem } from './ruleBaseItem';
 import { MetaInfo } from '../metaInfo/metaInfo';
 import { CorrelationUnitTest } from '../tests/correlationUnitTest';
 import { ContentTreeProvider } from '../../views/contentTree/contentTreeProvider';
-import { FileSystemHelper } from '../../helpers/fileSystemHelper';
 import { Configuration } from '../configuration';
 import { IntegrationTest } from '../tests/integrationTest';
 import { ContentHelper } from '../../helpers/contentHelper';
@@ -15,6 +13,8 @@ import { UnitTestRunner } from '../tests/unitTestsRunner';
 import { UnitTestOutputParser } from '../tests/unitTestOutputParser';
 import { CorrelationUnitTestOutputParser } from '../tests/correlationUnitTestOutputParser';
 import { CorrelationUnitTestsRunner } from '../tests/correlationUnitTestsRunner';
+import { CorrelationUnitTestsRunnerViaEvtTests } from '../tests/correlationUnitTestsRunnerViaEvtTests';
+import { GetSIEMJVersion, SIEMJVersion } from '../siemj/siemjManager';
 import { Localization } from './localization';
 import { XPObjectType } from './xpObjectType';
 
@@ -26,7 +26,7 @@ export class Enrichment extends RuleBaseItem {
     const testDirPath = this.getTestsPath();
     fs.readdirSync(testDirPath)
       .map((f) => path.join(testDirPath, f))
-      .filter((f) => f.endsWith('.sc'))
+      .filter((f) => /^test_[1-9]\d*\.sc$/.test(path.basename(f)))
       .forEach((f) => fs.unlinkSync(f));
   }
 
@@ -34,14 +34,15 @@ export class Enrichment extends RuleBaseItem {
     return new CorrelationUnitTestOutputParser();
   }
 
-  public getUnitTestRunner(): UnitTestRunner {
+  public getUnitTestRunner(config:Configuration=Configuration.get()): UnitTestRunner {
     const outputParser = this.getUnitTestOutputParser();
-    return new CorrelationUnitTestsRunner(Configuration.get(), outputParser);
+    return GetSIEMJVersion(config) === SIEMJVersion.Second
+      ? new CorrelationUnitTestsRunnerViaEvtTests(config, outputParser, 'enrich')
+      : new CorrelationUnitTestsRunner(config, outputParser);
   }
   public reloadUnitTests(): void {
     const unitTests = CorrelationUnitTest.parseFromRuleDirectory(this);
-    this._unitTests = [];
-    this.addUnitTests(unitTests);
+    this.setUnitTests(unitTests, true);
   }
   public createNewUnitTest(): BaseUnitTest {
     return CorrelationUnitTest.create(this);
@@ -65,43 +66,33 @@ export class Enrichment extends RuleBaseItem {
       corrDirPath = this.getDirectoryPath();
     }
 
-    if (!fs.existsSync(corrDirPath)) {
-      await fs.promises.mkdir(corrDirPath, { recursive: true });
-    }
-
-    // Сохраняем код правила.
-    const ruleFullPath = this.getRuleFilePath();
-    const ruleCode = await this.getRuleCode();
-    await FileSystemHelper.writeContentFile(ruleFullPath, ruleCode);
-
-    // Параллельно сохраняем все данные правила.
-    const metainfoPromise = this.getMetaInfo().save(corrDirPath);
-    const localizationPromise = this.saveLocalization(corrDirPath);
-    const integrationTestsPromise = this.saveIntegrationTests(corrDirPath);
-    const unitTestsPromise = this.saveUnitTests();
-    await Promise.all([
-      metainfoPromise,
-      localizationPromise,
-      integrationTestsPromise,
-      unitTestsPromise
-    ]);
+    await RuleBaseItem.saveRuleDirectory(this, corrDirPath);
   }
 
   public async rename(newRuleName: string): Promise<void> {
     // Старые значения.
     const oldRuleName = this.getName();
-    const ruleCode = await this.getRuleCode();
+
+    // Переименовываем директорию с правилом
+    const parentDirectoryPath = this.getParentPath();
+
+    let newRuleDirectoryPath: string;
+    if (parentDirectoryPath && fs.existsSync(parentDirectoryPath)) {
+      newRuleDirectoryPath = path.join(parentDirectoryPath, newRuleName);
+
+      // Переименовываем в коде правила.
+      const ruleCode = await this.getRuleCode();
+
+      // Модифицируем код, если он есть
+      if (ruleCode) {
+        const newRuleCode = ContentHelper.replaceAllEnrichmentNameWithinCode(newRuleName, ruleCode);
+        await this.setRuleCode(newRuleCode);
+      }
+    }
 
     // В метаинформации.
-    this.setName(newRuleName);
     const metainfo = this.getMetaInfo();
     metainfo.setName(newRuleName);
-
-    // Переименовываем в коде правила. Код записывается на диск, только если директория с новым именем уже есть.
-    if (ruleCode) {
-      const newRuleCode = ContentHelper.replaceAllEnrichmentNameWithinCode(newRuleName, ruleCode);
-      await this.setRuleCode(newRuleCode);
-    }
 
     // Замена в тестах.
     this.getIntegrationTests().forEach((integrationTest) => {
@@ -123,6 +114,9 @@ export class Enrichment extends RuleBaseItem {
       );
       unitTest.setTestExpectation(newTestCode);
     });
+
+    // Имя правила.
+    this.setName(newRuleName);
   }
 
   private constructor(name: string, parentDirectoryPath?: string) {
@@ -192,7 +186,7 @@ export class Enrichment extends RuleBaseItem {
     enrichment.setLocalizationTemplates(localizations);
 
     const modularTest = CorrelationUnitTest.parseFromRuleDirectory(enrichment);
-    enrichment.addUnitTests(modularTest);
+    enrichment.setUnitTests(modularTest, true);
 
     const integrationTests = IntegrationTest.parseFromRuleDirectory(directoryPath);
     enrichment.addIntegrationTests(integrationTests);
@@ -208,10 +202,6 @@ export class Enrichment extends RuleBaseItem {
     });
 
     return enrichment;
-  }
-
-  protected getTypeIcon(): vscode.ThemeIcon {
-    return new vscode.ThemeIcon('symbol-property', new vscode.ThemeColor('symbolIcon.propertyForeground'));
   }
 
   contextValue = 'Enrichment';

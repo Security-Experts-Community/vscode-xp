@@ -35,7 +35,7 @@ export class JsHelper {
   }
 
   public static sortObjectKeys(object: any): any {
-    if (typeof object != 'object') {
+    if (object === null || typeof object !== 'object') {
       return object;
     }
     if (object instanceof Array) {
@@ -43,18 +43,9 @@ export class JsHelper {
         return this.sortObjectKeys(obj);
       });
     }
-    const keys = Object.keys(object);
-    if (!keys) {
-      return object;
-    }
-    return keys.sort().reduce((obj, key) => {
-      if (object[key] instanceof Array) {
-        obj[key] = this.sortObjectKeys(object[key]);
-      } else {
-        obj[key] = object[key];
-      }
-      return obj;
-    }, {});
+    return Object.fromEntries(Object.keys(object).sort().map(key => [
+      key, Array.isArray(object[key]) ? this.sortObjectKeys(object[key]) : object[key]
+    ]));
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -65,10 +56,7 @@ export class JsHelper {
     const keys = Object.keys(object);
     const priorityKeys = priorityFields.filter(k => keys.includes(k));
     const remainingKeys = keys.filter(k => !priorityFields.includes(k)).sort();
-    return [...priorityKeys, ...remainingKeys].reduce((obj: any, key) => {
-      obj[key] = object[key];
-      return obj;
-    }, {}) as T;
+    return Object.fromEntries([...priorityKeys, ...remainingKeys].map(key => [key, object[key]])) as T;
   }
 
   /**
@@ -80,18 +68,9 @@ export class JsHelper {
     object: T,
     schema: string[]
   ): T {
-    const shallowCopiedObject = { ...object };
-    const sortedObject = Object.assign(
-      schema.reduce((result, field) => {
-        if (Object.prototype.hasOwnProperty.call(shallowCopiedObject, field)) {
-          result[field] = shallowCopiedObject[field];
-          delete shallowCopiedObject[field];
-        }
-        return result;
-      }, {}),
-      shallowCopiedObject
-    );
-
+    const order = new Set([...schema, ...Object.keys(object)]);
+    const sortedObject = Object.fromEntries([...order].filter(key => Object.prototype.hasOwnProperty.call(object, key))
+      .map(key => [key, object[key]])) as T;
     return structuredClone(sortedObject);
   }
 

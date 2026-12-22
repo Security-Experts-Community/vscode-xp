@@ -1,5 +1,9 @@
 import * as assert from 'assert';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 
+import { ProcessHelper } from '../../helpers/processHelper';
 import { DockerToolRunner, ToolRunnerFactory } from '../../tools/toolRunner';
 import { getNormalizeToolPermissionsShellCommand } from '../../tools/kbtToolPaths';
 
@@ -31,10 +35,12 @@ suite('getNormalizeToolPermissionsShellCommand', () => {
 });
 
 suite('DockerToolRunner', () => {
+  const workspaceHostPath = path.resolve('workspace', 'knowledgebase');
+
   test('builds docker exec arguments without shell command string', () => {
     const runner = new DockerToolRunner({
       containerName: 'xp-kbt',
-      workspaceHostPath: '/Users/alice/Work/knowledgebase',
+      workspaceHostPath,
       workspaceContainerPath: '/workspaces/knowledgebase',
       kbtBaseDirectory: '/opt/xp-kbt'
     });
@@ -44,7 +50,7 @@ suite('DockerToolRunner', () => {
         'xp-kbt',
         '/opt/xp-kbt/extra-tools/siemj/siemj',
         ['-c', '/workspaces/knowledgebase/tmp/xp-output/siemj.conf', 'main'],
-        { cwd: '/Users/alice/Work/knowledgebase' }
+        { cwd: workspaceHostPath }
       ),
       [
         'exec',
@@ -63,7 +69,7 @@ suite('DockerToolRunner', () => {
   test('propagates env vars with host->container path translation', () => {
     const runner = new DockerToolRunner({
       containerName: 'xp-kbt',
-      workspaceHostPath: '/Users/alice/Work/knowledgebase',
+      workspaceHostPath,
       workspaceContainerPath: '/workspaces/knowledgebase',
       kbtBaseDirectory: '/opt/xp-kbt'
     });
@@ -71,7 +77,7 @@ suite('DockerToolRunner', () => {
     assert.deepStrictEqual(
       runner.buildDockerExecArgs('xp-kbt', '/opt/xp-kbt/build-tools/normalize', ['-s', 'formula.xp'], {
         env: {
-          PTSIEM_SDK_ROOT: '/Users/alice/Work/knowledgebase/sdk',
+          PTSIEM_SDK_ROOT: path.join(workspaceHostPath, 'sdk'),
           NON_PATH_VALUE: 'trace'
         }
       }),
@@ -90,26 +96,118 @@ suite('DockerToolRunner', () => {
     );
   });
 
-  test('translates host paths inside config text via the path mapper', () => {
-    const runner = new DockerToolRunner({
-      containerName: 'xp-kbt',
-      workspaceHostPath: '/Users/alice/Work/knowledgebase',
-      workspaceContainerPath: '/workspaces/knowledgebase'
-    });
+  test('prepares a separate SIEMJ config with only mounted paths translated', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'xp-docker-config-'));
+    const containerName = path.basename(root);
+    const kbtBaseDirectory = '/opt/xp-kbt';
+    const execute = ProcessHelper.execute;
+    const dockerAvailable = DockerToolRunner['dockerAvailable'];
+    try {
+      const workspace = path.join(root, 'KB with spaces');
+      const nested = path.join(workspace, 'external');
+      fs.mkdirSync(nested, { recursive: true });
 
-    const configContent = [
-      '[normalize]',
-      'formula=/Users/alice/Work/knowledgebase/packages/demo/formula.xp',
-      'out=/Users/alice/Work/knowledgebase/tmp/xp-output/norm.json'
-    ].join('\n');
+      const formula = path.join(workspace, 'packages', 'demo', 'formula.xp');
+      const output = path.join(nested, 'out', 'result file.json');
+      const sibling = path.join(workspace + '-copy', 'file.xp');
+      const alternateRoot = workspace
+        .replace(/^[a-z](?=:)/i, (drive) =>
+          drive === drive.toLowerCase() ? drive.toUpperCase() : drive.toLowerCase()
+        )
+        .replace(/\\/g, '/');
+      const alternate = alternateRoot + '/packages' + path.sep + 'UnchangedCase.xp';
+      const listMember = path.join(nested, 'path,with comma');
+      const opaqueJson = JSON.stringify({ path: formula, output });
+      const rulesJson = JSON.stringify([formula, output, sibling]);
+      const config = [
+        '\uFEFF[DEFAULT]',
+        '# keep ' + formula,
+        '; keep ' + sibling,
+        'description = keep ' + formula + ' in the log',
+        'data = ' + opaqueJson,
+        'rules_src = ' + rulesJson,
+        'relative = relative' + path.sep + 'file',
+        '',
+        '[make-crgraph]',
+        '  rules_src = ' + formula + ', "' + listMember + '", ' + sibling + ' # keep, ' + formula,
+        '  formula = ' + formula + '  ',
+        '  out : "' + output + '"  # keep ' + output,
+        "  sdk = '" + workspace + "'",
+        '  alternate=' + alternate,
+        '  sibling=' + sibling
+      ].join('\r\n');
+      const expected = [
+        '\uFEFF[DEFAULT]',
+        '# keep ' + formula,
+        '; keep ' + sibling,
+        'description = keep ' + formula + ' in the log',
+        'data = ' + opaqueJson,
+        'rules_src = ' + rulesJson,
+        'relative = relative' + path.sep + 'file',
+        '',
+        '[make-crgraph]',
+        '  rules_src = /kb/packages/demo/formula.xp, "/nested/path,with comma", ' + sibling + ' # keep, ' + formula,
+        '  formula = /kb/packages/demo/formula.xp  ',
+        '  out : "/nested/out/result file.json"  # keep ' + output,
+        "  sdk = '/kb'",
+        '  alternate=/kb/packages/UnchangedCase.xp',
+        '  sibling=' + sibling
+      ].join('\r\n');
+      const configPath = path.join(workspace, 'siemj.conf');
+      const mappedConfigPath = configPath + '.container';
+      const original = Buffer.from(config, 'utf8');
+      fs.writeFileSync(configPath, original);
 
-    assert.strictEqual(
-      runner.getPathMapper().mapText(configContent),
-      [
-        '[normalize]',
-        'formula=/workspaces/knowledgebase/packages/demo/formula.xp',
-        'out=/workspaces/knowledgebase/tmp/xp-output/norm.json'
-      ].join('\n')
-    );
+      const runner = new DockerToolRunner({
+        containerName,
+        kbtBaseDirectory,
+        workspaceHostPath: workspace,
+        workspaceContainerPath: '/kb',
+        extraMappings: [{ hostPath: nested, containerPath: '/nested' }]
+      });
+      DockerToolRunner['dockerAvailable'] = false;
+      const setupCalls = [
+        { args: ['version'], output: '' },
+        { args: ['inspect', '-f', '{{.State.Running}}', containerName], output: 'true\n' },
+        {
+          args: [
+            'exec', containerName, 'sh', '-c',
+            getNormalizeToolPermissionsShellCommand(kbtBaseDirectory)
+          ],
+          output: ''
+        }
+      ];
+      let callCount = 0;
+      ProcessHelper.execute = async (command, args) => {
+        assert.strictEqual(command, 'docker');
+        const callIndex = callCount++;
+        const setup = setupCalls[callIndex];
+        if (setup) {
+          assert.deepStrictEqual(args, setup.args);
+          assert.strictEqual(fs.existsSync(mappedConfigPath), false);
+          return { exitCode: 0, output: setup.output, isInterrupted: false };
+        }
+
+        assert.strictEqual(callIndex, setupCalls.length);
+        assert.deepStrictEqual(args, [
+          'exec', '-i', containerName, '/opt/xp-kbt/siemj', '-c', '/kb/siemj.conf.container', 'main'
+        ]);
+        assert.deepStrictEqual(fs.readFileSync(mappedConfigPath), Buffer.from(expected, 'utf8'));
+        assert.deepStrictEqual(fs.readFileSync(configPath), original);
+        return { exitCode: 0, output: '', isInterrupted: false };
+      };
+
+      await runner.runTool('/opt/xp-kbt/siemj', ['-c', configPath, 'main']);
+
+      assert.strictEqual(callCount, setupCalls.length + 1);
+      assert.deepStrictEqual(fs.readFileSync(configPath), original);
+      assert.strictEqual(fs.existsSync(mappedConfigPath), false);
+    } finally {
+      ProcessHelper.execute = execute;
+      DockerToolRunner['dockerAvailable'] = dockerAvailable;
+      DockerToolRunner['containerRunningCheckedAt'].delete(containerName);
+      DockerToolRunner['permissionsNormalizedFor'].delete(`${containerName}:${kbtBaseDirectory}`);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });

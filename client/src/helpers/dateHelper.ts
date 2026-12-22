@@ -15,14 +15,17 @@ export class DateHelper {
       throw new Error('Передана пустая строка, которая не может быть разобрана');
     }
 
-    const pattern = /(\d{2})\.(\d{2})\.(\d{4})/;
-    const dateFormat = dateString.replace(pattern, '$3-$2-$1');
-    return new Date(dateFormat);
+    // A local calendar date: "YYYY-MM-DD" is parsed as UTC midnight, which dateToString (local)
+    // renders one day earlier west of UTC, so each metainfo save shifted Created/Updated back.
+    const match = /^\s*(\d{2})\.(\d{2})\.(\d{4})\s*$/.exec(dateString);
+    if (match) return new Date(Number(match[3]), Number(match[2]) - 1, Number(match[1]));
+    return new Date(dateString);
   }
 
   public static formatDuration(start: moment.Moment, end: moment.Moment): string {
     const ms = end.diff(start);
-    const durationFormat = moment.utc(ms).format('HH:mm:ss');
-    return durationFormat;
+    // HH wraps at 24 h; long runs (full KB checks) must not show 25 h as 01:00:00.
+    const hours = Math.floor(ms / 3600000);
+    return String(hours).padStart(2, '0') + moment.utc(ms).format(':mm:ss');
   }
 }

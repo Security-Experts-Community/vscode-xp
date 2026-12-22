@@ -12,6 +12,8 @@ import { FileSystemHelper } from '../helpers/fileSystemHelper';
 import { FileSystemException } from '../models/fileSystemException';
 import { Log } from '../extension';
 import { XpException } from '../models/xpException';
+import { ExecutionResult } from '../helpers/processHelper';
+import { UNIT_TEST_TIMEOUT_MS } from '../models/tests/unitTestsRunner';
 // import { RuleBaseItem } from '../models/content/ruleBaseItem';
 // import { BuildLocsOutputParser, FillFPTAOutputParser } from './outputParsers/fillFptaOutputParser';
 // import { RCCOutputParser } from './outputParsers/rccOutputParser';
@@ -35,8 +37,16 @@ export class SDKUtilitiesWrappers {
    */
   public async testNormalization(
     unitTest: NormalizationUnitTest,
-    { useAppendix = false }: { useAppendix: boolean }
+    { useAppendix = false, cancellationToken }: { useAppendix: boolean; cancellationToken?: vscode.CancellationToken }
   ): Promise<string> {
+    return (await this.testNormalizationResult(unitTest, { useAppendix, cancellationToken })).output;
+  }
+
+
+  public async testNormalizationResult(
+    unitTest: NormalizationUnitTest,
+    { useAppendix = false, cancellationToken }: { useAppendix: boolean; cancellationToken?: vscode.CancellationToken }
+  ): Promise<ExecutionResult> {
     const rule = unitTest.getRule();
     Log.info(`Запуск теста №${unitTest.getNumber()} формулы нормализации '${rule.getName()}'`);
 
@@ -57,7 +67,6 @@ export class SDKUtilitiesWrappers {
     const rootFolder = path.basename(rootPath);
     const tempPath = this.config.getRandTmpSubDirectoryPath(rootFolder);
     const taxonomyPath = this.config.getTaxonomyFullPath();
-    const appendixPath = this.config.getAppendixFullPath();
 
     const formulaPath = rule.getFilePath();
 
@@ -77,23 +86,23 @@ export class SDKUtilitiesWrappers {
       rawEventPath
     ];
 
-    // Параметр опциональный. Отключили для совместимости с системными тестами
-    if (useAppendix) {
+    // Параметр опциональный: KB pipeline нормализует с appendix, но KB без него тоже запускается.
+    const appendixPath = useAppendix ? this.config.getOptionalAppendixFullPath() : undefined;
+    if (appendixPath) {
       normalizerParams = normalizerParams.concat(['-x', appendixPath]);
     }
 
     normalizerParams.push('-e');
 
     await fs.promises.mkdir(tempPath, { recursive: true });
-    const executeResult = await this.config
-      .getToolRunner()
-      .runNormalizer(normalizerParams, {
-        outputChannel: this.config.getOutputChannel(),
-        env: { PTSIEM_SDK_ROOT: sdkPath }
-      })
-      .finally(() => fs.promises.rm(tempPath, { recursive: true, force: true }));
+    const executeResult = await this.config.getToolRunner().runNormalizer(normalizerParams, {
+      outputChannel: this.config.getOutputChannel(),
+      cancellationToken,
+      timeoutMs: UNIT_TEST_TIMEOUT_MS,
+      env: { PTSIEM_SDK_ROOT: sdkPath }
+    }).finally(() => fs.promises.rm(tempPath, { recursive: true, force: true }));
 
-    if (!executeResult.output) {
+    if (!executeResult.output && !executeResult.isInterrupted) {
       throw new XpException(`Нормализатор вернул пустую строку`);
     }
 
@@ -102,7 +111,7 @@ export class SDKUtilitiesWrappers {
       Log.error(`Нормализация тестового события завершена c кодом ${executeResult.exitCode}`);
     }
 
-    return executeResult.output;
+    return executeResult;
   }
 }
 // 	/** Функция проверки отсутствия ошибок в диагностических сообщениях

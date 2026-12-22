@@ -2,11 +2,13 @@
  * Разбор результатов интеграционных тестов, полученных от утилит нового KBT (evt-tests).
  *
  * Результаты теста могут быть представлены в двух видах:
- * - файл фактических событий `test_conds_N_events.txt` — события в формате JSON/JSONL без каких-либо маркеров;
- * - подробный отчет `test_conds_N_result.txt` — события каждого этапа конвейера, помеченные маркерами
+ * - файл фактических событий `test_conds_N_events.txt` - события в формате JSON/JSONL без каких-либо маркеров;
+ * - подробный отчет `test_conds_N_result.txt` - события каждого этапа конвейера, помеченные маркерами
  *   вида `[FromNormalizer]`, `[FromEnricher]`, `[FromCorrelator]`, а также фактические события,
  *   помеченные словом `Event`.
  */
+
+import { compactJsonLiterals, hasLosslessJsonNumbers } from './jsonNumberSafety';
 
 interface StageSegment {
   stage: string;
@@ -124,7 +126,11 @@ function parseDetailedReportEvents(reportString: string): string[] {
  * @param text текст, содержащий json-объекты
  * @param maxCount максимальное число извлекаемых объектов
  */
-function extractJsonObjects(text: string, maxCount?: number): string[] {
+export function extractJsonObjects(
+  text: string,
+  maxCount?: number,
+  preserveFormatting = false
+): string[] {
   const events: string[] = [];
 
   let objectStart = -1;
@@ -174,7 +180,9 @@ function extractJsonObjects(text: string, maxCount?: number): string[] {
       objectStart = -1;
 
       try {
-        events.push(JSON.stringify(JSON.parse(candidate)));
+        const parsed = JSON.parse(candidate);
+        events.push(preserveFormatting ? candidate : hasLosslessJsonNumbers(candidate)
+          ? JSON.stringify(parsed) : compactJsonLiterals(candidate));
       } catch {
         // Отчет может содержать текстовые блоки в фигурных скобках, они не являются событиями.
         continue;

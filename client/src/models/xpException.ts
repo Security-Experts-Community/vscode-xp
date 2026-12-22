@@ -10,3 +10,6 @@ export class XpException extends Error {
 
   private _inner: Error;
 }
+
+/** A refused editor operation that preserves the current file and form. */
+export class EditorConflictException extends XpException {}

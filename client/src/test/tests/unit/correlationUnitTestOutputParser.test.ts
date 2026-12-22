@@ -1,6 +1,8 @@
 import * as vscode from 'vscode';
 import * as assert from 'assert';
 import { CorrelationUnitTestOutputParser } from '../../../models/tests/correlationUnitTestOutputParser';
+import { analyzableSdkEvents, parseSdkTestResult } from '../../../models/tests/sdkTestResult';
+import { summarizeTestResult } from '../../../models/tests/testResultPresentation';
 
 suite('ModuleTestOutputParser', () => {
   test('Ошибка парсинга правила корреляции', () => {
@@ -90,14 +92,8 @@ Got results:
     assert.strictEqual(result, expected);
   });
 
-  test('Парсинг результата неуспешного запуска теста с одним результатом и одним условием', () => {
+  test('Сохраняет полный отчёт SDK при неуспешном запуске с одним результатом и одним условием', () => {
     const parser = new CorrelationUnitTestOutputParser();
-    const expected = ` {
-   "correlation_name": "NewCorrelation",
--  "subject.account.name": "username"
-+  "subject.account.name": "username1"
- }
-`;
     const output = `
 Must exit due to some critical errors!
 Removing temp directory c:\\tmp\\7mqn1st3
@@ -127,7 +123,64 @@ rule NewCorrelation
 expect 1 {"correlation_name":"NewCorrelation","subject.account.name":"username1"}`;
 
     const result = parser.parseFailedOutput(output, unitTestCondition);
-    assert.strictEqual(result, expected);
+    assert.strictEqual(result, output);
+  });
+
+  test('Разбирает несовпадение SDK и строит структурированное сравнение поля', () => {
+    const expectedEvent = { correlation_name: 'NewCorrelation', 'subject.account.name': 'username1' };
+    const actualEvent = { correlation_name: 'NewCorrelation', 'subject.account.name': 'username' };
+    const output = [
+      'Expected results are not obtained.',
+      'Details:',
+      'Expected json:',
+      JSON.stringify(expectedEvent) + ':',
+      'Expected 1, got 0',
+      'Got these results:',
+      JSON.stringify(actualEvent),
+      'Statistics:',
+      'rule NewCorrelation',
+      '    emit: 1'
+    ].join('\n');
+
+    const result = parseSdkTestResult({ output, exitCode: 1 }, 'correlation');
+    assert.strictEqual(result.kind, 'assertion-failure');
+    assert.strictEqual(result.noEvents, false);
+    const { actualEvents } = analyzableSdkEvents(result.events);
+    assert.deepStrictEqual(actualEvents, [actualEvent]);
+
+    const summary = summarizeTestResult({
+      rulePath: 'rule.co',
+      testPath: 'tests/test_1.sc',
+      kind: 'correlation-unit',
+      status: 'failed',
+      inputHash: 'fixture',
+      actualEvents,
+      expected: 'expect 1 ' + JSON.stringify(expectedEvent),
+      output
+    });
+    assert.strictEqual(summary.kind, 'differences');
+    assert.strictEqual(summary.expectedCount, 1);
+    assert.strictEqual(summary.actualCount, 0);
+    assert.deepStrictEqual(summary.fields, [
+      { field: 'subject.account.name', before: '"username1"', after: '"username"' }
+    ]);
+  });
+
+  test('Сигнал критической ошибки SDK имеет приоритет над несовпадением ожидания', () => {
+    const output = [
+      'Must exit due to some critical errors!',
+      '[ERROR] Compilation failed: invalid correlation graph',
+      'Expected results are not obtained.',
+      'Expected 1, got 0',
+      'Got these results:',
+      '{"correlation_name":"NewCorrelation","subject.account.name":"username"}'
+    ].join('\r\n');
+
+    const result = parseSdkTestResult({ output, exitCode: 1 }, 'correlation');
+    assert.strictEqual(result.kind, 'backend-error');
+    assert.deepStrictEqual(result.events, []);
+    assert.strictEqual(result.noEvents, true);
+    assert.match(result.message ?? '', /Compilation failed: invalid correlation graph/);
   });
 
   test('Парсинг результата неуспешного запуска теста с несколькими результатами и одним условием', () => {

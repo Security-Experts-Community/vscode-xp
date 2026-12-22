@@ -1,342 +1,494 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-
-import { SiemjExecutionResult } from '../siemj/siemJOutputParser';
-
 import { Configuration } from '../configuration';
 import { Aggregation } from '../content/aggregation';
 import { RuleBaseItem } from '../content/ruleBaseItem';
-import { TestStatus } from './testStatus';
-import { AbstractSiemjConfBuilder } from '../siemj/siemjConfigBuilder';
-import { XpException } from '../xpException';
-import { GetSIEMJVersion, SIEMJVersion, SiemjManager } from '../siemj/siemjManager';
-import { isWithinHostPath } from '../../tools/hostStoragePaths';
-import { RegExpHelper } from '../../helpers/regExpHelper';
+import { AbstractSiemjConfBuilder, TestsRunOptions, ensureSdkTestTempDirectory } from '../siemj/siemjConfigBuilder';
 import { BuildArtifactsCache, BuildArtifactType } from '../siemj/buildArtifactsCache';
-import { Log } from '../../extension';
+import { GetSIEMJVersion, SIEMJVersion, SiemjManager } from '../siemj/siemjManager';
+import { FileDiagnostics, SiemjExecutionResult } from '../siemj/siemJOutputParser';
+import { canonicalSourcePath, IntegrationTestRunnerOptions } from '../siemj/integrationBuildPlan';
+import { RuntimeQueue } from '../siemj/runtimeQueue';
+import { XpException } from '../xpException';
+import { OperationCanceledException } from '../operationCanceledException';
+import { RegExpHelper } from '../../helpers/regExpHelper';
+import { PerformanceTrace } from '../../helpers/performanceTrace';
+import { TestStatus } from './testStatus';
+import { IntegrationTest, IntegrationTestRunSnapshot } from './integrationTest';
+import { parseIntegrationBatchOutput } from './integrationBatchOutput';
+import { bindIntegrationOutputs } from './integrationOutputIdentity';
+import { captureIntegrationInputDiskSnapshot } from './integrationInputDiskSnapshot';
+import { captureIntegrationEventResults, discardIntegrationEventResults } from './integrationEventResults';
+import { subprocessExitCodes } from '../siemj/subprocessExitCodes';
+import type { PreparedIntegrationHistorySource } from './testResultsStore';
 
-export enum CompilationType {
-  DontCompile = 'DontCompile',
-  CurrentRule = 'CurrentRule',
-  CurrentPackage = 'CurrentPackage',
-  AllPackages = 'AllPackages',
-  Auto = 'Auto'
+export { CompilationType, IntegrationTestRunnerOptions } from '../siemj/integrationBuildPlan';
+
+export interface IntegrationHistoryPreparation {
+  readonly repositoryRoot?: string;
+  onPrepared(source?: PreparedIntegrationHistorySource, token?: vscode.CancellationToken): Promise<void>;
 }
 
-export class IntegrationTestRunnerOptions {
-  tmpFilesPath?: string;
-  currPackagePath?: string;
-  dependentCorrelations: string[] = [];
-  correlationCompilation: CompilationType = CompilationType.DontCompile;
-  cancellationToken?: vscode.CancellationToken;
+export interface IntegrationTestSelection {
+  /** The rule models contain only explicitly selected saved cases. */
+  exactTestSelection?: boolean;
+  history?: IntegrationHistoryPreparation;
+}
 
-  public union(right: IntegrationTestRunnerOptions): IntegrationTestRunnerOptions {
-    if (
-      this.correlationCompilation === CompilationType.AllPackages ||
-      right.correlationCompilation === CompilationType.DontCompile
-    ) {
-      return this;
-    }
-    if (right.correlationCompilation === CompilationType.AllPackages) {
-      this.correlationCompilation = CompilationType.AllPackages;
-      return this;
-    }
+export function exactIntegrationTestIncludes(rule: RuleBaseItem, root: string): string[] {
+  const owner = canonicalSourcePath(rule.getDirectoryPath());
+  const includes = rule.getIntegrationTests().map(test => {
+    const file = test.getTestCodeFilePath();
+    const relative = path.relative(root, file);
+    if (!Number.isSafeInteger(test.getNumber()) || test.getNumber() < 1 ||
+        canonicalSourcePath(file) !== canonicalSourcePath(path.join(owner, 'tests', `test_conds_${test.getNumber()}.tc`)) ||
+        !relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative))
+      throw new XpException('Selected integration test lies outside its owner or test root');
+    return relative.split(path.sep).join('/');
+  });
+  if (!includes.length || new Set(includes).size !== includes.length)
+    throw new XpException('Exact integration selection must contain distinct saved tests');
+  return includes.sort();
+}
 
-    // В одной проверке могут быть и отдельные корреляции, и несколько целых пакетов.
-    for (const options of [this, right]) {
-      if (options.correlationCompilation === CompilationType.CurrentPackage) {
-        this.dependentCorrelations.push(options.currPackagePath);
-      }
-    }
-    this.dependentCorrelations.push(...right.dependentCorrelations);
-    this.correlationCompilation = CompilationType.Auto;
-    return this;
-  }
 
-  public getCorrelationSources(root: string, rule?: RuleBaseItem): string[] | undefined {
-    switch (this.correlationCompilation) {
-      case CompilationType.DontCompile:
-        return undefined;
-      case CompilationType.AllPackages:
-        return [root];
-      case CompilationType.CurrentRule:
-        if (rule) {
-          return [rule.getDirectoryPath()];
-        }
-        break;
-      case CompilationType.CurrentPackage:
-      case CompilationType.Auto: {
-        const sources = new Set(this.dependentCorrelations);
-        if (this.correlationCompilation === CompilationType.CurrentPackage) {
-          sources.add(this.currPackagePath);
-        }
-        const directories = [...sources];
-        if (!directories.length || directories.some((dir) => !dir)) {
-          break;
-        }
-        // Правила из выбранного целиком пакета уже войдут в его граф.
-        const packages = directories.filter((dir) => path.dirname(dir) === root);
-        return directories.filter(
-          (dir) => !packages.some((pkg) => dir !== pkg && isWithinHostPath(dir, pkg))
-        );
-      }
-    }
-    throw new XpException('Опции запуска интеграционных тестов неконсистентны');
-  }
+interface RunSources {
+  root: string;
+  correlations?: string[];
+  fingerprint: string;
+  version: SIEMJVersion;
+}
+
+interface CaseRun {
+  rule: RuleBaseItem;
+  snapshots: IntegrationTestRunSnapshot[];
+  disk: string;
 }
 
 export class IntegrationTestRunner {
-  private options: IntegrationTestRunnerOptions;
+  private prepared?: RunSources;
+  private options?: IntegrationTestRunnerOptions;
+  private verifyLatest?: { result: SiemjExecutionResult; verify: () => Promise<void> };
+  private readonly verifiedCases = new WeakMap<SiemjExecutionResult, ReturnType<typeof parseIntegrationBatchOutput>>();
+  private readonly legacyFiles = new WeakMap<SiemjExecutionResult, ReturnType<typeof RegExpHelper.getEnrichedCorrTestEventsFileNameNew>>();
 
-  constructor(
-    private config: Configuration,
-    private configBuilder: AbstractSiemjConfBuilder
-  ) {}
+  constructor(private config: Configuration, private configBuilder: AbstractSiemjConfBuilder) {}
 
-  private checkTestTool(): void {
-    if (GetSIEMJVersion(this.config) === SIEMJVersion.Second) {
-      this.config.getEvtTestsFullPath();
-    } else {
-      this.config.getSiemkbTestsPath();
-    }
+  // A diagnostic probe can read the prepared graphs while it owns this runner.
+  public get preparedArtifactsDirectory(): string {
+    if (!this.prepared) throw new XpException('Integration graphs have not been prepared.');
+    return this.configBuilder.outputFolder;
   }
 
-  public async compileArtifacts(
-    options: IntegrationTestRunnerOptions
-  ): Promise<SiemjExecutionResult> {
-    this.options = options;
-    this.checkTestTool();
-
-    const contentRoot = this.config.getContentRoots()[0];
-    const siemjManager = new SiemjManager(this.config, this.options.cancellationToken);
-
-    const buildCache = await this.addArtifactsBuilding(
-      contentRoot,
-      options.getCorrelationSources(contentRoot)
-    );
-    if (!buildCache.hasArtifactsToBuild()) {
-      Log.info('All graphs and table lists are up to date, building is skipped');
-      const upToDateResult = new SiemjExecutionResult();
-      upToDateResult.testsStatus = true;
-      return upToDateResult;
-    }
-
-    const siemjExecutionResult = await siemjManager.executeSiemjConfig(
-      this.configBuilder,
-      buildCache
-    );
-    const siemjResult = siemjExecutionResult.parsed;
-    if (siemjResult.statusMessage || siemjExecutionResult.exitCode) {
-      this.config.resetDiagnostics(siemjResult.fileDiagnostics);
-      throw new XpException(
-        siemjResult.statusMessage || this.config.getMessage('Error.CommonBuilding')
-      );
-    }
-    return siemjResult;
-  }
-
-  public async run(rule: RuleBaseItem): Promise<SiemjExecutionResult> {
-    this.checkTestTool();
-
-    const integrationTests = rule.getIntegrationTests();
-    integrationTests.forEach((it) => it.setStatus(TestStatus.Unknown));
-
-    if (integrationTests.length == 0) {
-      throw new XpException(`У правила ${rule.getName()} не найдено интеграционных тестов`);
-    }
-
-    // Хотя бы у одного теста есть сырые события и код теста.
-    const atLeastOneTestIsValid = integrationTests.some((it) => {
-      if (!it.getRawEvents()) {
-        return false;
+  public async compileArtifacts(options: IntegrationTestRunnerOptions): Promise<SiemjExecutionResult> {
+    return RuntimeQueue.run(this.config.getBaseOutputDirectoryPath(), async () => {
+      this.prepared = undefined;
+      this.options = options;
+      const root = this.configBuilder.contentRootPath;
+      const correlations = options.getCorrelationSources(root);
+      const version = this.requireTestTool();
+      const revision = this.config.getContentRevision();
+      const { cache, sources } = await this.prepare(this.configBuilder, root, correlations, version, options);
+      const accept = async () => {
+        await this.verifySources(sources, options, revision);
+      };
+      let result: SiemjExecutionResult;
+      if (cache.hasArtifactsToBuild()) {
+        const manager = new SiemjManager(this.config, options.cancellationToken);
+        const execution = await manager.executeSiemjConfig(this.configBuilder, cache, accept);
+        result = execution.parsed;
+        result.buildSucceeded = BuildArtifactsCache.isSuccessfulBuild(result, execution.exitCode === 0);
+      } else {
+        await accept();
+        if (fs.existsSync(this.configBuilder.schemaPath)) await this.config.publishLspSchema(this.configBuilder.schemaPath, true);
+        result = new SiemjExecutionResult();
+        result.buildSucceeded = true;
+        result.testsStatus = true;
       }
-
-      if (!it.getTestCode()) {
-        return false;
+      if (!result.buildSucceeded) {
+        this.config.resetDiagnostics(result.fileDiagnostics);
+        throw new XpException(result.statusMessage || this.config.getMessage('Error.CommonBuilding'));
       }
-
-      return true;
+      this.prepared = sources;
+      return result;
     });
-
-    if (!atLeastOneTestIsValid) {
-      throw new XpException('Для запуска тестов нужно добавить сырые события и код теста');
-    }
-
-    const rootPath = this.config.getContentRoots()[0];
-    const siemjManager = new SiemjManager(this.config, this.options.cancellationToken);
-    // В пакетной проверке правила последовательно используют сборку этого запуска.
-    const builder = siemjManager.getConfigBuilder(rootPath, this.configBuilder.outputFolder);
-    builder.addTestsRun(rule.getDirectoryPath(), {
-      tmpFilesPath: this.options.tmpFilesPath,
-      includeCorrelation:
-        !(rule instanceof Aggregation) &&
-        this.options.correlationCompilation !== CompilationType.DontCompile
-    });
-
-    const { parsed: siemjResult } = await siemjManager.executeSiemjConfig(builder);
-    const executedTests = rule.getIntegrationTests();
-    // Все тесты прошли, статусы не проверяем, все тесты зеленые.
-    if (siemjResult.testsStatus) {
-      executedTests.forEach((it) => it.setStatus(TestStatus.Success));
-
-      // Убираем ошибки по текущему правилу.
-      const ruleFileUri = vscode.Uri.file(rule.getRuleFilePath());
-      this.config.getDiagnosticCollection().set(ruleFileUri, []);
-    } else {
-      // Есть ошибки, все неуспешные тесты не прошли.
-      executedTests
-        .filter((it) => it.getStatus() === TestStatus.Success)
-        .forEach((it) => it.setStatus(TestStatus.Failed));
-    }
-
-    // Если были не прошедшие тесты, выводим статус.
-    // Непрошедшие тесты могу отсутствовать, если до тестов дело не дошло.
-    if (siemjResult.failedTestNumbers.length > 0) {
-      for (const failedTestNumber of siemjResult.failedTestNumbers) {
-        executedTests[failedTestNumber - 1].setStatus(TestStatus.Failed);
-      }
-
-      executedTests.forEach((it) => {
-        if (it.getStatus() == TestStatus.Unknown) {
-          it.setStatus(TestStatus.Success);
-        }
-      });
-    }
-
-    return siemjResult;
   }
 
   public async dispose(): Promise<void> {
+    this.prepared = undefined;
     await this.configBuilder.dispose();
   }
 
-  public async runOnce(
-    rule: RuleBaseItem,
-    options: IntegrationTestRunnerOptions
-  ): Promise<SiemjExecutionResult> {
-    try {
-      return await this.runSingleRule(rule, options);
-    } finally {
-      await this.dispose();
+  public async run(rule: RuleBaseItem): Promise<SiemjExecutionResult> {
+    return (await this.runBatch([rule])).get(rule.getFilePath());
+  }
+
+  public async runBatch(rules: RuleBaseItem[], selection: IntegrationTestSelection = {}): Promise<Map<string, SiemjExecutionResult>> {
+    return RuntimeQueue.run(this.config.getBaseOutputDirectoryPath(), async () => {
+      const sources = this.prepared;
+      const options = this.options;
+      if (!sources || !options) throw new XpException('Integration graphs must be prepared before running tests.');
+      this.assertSelection(selection, sources.version);
+      const revision = this.config.getContentRevision();
+      await this.verifySources(sources, options, revision);
+      const runs = await Promise.all(rules.map(rule => this.observe(rule, revision, selection)));
+      const results = new Map<string, { run: CaseRun; result: SiemjExecutionResult }>();
+      const manager = new SiemjManager(this.config, options.cancellationToken);
+      for (const [index, run] of runs.entries()) {
+        this.announce(options, 'Running integration tests for ' + run.rule.getName());
+        const builder = manager.getConfigBuilder(sources.root);
+        try {
+          const result = await this.execute(manager, builder, run, sources, options, selection, this.preparedArtifactsDirectory,
+            runs.length === 1 ? options.tmpFilesPath : undefined);
+          results.set(run.rule.getFilePath(), { run, result });
+        } finally {
+          await builder.dispose();
+        }
+        this.announce(options, 'Completed integration owners ' + (index + 1) + '/' + runs.length);
+      }
+      await this.verifySources(sources, options, revision);
+      await Promise.all(runs.map(run => this.verifyDisk(run, selection)));
+      this.assertCurrent(sources, options, revision);
+      for (const { run, result } of results.values()) {
+        this.applyTestResults(run.rule, run.snapshots, result);
+        result.verifiedContentRevision = revision;
+      }
+      if (results.size === 1 && !selection.exactTestSelection) {
+        const { run } = results.values().next().value;
+        await captureIntegrationEventResults(this.config, run.rule, sources.fingerprint, sources.correlations);
+      }
+      return new Map([...results].map(([file, value]) => [file, value.result]));
+    });
+  }
+
+  public async runOnce(rule: RuleBaseItem, options: IntegrationTestRunnerOptions,
+    selection: IntegrationTestSelection = {}): Promise<SiemjExecutionResult> {
+    return PerformanceTrace.measure('integration.run', () => RuntimeQueue.run(this.config.getBaseOutputDirectoryPath(), async () => {
+      this.verifyLatest = undefined;
+      const version = this.requireTestTool();
+      this.assertSelection(selection, version);
+      const revision = this.config.getContentRevision();
+      const run = await this.observe(rule, revision, selection);
+      const root = rule.getContentRootPath(this.config);
+      const correlations = rule instanceof Aggregation ? undefined
+        : options.getCorrelationSources(root, rule.getDirectoryPath(), rule.getPackagePath(this.config));
+      const sourceSelection = options.sourceSelection;
+      if (sourceSelection && !(rule instanceof Aggregation) && sourceSelection.revision !== revision &&
+          this.sourceScopeKey(correlations) !== this.sourceScopeKey(await sourceSelection.resolve())) {
+        throw new XpException('Integration dependencies changed; resolve test options again.');
+      }
+      try {
+        const { cache, sources } = await this.prepare(this.configBuilder, root, correlations, version, options,
+          selection.history?.repositoryRoot);
+        if (selection.history) {
+          const fingerprint = cache.getAdditionalSourceFingerprints()[0];
+          await selection.history.onPrepared(fingerprint ? { root: selection.history.repositoryRoot, revision, fingerprint } : undefined,
+            options.cancellationToken);
+          this.assertCurrent(sources, options, revision);
+        }
+        const manager = new SiemjManager(this.config, options.cancellationToken);
+        const verify = async (expectedRevision: number) => {
+          await this.verifySources(sources, options, expectedRevision);
+          await this.verifyDisk(run, selection);
+          this.assertCurrent(sources, options, expectedRevision);
+        };
+        const result = await this.execute(manager, this.configBuilder, run, sources, options, selection,
+          undefined, options.tmpFilesPath, cache, () => verify(revision));
+        // Report hashing happens after SDK completion. Recheck if the watcher advanced before publication.
+        this.assertCurrent(sources, options, revision);
+        this.applyTestResults(rule, run.snapshots, result);
+        result.verifiedContentRevision = revision;
+        this.verifyLatest = { result, verify: async () => {
+          const current = this.config.getContentRevision();
+          if (current === result.verifiedContentRevision) return;
+          await verify(current);
+          if (this.verifyLatest?.result !== result || run.snapshots.some(snapshot =>
+            !rule.getIntegrationTests().includes(snapshot.test) || !snapshot.test.matchesRunSnapshot(snapshot, snapshot.contentRevision))) {
+            throw new XpException('Integration test inputs changed before displaying the result.');
+          }
+          for (const snapshot of run.snapshots) snapshot.test.refreshVerifiedRunRevision(snapshot, result.verifiedContentRevision, current);
+          result.verifiedContentRevision = current;
+        } };
+        if (!selection.exactTestSelection) {
+          const localizationFingerprint = await cache.getLocalizationEventFingerprint(rule.getFilePath()).catch(() => undefined);
+          await captureIntegrationEventResults(this.config, rule, sources.fingerprint, correlations, localizationFingerprint);
+        }
+        return result;
+      } finally {
+        await this.dispose();
+      }
+    }), { owner: rule.getName() });
+  }
+
+  public async refreshSingleRunResult(result: SiemjExecutionResult): Promise<void> {
+    if (this.verifyLatest?.result === result) await this.verifyLatest.verify();
+  }
+
+  private async observe(rule: RuleBaseItem, revision: number, selection: IntegrationTestSelection): Promise<CaseRun> {
+    discardIntegrationEventResults(this.config, rule);
+    const tests = rule.getIntegrationTests();
+    if (!tests.some(test => test.getRawEvents() && test.getTestCode())) {
+      throw new XpException('Для запуска тестов нужно добавить сырые события и код теста');
+    }
+    const snapshots = tests.map(test => test.createRunSnapshot(revision));
+    tests.forEach(test => test.setStatus(TestStatus.Unknown));
+    const disk = await captureIntegrationInputDiskSnapshot(rule, snapshots, { allowUnselectedCases: selection.exactTestSelection });
+    return { rule, snapshots, disk };
+  }
+
+  private async verifyDisk(run: CaseRun, selection: IntegrationTestSelection): Promise<void> {
+    const current = await captureIntegrationInputDiskSnapshot(run.rule, run.snapshots, { allowUnselectedCases: selection.exactTestSelection });
+    if (current !== run.disk) throw new XpException('Integration test inputs changed on disk; save and run the tests again.');
+  }
+
+  private assertSelection(selection: IntegrationTestSelection, version: SIEMJVersion): void {
+    if (selection.exactTestSelection && version !== SIEMJVersion.Second) {
+      throw new XpException('Exact integration test selection requires SDK 2; no unselected tests were run.');
     }
   }
 
-  private async runSingleRule(
+  private requireTestTool(): SIEMJVersion {
+    const version = GetSIEMJVersion(this.config);
+    if (version === SIEMJVersion.Second) this.config.getEvtTestsFullPath();
+    else this.config.getSiemkbTestsPath();
+    return version;
+  }
+
+  private assertCurrent(sources: RunSources, options: IntegrationTestRunnerOptions, revision: number): void {
+    if (options.cancellationToken?.isCancellationRequested) {
+      throw new OperationCanceledException(this.config.getMessage('OperationWasAbortedByUser'));
+    }
+    if (this.config.getContentRevision() !== revision || this.requireTestTool() !== sources.version) {
+      throw new XpException('Content or SDK changed during integration tests; run the tests again.');
+    }
+  }
+
+  private sourceScopeKey(sources?: string[]): string {
+    return JSON.stringify(sources?.map(canonicalSourcePath).sort());
+  }
+
+  private async verifySources(sources: RunSources, options: IntegrationTestRunnerOptions, revision: number): Promise<void> {
+    this.assertCurrent(sources, options, revision);
+    if (sources.correlations && options.sourceSelection && options.sourceSelection.revision !== revision &&
+        this.sourceScopeKey(sources.correlations) !== this.sourceScopeKey(await options.sourceSelection.resolve())) {
+      throw new XpException('Integration dependencies changed; resolve test options again.');
+    }
+    if (sources.fingerprint !== await BuildArtifactsCache.sourceFingerprint(this.config, sources.root, sources.correlations,
+      options.cancellationToken)) {
+      throw new XpException('Content or SDK changed during integration tests; run the tests again.');
+    }
+    this.assertCurrent(sources, options, revision);
+  }
+
+  private async prepare(builder: AbstractSiemjConfBuilder, root: string, correlations: string[] | undefined,
+    version: SIEMJVersion, options: IntegrationTestRunnerOptions, historyRoot?: string): Promise<{ cache: BuildArtifactsCache; sources: RunSources }> {
+    this.announce(options, 'Preparing integration graphs');
+    // Match the history store's repository facade before sharing its projection.
+    const extraScope = historyRoot && canonicalSourcePath(path.join(historyRoot, 'packages')) === canonicalSourcePath(root) &&
+      canonicalSourcePath(path.join(historyRoot, 'common', 'rules_filters')) ===
+        canonicalSourcePath(this.config.getRulesDirFiltersByContentRoot(root));
+    const cache = await BuildArtifactsCache.create(this.config, root, builder.outputFolder, {
+      correlationsSrc: correlations, fenceSources: true, cancellationToken: options.cancellationToken,
+      ...(extraScope ? { additionalCorrelationScopes: [[root]] } : {})
+    });
+    if (cache.needsBuild(BuildArtifactType.Normalizations)) builder.addNormalizationsGraphBuilding();
+    if (cache.needsBuild(BuildArtifactType.Aggregations)) builder.addAggregationGraphBuilding();
+    if (cache.needsBuild(BuildArtifactType.TablesSchema)) builder.addTablesSchemaBuilding();
+    if (cache.needsBuild(BuildArtifactType.TablesDb)) builder.addTablesDbBuilding();
+    if (cache.needsBuild(BuildArtifactType.Enrichments)) builder.addEnrichmentsGraphBuilding();
+    if (correlations && cache.needsBuild(BuildArtifactType.Correlations)) builder.addCorrelationsGraphBuilding(true, correlations);
+    return { cache, sources: { root, correlations, version, fingerprint: cache.getPreparedSourceFingerprint() } };
+  }
+
+  private async execute(manager: SiemjManager, builder: AbstractSiemjConfBuilder, run: CaseRun, sources: RunSources,
+    options: IntegrationTestRunnerOptions, selection: IntegrationTestSelection, artifactsDirectory?: string, suppliedReports?: string,
+    cache?: BuildArtifactsCache, verify?: () => Promise<void>): Promise<SiemjExecutionResult> {
+    const rule = run.rule;
+    // Starting the SDK with the owner's directory as its search root keeps AR isolated from upstream CR graphs.
+    const testsRoot = rule.getDirectoryPath();
+    const reportBase = suppliedReports ?? path.join(this.config.getResultDirectoryPath('integration'), 'reports');
+    const runOptions: TestsRunOptions = {
+      tmpFilesPath: reportBase,
+      reportsDirectoryIsOwned: true,
+      includeCorrelation: !!sources.correlations && !(rule instanceof Aggregation),
+      testIncludes: selection.exactTestSelection ? exactIntegrationTestIncludes(rule, testsRoot) : undefined,
+      artifactsDirectory
+    };
+    ensureSdkTestTempDirectory(this.config, reportBase, {
+      inputs: [testsRoot], artifacts: [builder.outputFolder, artifactsDirectory]
+    });
+    await fs.promises.mkdir(reportBase, { recursive: true });
+    builder.addTestsRun(testsRoot, runOptions);
+    const execution = await PerformanceTrace.measure('integration.pipeline', () => manager.executeSiemjConfig(builder, undefined, undefined, !!verify),
+      { owner: rule.getName(), cases: run.snapshots.length });
+    const result = execution.parsed;
+    result.tmpDirectoryPath = reportBase;
+    if (sources.version === SIEMJVersion.First) this.validateLegacyPipelineExit(result, execution.exitCode, run);
+    await this.bindOutputs(rule, run.snapshots, result, reportBase, execution.exitCode, sources);
+    // For a combined run, do not publish graphs or a schema before reports and source files are verified.
+    if (verify) {
+      if (BuildArtifactsCache.isSuccessfulBuild(result, execution.exitCode === 0)) {
+        // A fully restored cache may only check the existing LSP schema. If
+        // publication writes anything, a fresh fence still precedes that write.
+        await manager.publishPreparedArtifacts(builder, cache, verify);
+      }
+      await verify();
+    }
+    return result;
+  }
+
+  private announce(options: IntegrationTestRunnerOptions, message: string): void {
+    try { options.onProgress?.(message); } catch { /* Progress is advisory. */ }
+  }
+
+  private verifyOutputSources(sources: { root: string; correlations?: string[]; fingerprint: string; version: SIEMJVersion }) {
+    if (!sources) return async () => false;
+    const { root, fingerprint, version } = sources;
+    const correlations = sources.correlations?.slice(), config = this.config;
+    return async () => !!fingerprint && GetSIEMJVersion(config) === version &&
+      fingerprint === await BuildArtifactsCache.sourceFingerprint(config, root, correlations) &&
+      GetSIEMJVersion(config) === version;
+  }
+
+  private async bindOutputs(rule: RuleBaseItem, snapshots: IntegrationTestRunSnapshot[],
+    result: SiemjExecutionResult, runtime: string, exitCode: number | null, sources: RunSources): Promise<void> {
+    const fresh = this.verifyOutputSources(sources);
+    await PerformanceTrace.measure('integration.outputs.bind', async () => {
+      if (sources.version === SIEMJVersion.Second) {
+        const cases = parseIntegrationBatchOutput(result.rawOutput || '', rule.getDirectoryPath(),
+          snapshots.map(snapshot => snapshot.test.getTestCodeFilePath()), exitCode, this.config.mapPathForExecution?.(runtime) ?? runtime);
+        await bindIntegrationOutputs(this.config, Array.from(cases.values(), item => item.files), fresh);
+        this.verifiedCases.set(result, cases);
+      } else {
+        const files = RegExpHelper.getEnrichedCorrTestEventsFileNameNew(result.rawOutput || '');
+        await bindIntegrationOutputs(this.config, [...files.values()], fresh);
+        this.legacyFiles.set(result, files);
+      }
+    });
+  }
+
+  private applyTestResults(
     rule: RuleBaseItem,
-    options: IntegrationTestRunnerOptions
-  ): Promise<SiemjExecutionResult> {
-    this.checkTestTool();
-
-    const integrationTests = rule.getIntegrationTests();
-    integrationTests.forEach((it) => it.setStatus(TestStatus.Unknown));
-
-    if (integrationTests.length == 0) {
-      throw new XpException(`У правила ${rule.getName()} не найдено интеграционных тестов`);
-    }
-
-    // Хотя бы у одного теста есть сырые события и код теста.
-    const atLeastOneTestIsValid = integrationTests.some((it) => {
-      if (!it.getRawEvents()) {
-        return false;
-      }
-
-      if (!it.getTestCode()) {
-        return false;
-      }
-
-      return true;
+    snapshots: IntegrationTestRunSnapshot[],
+    siemjResult: SiemjExecutionResult
+  ): void {
+    const currentRevision = this.config.getContentRevision();
+    // Sequential owner runs need the same case-local logs as cross-owner workers.
+    // The owner's combined log otherwise makes one case inherit another case's
+    // counts, differences and errors in the shared results UI.
+    const caseOutputs = this.verifiedCases.get(siemjResult) ?? parseIntegrationBatchOutput(siemjResult.rawOutput || '', rule.getDirectoryPath(),
+      snapshots.map(snapshot => snapshot.test.getTestCodeFilePath()), 0);
+    for (const [file, result] of caseOutputs) if (result.output) siemjResult.caseOutputs.set(file, result.output);
+    const byTest = new Map(snapshots.map((snapshot) => [snapshot.test, snapshot]));
+    const executedTests = rule.getIntegrationTests().filter((test) => {
+      const snapshot = byTest.get(test);
+      return snapshot && test.matchesRunSnapshot(snapshot, currentRevision);
     });
-
-    if (!atLeastOneTestIsValid) {
-      throw new XpException(
-        'Для запуска тестов нужно добавить сырые события и условия выполнения теста'
+    if (GetSIEMJVersion(this.config) === SIEMJVersion.Second) {
+      const backendError = siemjResult.fileDiagnostics.some(file => file.diagnostics.some(
+        diagnostic => diagnostic.severity === vscode.DiagnosticSeverity.Error));
+      const errors = [...caseOutputs.values()].filter(item => item.status === 'error');
+      siemjResult.testsStatus = snapshots.length > 0 && !backendError &&
+        [...caseOutputs.values()].every(item => item.status === 'passed');
+      siemjResult.failedTestNumbers = [];
+      for (const test of executedTests) {
+        const item = caseOutputs.get(canonicalSourcePath(test.getTestCodeFilePath()));
+        const status = backendError || !item || item.status === 'error' ? TestStatus.Unknown
+          : item.status === 'passed' ? TestStatus.Success : TestStatus.Failed;
+        if (status === TestStatus.Failed) siemjResult.failedTestNumbers.push(test.getNumber());
+        // Assertion evidence is per case: another case's SDK error (or a backend-wide failure, which
+        // already marks every case as error) must not make this mismatch's actual events unusable.
+        if (test.applyRunResult(byTest.get(test), status, currentRevision, backendError ? undefined : item?.files,
+          status === TestStatus.Failed && item?.status === 'failed')) test.setOutput(item?.output);
+      }
+      if (errors.length) {
+        siemjResult.statusMessage = [...new Set(errors.map(item => item.error))].join('\n');
+        const diagnostic = new FileDiagnostics();
+        diagnostic.uri = vscode.Uri.file(rule.getFilePath());
+        diagnostic.diagnostics = [new vscode.Diagnostic(new vscode.Range(0, 0, 0, 1),
+          siemjResult.statusMessage, vscode.DiagnosticSeverity.Error)];
+        siemjResult.fileDiagnostics.push(diagnostic);
+      } else if (siemjResult.testsStatus && executedTests.length === snapshots.length &&
+          rule.getIntegrationTests().length === snapshots.length) {
+        this.config.getDiagnosticCollection().set(vscode.Uri.file(rule.getRuleFilePath()), []);
+      }
+      return;
+    }
+    const testRuleFiles = this.legacyFiles.get(siemjResult) ?? RegExpHelper.getEnrichedCorrTestEventsFileNameNew(
+      siemjResult.rawOutput || ''
+    );
+    const applyStatus = (test: IntegrationTest, status: TestStatus) => {
+      const applied = test.applyRunResult(
+        byTest.get(test),
+        status,
+        currentRevision,
+        testRuleFiles.get(test.getNumber().toString()),
+        status === TestStatus.Failed && siemjResult.failedTestNumbers.includes(test.getNumber()) &&
+          !siemjResult.fileDiagnostics.some((file) => file.diagnostics.some((diagnostic) =>
+            diagnostic.severity === vscode.DiagnosticSeverity.Error))
       );
-    }
-
-    const rootPath = rule.getContentRootPath(this.config);
-    const correlationsSrc = options.getCorrelationSources(rootPath, rule);
-    const buildCache = await this.addArtifactsBuilding(rootPath, correlationsSrc);
-
-    this.configBuilder.addTestsRun(rule.getDirectoryPath(), {
-      tmpFilesPath: options.tmpFilesPath,
-      includeCorrelation: !!correlationsSrc
-    });
-    const siemjManager = new SiemjManager(this.config, options.cancellationToken);
-    const { parsed: siemjResult } = await siemjManager.executeSiemjConfig(
-      this.configBuilder,
-      buildCache
-    );
-    const executedTests = rule.getIntegrationTests();
-    var testRuleFiles = RegExpHelper.getEnrichedCorrTestEventsFileNameNew(siemjResult.rawOutput);
-    executedTests.forEach((test) =>
-      test.setResultFiles(testRuleFiles.get(test.getNumber().toString()))
-    );
+      if (applied) test.setOutput(siemjResult.caseOutputs.get(canonicalSourcePath(test.getTestCodeFilePath())));
+      return applied;
+    };
     // Все тесты прошли, статусы не проверяем, все тесты зеленые.
     if (siemjResult.testsStatus) {
-      executedTests.forEach((it) => it.setStatus(TestStatus.Success));
+      executedTests.forEach((it) => applyStatus(it, TestStatus.Success));
 
       // Убираем ошибки по текущему правилу.
-      const ruleFileUri = vscode.Uri.file(rule.getRuleFilePath());
-      this.config.getDiagnosticCollection().set(ruleFileUri, []);
+      if (
+        executedTests.length === snapshots.length &&
+        rule.getIntegrationTests().length === snapshots.length
+      ) {
+        const ruleFileUri = vscode.Uri.file(rule.getRuleFilePath());
+        this.config.getDiagnosticCollection().set(ruleFileUri, []);
+      }
     } else {
       // Есть ошибки, все неуспешные тесты не прошли.
       executedTests
         .filter((it) => it.getStatus() === TestStatus.Success)
-        .forEach((it) => it.setStatus(TestStatus.Failed));
+        .forEach((it) => applyStatus(it, TestStatus.Failed));
     }
 
     // Если были не прошедшие тесты, выводим статус.
     // Непрошедшие тесты могу отсутствовать, если до тестов дело не дошло.
     if (siemjResult.failedTestNumbers.length > 0) {
       for (const failedTestNumber of siemjResult.failedTestNumbers) {
-        executedTests[failedTestNumber - 1].setStatus(TestStatus.Failed);
+        const failedTest = executedTests.find((test) => test.getNumber() === failedTestNumber);
+        if (failedTest) applyStatus(failedTest, TestStatus.Failed);
       }
 
       executedTests.forEach((it) => {
         if (it.getStatus() == TestStatus.Unknown) {
-          it.setStatus(TestStatus.Success);
+          applyStatus(it, TestStatus.Success);
         }
       });
     }
-
-    return siemjResult;
   }
 
-  /**
-   * Добавляет в конфиг siemj сборку только тех графов и табличных списков,
-   * исходные файлы которых изменились с момента предыдущей сборки.
-   * @param correlationsSrc пути для сборки графа корреляций, undefined — граф корреляций не собирается.
-   */
-  private async addArtifactsBuilding(
-    rootPath: string,
-    correlationsSrc?: string[]
-  ): Promise<BuildArtifactsCache> {
-    const buildCache = await BuildArtifactsCache.create(
-      this.config,
-      rootPath,
-      this.configBuilder.outputFolder,
-      { correlationsSrc }
-    );
-
-    if (buildCache.needsBuild(BuildArtifactType.Normalizations)) {
-      this.configBuilder.addNormalizationsGraphBuilding();
+  private validateLegacyPipelineExit(result: SiemjExecutionResult, exitCode: number | null, run: CaseRun): void {
+    const numbers = new Set(run.snapshots.map(snapshot => snapshot.number));
+    const failures = new Set(result.failedTestNumbers);
+    const complete = result.testCount === numbers.size && failures.size === result.failedTestNumbers.length &&
+      [...failures].every(number => numbers.has(number));
+    if (complete && result.testsStatus && BuildArtifactsCache.isSuccessfulBuild(result, exitCode === 0)) return;
+    const codes = subprocessExitCodes(result.rawOutput);
+    const assertionFailure = complete && failures.size > 0 && (exitCode === 0 || exitCode === 1) &&
+      codes.every(code => code === 0 || code === 1) && !result.fileDiagnostics.some(file =>
+        file.diagnostics.some(item => item.severity === vscode.DiagnosticSeverity.Error));
+    if (assertionFailure) {
+      result.statusMessage = undefined;
+      return;
     }
-    if (buildCache.needsBuild(BuildArtifactType.Aggregations)) {
-      this.configBuilder.addAggregationGraphBuilding();
-    }
-    if (buildCache.needsBuild(BuildArtifactType.TablesSchema)) {
-      this.configBuilder.addTablesSchemaBuilding();
-    }
-    if (buildCache.needsBuild(BuildArtifactType.TablesDb)) {
-      this.configBuilder.addTablesDbBuilding();
-    }
-    if (buildCache.needsBuild(BuildArtifactType.Enrichments)) {
-      this.configBuilder.addEnrichmentsGraphBuilding();
-    }
-    if (correlationsSrc && buildCache.needsBuild(BuildArtifactType.Correlations)) {
-      this.configBuilder.addCorrelationsGraphBuilding(true, correlationsSrc);
-    }
-
-    return buildCache;
+    result.testsStatus = false;
+    result.failedTestNumbers = [];
+    const message = 'SDK did not return a complete integration test verdict (exit code ' + exitCode + ').';
+    result.statusMessage = result.statusMessage || message;
+    const diagnostic = new FileDiagnostics();
+    diagnostic.uri = vscode.Uri.file(run.rule.getFilePath());
+    diagnostic.diagnostics = [new vscode.Diagnostic(new vscode.Range(0, 0, 0, 1), result.statusMessage,
+      vscode.DiagnosticSeverity.Error)];
+    result.fileDiagnostics.push(diagnostic);
   }
+
 }

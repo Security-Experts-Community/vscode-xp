@@ -13,6 +13,7 @@ import { YamlHelper } from '../../helpers/yamlHelper';
 import { ParseException } from '../../models/parseException';
 import { DateHelper } from '../../helpers/dateHelper';
 import { Configuration } from '../../models/configuration';
+import { publishContentFileSet } from '../../helpers/contentFileSetTransaction';
 
 suite('MetaInfo', () => {
   test('Очищение поля Improvements', async () => {
@@ -460,5 +461,85 @@ suite('Macro filter metadata preservation', () => {
     metadata.setRuDescription('Новое имя');
     await metadata.save(directory);
     assert.deepStrictEqual((await read()).Filter, { Name: { ru: 'Новое имя' } });
+  });
+
+  test('a mixed edit preserves filter names, unknown values and the exact footer without adding dates', async () => {
+    const footer = '\r\n# Footer\r\n#  Keep the indentation';
+    const source = '\uFEFF# Header\r\nName: Original # Keep the name comment\r\n' +
+      'Filter: {Name: {en: Before, fr: Bonjour}, UseAsEventName: false}\r\n' +
+      'ExpertContext:\r\n  Unknown: null # Keep this value\r\n' + footer;
+    await fs.promises.writeFile(file, source);
+    const metadata = await MetaInfo.fromFile(directory);
+    metadata.setName('Changed');
+    metadata.setEnDescription('After');
+    metadata.setImprovements(['Preserve']);
+    await metadata.save();
+
+    const written = await fs.promises.readFile(file, 'utf8');
+    assert.ok(written.startsWith('\uFEFF# Header\r\n'));
+    assert.ok(written.endsWith(footer));
+    assert.doesNotMatch(written, /(?<!\r)\n/);
+    assert.match(written, /Name: Changed # Keep the name comment/);
+    assert.match(written, /Unknown: null # Keep this value/);
+    assert.deepStrictEqual(await read(), {
+      Name: 'Changed',
+      Filter: { Name: { en: 'After', fr: 'Bonjour' }, UseAsEventName: false },
+      ExpertContext: { Unknown: null, Improvements: ['Preserve'] }
+    });
+    await metadata.save();
+    assert.strictEqual(await fs.promises.readFile(file, 'utf8'), written);
+  });
+
+  test('a failed transaction keeps its baseline and successful transactions can repeat on the same model', async () => {
+    const source = 'Filter: {Name: {en: Before}} # Original\n';
+    await fs.promises.writeFile(file, source);
+    const stale = await MetaInfo.fromFile(directory);
+    stale.setEnDescription('Stale');
+    const prepared = await stale.serializeForSave();
+    const external = source.replace('Original', 'External edit');
+    await fs.promises.writeFile(file, external);
+    await assert.rejects(publishContentFileSet({ root: directory, writes: [prepared] }));
+    await assert.rejects(stale.serializeForSave(), isStaleSave);
+    assert.strictEqual(await fs.promises.readFile(file, 'utf8'), external);
+
+    const metadata = await MetaInfo.fromFile(directory);
+    for (const name of ['First', 'Second']) {
+      metadata.setEnDescription(name);
+      const write = await metadata.serializeForSave();
+      await publishContentFileSet({ root: directory, writes: [write] });
+      write.markSaved();
+      assert.strictEqual(await fs.promises.readFile(file, 'utf8'), external.replace('Before', name));
+    }
+  });
+
+  test('moving descriptions preserves comments and extra keys by id and criteria', async () => {
+    const source = 'EventDescriptions:\n' +
+      '  - LocalizationId: shared\n    Criteria: First # First comment\n    Custom: one\n' +
+      '  - LocalizationId: shared\n    Criteria: Second # Second comment\n    Custom: two\n';
+    await fs.promises.writeFile(file, source);
+    const metadata = await MetaInfo.fromFile(directory);
+    metadata.setEventDescriptions(metadata.getEventDescriptions().slice().reverse());
+    await metadata.save();
+
+    const written = await fs.promises.readFile(file, 'utf8');
+    assert.ok(written.indexOf('Second # Second comment') >= 0);
+    assert.ok(written.indexOf('First # First comment') > written.indexOf('Second # Second comment'));
+    assert.deepStrictEqual((await read()).EventDescriptions, [
+      { LocalizationId: 'shared', Criteria: 'Second', Custom: 'two' },
+      { LocalizationId: 'shared', Criteria: 'First', Custom: 'one' }
+    ]);
+  });
+
+  test('indistinguishable descriptions survive a no-op and reject an ambiguous edit', async () => {
+    const source = 'EventDescriptions:\n' +
+      '  - {LocalizationId: shared, Criteria: same, Custom: one}\n' +
+      '  - {LocalizationId: shared, Criteria: same, Custom: two}\n';
+    await fs.promises.writeFile(file, source);
+    const metadata = await MetaInfo.fromFile(directory);
+    await metadata.save();
+    assert.strictEqual(await fs.promises.readFile(file, 'utf8'), source);
+    metadata.setEventDescriptions(metadata.getEventDescriptions().slice(0, 1));
+    await assert.rejects(metadata.save(), /unique metadata description/);
+    assert.strictEqual(await fs.promises.readFile(file, 'utf8'), source);
   });
 });

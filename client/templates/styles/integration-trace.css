@@ -1,0 +1,177 @@
+/* The entry point belongs to the test. The complete viewer lives in its own tab. */
+body { --xp-warning-text: #f1c66c; }
+body:is(.vscode-light, .vscode-high-contrast-light) { --xp-warning-text: #754600; }
+body.vscode-high-contrast { --xp-warning-text: var(--vscode-editor-foreground, #fff); }
+.integration-execution-trace[hidden], #detail-execution-trace[hidden], .execution-page [hidden] { display: none !important; }
+.integration-execution-trace, #detail-execution-trace {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  clear: both;
+  margin: 8px 0 12px;
+}
+.xp-trace-reason {
+  flex: 1 1 18ch; min-width: 0; overflow-wrap: anywhere; user-select: text;
+  color: var(--vscode-editor-foreground, var(--vscode-foreground));
+}
+.xp-trace-trigger, .execution-page button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 28px;
+  max-width: 100%;
+  padding: 5px 10px;
+  border: 1px solid var(--vscode-button-border, var(--vscode-panel-border, transparent));
+  border-radius: 3px;
+  background: var(--vscode-button-secondaryBackground, var(--vscode-input-background));
+  color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
+  font: inherit;
+  cursor: pointer;
+}
+button.xp-trace-trigger:hover, .execution-page button:hover { background: var(--vscode-button-secondaryHoverBackground, var(--vscode-list-hoverBackground)); }
+button.xp-trace-trigger:focus-visible, .execution-page :focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.xp-trace-failed, .xp-trace-error { --xp-state: var(--vscode-testing-iconFailed, var(--vscode-errorForeground, #f14c4c)); }
+.xp-trace-warning { --xp-state: var(--vscode-editorWarning-foreground, #d7a43c); }
+.xp-trace-passed { --xp-state: var(--vscode-testing-iconPassed, #55aa75); }
+.xp-trace-cancelled { --xp-state: var(--vscode-descriptionForeground); }
+button.xp-trace-trigger:is(.xp-trace-failed, .xp-trace-error, .xp-trace-warning) {
+  border-color: var(--xp-state);
+  color: var(--vscode-foreground);
+  background: var(--vscode-inputValidation-errorBackground, var(--vscode-button-secondaryBackground));
+  font-weight: 600;
+}
+button.xp-trace-trigger.xp-trace-warning { background: var(--vscode-inputValidation-warningBackground, var(--vscode-button-secondaryBackground)); }
+button.xp-trace-trigger:is(.xp-trace-failed, .xp-trace-error, .xp-trace-warning):hover {
+  background: var(--vscode-button-secondaryHoverBackground);
+  background: color-mix(in srgb, var(--xp-state) 20%, var(--vscode-editor-background));
+}
+.xp-trace-launch { margin-inline-start: 2px; opacity: .9; }
+button.xp-trace-trigger { flex-wrap: wrap; border-color: var(--vscode-button-border, var(--vscode-input-border, var(--vscode-panel-border))); }
+.xp-trace-badge { display: inline-flex; gap: 6px; align-items: center; font-weight: 600; }
+.xp-trace-badge::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--xp-state); }
+
+.execution-page { margin: 0; padding: 0; overflow-wrap: anywhere; color: var(--vscode-editor-foreground); }
+.execution-page * { box-sizing: border-box; }
+#execution-path {
+  --divider: var(--vscode-panel-border, var(--vscode-widget-border, #7776));
+  --subtle: var(--vscode-descriptionForeground);
+  padding: clamp(12px, 2.8vw, 36px);
+  margin: 0 auto;
+  max-width: 1480px;
+}
+.xp-trace-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-bottom: 16px; }
+.xp-trace-heading h1 { font-size: 1.4em; font-weight: 600; margin: 0; }
+.xp-trace-outcome { border-inline-start: 3px solid var(--xp-state, var(--divider)); padding-inline-start: 10px; margin: 0 0 14px; }
+.xp-trace-hint { color: var(--subtle); }
+.xp-trace-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 4px; }
+.xp-trace-flow { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 0; }
+.execution-page button.xp-trace-stage {
+  border: none;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  padding: 8px 12px;
+  color: var(--vscode-foreground);
+  flex-wrap: wrap;
+  justify-content: start;
+}
+.execution-page button.xp-trace-stage[aria-pressed="true"] { border-color: var(--vscode-focusBorder); font-weight: 600; }
+.execution-page button.xp-trace-stage:hover { background: var(--vscode-list-hoverBackground); }
+.xp-trace-count, .xp-trace-number { font-variant-numeric: tabular-nums; font-size: .92em; }
+.xp-trace-count { padding: 1px 6px; border-radius: 10px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
+.xp-trace-attention { font-weight: 600; color: var(--xp-warning-text); }
+.xp-trace-layout {
+  display: grid;
+  grid-template-columns: minmax(190px, 26%) minmax(0, 1fr);
+  border: 1px solid var(--divider);
+  border-radius: 4px;
+  overflow: hidden;
+  height: clamp(290px, calc(100vh - 218px), 900px);
+}
+.xp-trace-list {
+  overflow: auto;
+  padding: 6px;
+  border-right: 1px solid var(--divider);
+  background: var(--vscode-sideBar-background, var(--vscode-editor-background));
+}
+.execution-page button.xp-trace-item {
+  display: grid;
+  grid-template-columns: 2em minmax(0, 1fr);
+  margin: 0 0 3px;
+  text-align: left;
+  border: 1px solid transparent;
+  padding: 10px 6px;
+  width: 100%;
+  align-items: baseline;
+  color: var(--vscode-sideBar-foreground, var(--vscode-foreground));
+  background: transparent;
+  line-height: 1.45;
+}
+.xp-trace-item-name { overflow-wrap: anywhere; word-break: normal; user-select: text; }
+.xp-trace-number { text-align: center; opacity: .8; }
+.execution-page button.xp-trace-item:hover { background: var(--vscode-list-hoverBackground); }
+.execution-page button.xp-trace-item[aria-pressed="true"] {
+  background: var(--vscode-list-activeSelectionBackground, var(--vscode-button-background));
+  color: var(--vscode-list-activeSelectionForeground, var(--vscode-button-foreground));
+  border-color: var(--vscode-contrastActiveBorder, transparent);
+}
+.xp-trace-detail { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.xp-trace-list[hidden] + .xp-trace-detail { grid-column: 1 / -1; align-items: center; justify-content: center; }
+.xp-trace-tools { display: flex; flex-wrap: wrap; align-items: center; padding: 8px 16px; gap: 8px 14px; border-bottom: 1px solid var(--divider); }
+.xp-trace-tools strong { margin-right: auto; }
+.xp-trace-tools label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.xp-trace-tools input { margin: 0; accent-color: var(--vscode-focusBorder); }
+.xp-trace-tools span:empty { display: none; }
+.execution-page pre {
+  padding: 14px 18px;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--vscode-editor-font-size, 13px)/1.55 var(--vscode-editor-font-family, monospace);
+  tab-size: 2;
+  flex: 1;
+}
+.execution-page pre:focus-visible { outline-offset: -2px; }
+.execution-page code { font: inherit; }
+.execution-page .hljs-attr { color: var(--xp-output-key); }
+.execution-page .hljs-string { color: var(--xp-output-string); }
+.execution-page .hljs-number { color: var(--xp-output-number); }
+.execution-page .hljs-literal { color: var(--xp-output-literal); }
+.execution-page summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
+.xp-trace-errors { margin-bottom: 12px; border-left: 3px solid var(--vscode-errorForeground); padding: 0 12px; }
+.xp-trace-errors pre { padding: 4px 0 12px; max-height: 25vh; }
+.execution-page button.xp-trace-rules-tab { margin-inline-start: auto; flex-wrap: wrap; }
+.execution-page button.xp-trace-rules-tab[aria-pressed="true"] { border-color: var(--vscode-focusBorder); font-weight: 600; }
+.xp-trace-rules { margin-top: 8px; }
+.xp-trace-rule-search {
+  display: block; width: min(100%, 28rem); margin: 0 0 8px; padding: 6px 8px;
+  background: var(--vscode-input-background); color: var(--vscode-input-foreground); font: inherit;
+  border: 1px solid var(--vscode-input-border, var(--divider)); border-radius: 3px;
+}
+.xp-trace-rule-search::placeholder { color: var(--vscode-input-placeholderForeground); }
+.xp-trace-rule-layout { height: clamp(250px, calc(100vh - 260px), 780px); }
+.execution-page button.xp-trace-rule-item { display: block; padding: 7px 8px; overflow-wrap: anywhere; }
+.xp-trace-rule-detail { min-width: 0; min-height: 0; overflow: auto; padding: 12px 16px; }
+.xp-trace-list[hidden] + .xp-trace-rule-detail { grid-column: 1 / -1; }
+.xp-trace-rule-header h2, .xp-trace-rule-detail h3 { font-size: 1.1em; margin: 0 0 4px; }
+.xp-trace-rule-detail h3 { margin-top: 15px; }
+.xp-trace-filter-list { list-style: none; margin: 0; padding: 0; }
+.xp-trace-filter-list li {
+  display: grid; align-items: start; grid-template-columns: minmax(0, 1fr) max-content; gap: 8px;
+  border-block-start: 1px solid var(--divider); padding: 6px 8px;
+}
+.xp-trace-filter-list li.xp-trace-filter-match { background: var(--vscode-list-hoverBackground); border-inline-start: 2px solid var(--vscode-focusBorder); }
+.xp-trace-filter-list code { overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .xp-trace-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: max(360px, calc(100vh - 236px)); }
+  .xp-trace-list { max-height: 21vh; border: 0; border-bottom: 1px solid var(--divider); }
+  .xp-trace-list[hidden] + .xp-trace-detail { grid-row: 1 / -1; }
+  .xp-trace-list[hidden] + .xp-trace-rule-detail { grid-row: 1 / -1; }
+  .execution-page button.xp-trace-rules-tab { margin-inline-start: 0; }
+  .execution-page button.xp-trace-stage { padding: 7px 5px; }
+  .execution-page button.xp-trace-item { padding: 6px 4px; }
+  .xp-trace-tools, .execution-page pre { padding: 10px; }
+}

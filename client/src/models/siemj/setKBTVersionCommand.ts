@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import * as fs from 'fs';
 
-import { Configuration } from '../../models/configuration';
+import { Configuration, LspTaxonomyPaths } from '../../models/configuration';
 import { join } from 'path';
 import { FileSystemHelper } from '../../helpers/fileSystemHelper';
 import { Log } from '../../extension';
@@ -10,7 +10,7 @@ import { listInstalledKbtVersions } from '../../tools/kbtVersions';
 export class SetKBTVersionCommand {
   static Name = 'xpContentEditor.setKBTVersion';
 
-  static async init(config: Configuration): Promise<void> {
+  static async init(config: Configuration, updateLsp?: (paths: LspTaxonomyPaths) => Promise<void>): Promise<void> {
     if (config.shouldUseDockerToolRunner()) {
       return;
     }
@@ -30,7 +30,8 @@ export class SetKBTVersionCommand {
         return await setKBTVersionCommand.updateKBTVersionStatusBarItem(
           kbtVersionStatusBarItem,
           config,
-          kbtVersion
+          kbtVersion,
+          updateLsp
         );
       }
 
@@ -49,7 +50,8 @@ export class SetKBTVersionCommand {
       await setKBTVersionCommand.updateKBTVersionStatusBarItem(
         kbtVersionStatusBarItem,
         config,
-        selectedKBTVersion
+        selectedKBTVersion,
+        updateLsp
       );
     });
     context.subscriptions.push(command);
@@ -65,7 +67,8 @@ export class SetKBTVersionCommand {
   private async updateKBTVersionStatusBarItem(
     item: vscode.StatusBarItem,
     config: Configuration,
-    kbtVersion?: string
+    kbtVersion?: string,
+    updateLsp?: (paths: LspTaxonomyPaths) => Promise<void>
   ): Promise<void> {
     const isExplicitlySelected = !!kbtVersion;
     if (!kbtVersion) {
@@ -86,9 +89,10 @@ export class SetKBTVersionCommand {
 
     Log.debug('-= Updating LSP configuration =-');
 
-    const { taxonomyPath, taxonomyI18nPath } = await config.updateLspTaxonomyPaths();
-    Log.debug(`New LSP taxonomy path: ${taxonomyPath}`);
-    Log.debug(`New LSP i18n taxonomy path: ${taxonomyI18nPath}`);
+    const paths = await config.prepareLspTaxonomyPaths();
+    Log.debug(`New LSP taxonomy path: ${paths.taxonomyPath}`);
+    Log.debug(`New LSP i18n taxonomy path: ${paths.taxonomyI18nPath}`);
+    await updateLsp?.(paths);
 
     const propertiesFile = join(config.getKbtBaseDirectory(), 'properties');
 

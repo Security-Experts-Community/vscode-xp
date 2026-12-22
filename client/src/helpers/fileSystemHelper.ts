@@ -1,4 +1,6 @@
 import * as fs from 'fs';
+import { publishContentFileCAS } from './contentFilePublisher';
+import { withContentWriteLock } from './resourceWriteCoordinator';
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as crypto from 'crypto';
@@ -166,13 +168,37 @@ export class FileSystemHelper {
     return fs.promises.readFile(filePath, FileSystemHelper._fileEncoding);
   }
 
-  public static async writeContentFile(filePath: string, fileContent: string): Promise<void> {
-    return fs.promises.writeFile(filePath, fileContent, FileSystemHelper._fileEncoding);
+  public static async writeContentFile(filePath: string, fileContent: string,
+    expected?: { bytes: Buffer | undefined }): Promise<void> {
+    // A standalone file writer owns that file, not every sibling. A surrounding
+    // content transaction/session still excludes all overlapping descendants.
+    return withContentWriteLock(filePath, async () => {
+    this.assertNoDirtyDocuments(filePath);
+    let before: Buffer | undefined = expected?.bytes;
+    if (!expected) {
+      try { before = await fs.promises.readFile(filePath); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+    const temporary = `${filePath}.xp-write-${crypto.randomBytes(8).toString('hex')}`;
+    try {
+      await fs.promises.writeFile(temporary, fileContent, { encoding: FileSystemHelper._fileEncoding, flag: 'wx' });
+      this.assertNoDirtyDocuments(filePath);
+      const published = await publishContentFileCAS({ target: filePath, expectedBytes: before, stagedPath: temporary });
+      if (published.backupPath) {
+        if (!fs.readFileSync(published.backupPath).equals(before))
+          throw new FileSystemException(`Concurrent file changes retained for recovery: ${published.backupPath}`, filePath);
+        fs.unlinkSync(published.backupPath);
+      }
+    } finally {
+      await fs.promises.rm(temporary, { force: true });
+    }
+    });
   }
 
   public static async writeContentFileIfChanged(
     filePath: string,
-    newContent: string
+    newContent: string,
+    expected?: { bytes: Buffer | undefined }
   ): Promise<void> {
     if (newContent === undefined || newContent === null) {
       throw new FileSystemException('Попытка записать неопределенное значение в файл', filePath);
@@ -183,10 +209,15 @@ export class FileSystemHelper {
     const newContentHash = newSha1Sum.update(newContent).digest('hex');
 
     // Считаем код уже записанных в файл данных.
-    if (fs.existsSync(filePath)) {
+    let currentBytes: Buffer | undefined;
+    try { currentBytes = await fs.promises.readFile(filePath); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (expected && (currentBytes === undefined || expected.bytes === undefined
+      ? currentBytes !== expected.bytes : !currentBytes.equals(expected.bytes)))
+      throw new FileSystemException('File changed after it was read; reload before saving', filePath);
+    if (currentBytes !== undefined) {
       const currSha1Sum = crypto.createHash('sha1');
-      const currContent = await fs.promises.readFile(filePath, FileSystemHelper._fileEncoding);
-      const currContentHash = currSha1Sum.update(currContent).digest('hex');
+      const currContentHash = currSha1Sum.update(currentBytes).digest('hex');
 
       // Хеши равны, ничего записывать не надо.
       if (newContentHash === currContentHash) {
@@ -194,7 +225,7 @@ export class FileSystemHelper {
       }
     }
 
-    return fs.promises.writeFile(filePath, newContent, FileSystemHelper._fileEncoding);
+    return this.writeContentFile(filePath, newContent, expected || { bytes: currentBytes });
   }
 
   public static appendContentFile(filePath: string, fileContent: string): Promise<void> {
@@ -364,4 +395,18 @@ export class FileSystemHelper {
   }
 
   public static _fileEncoding: BufferEncoding = 'utf8';
+
+
+  public static assertNoDirtyDocuments(filePath: string, directory = false): void {
+    const canonical = (value: string) => process.platform === 'win32'
+      ? path.resolve(value).toLowerCase() : path.resolve(value);
+    const target = canonical(filePath);
+    for (const document of vscode.workspace?.textDocuments ?? []) {
+      if (!document.isDirty || document.uri.scheme !== 'file') continue;
+      const current = canonical(document.uri.fsPath);
+      if (current === target || (directory && current.startsWith(target + path.sep))) {
+        throw new FileSystemException('Save or revert the open document before editing it in the form', document.uri.fsPath);
+      }
+    }
+  }
 }

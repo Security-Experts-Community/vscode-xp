@@ -100,5 +100,10 @@
 	"xp.xpConfig.origin.idDescription": "GUID поставщика (глобальный уникальный идентификатор)",
 
 	"xp.xpConfig.logLevelDescription": "Минимальный уровень сообщений в канале вывода XP.",
-	"xp.xpConfig.defaultAuthor": "Имя автора, которое XP подставляет при создании контента."
+	"xp.xpConfig.defaultAuthor": "Имя автора, которое XP подставляет при создании контента.",
+	"xp.tests.rerunFailed": "Повторить упавшие тесты",
+	"xp.tests.results": "Результаты тестов",
+	"xp.tests.run": "Запустить тесты правила",
+	"xp.xpConfig.graphAppendixSourceDescription": "При локальной сборке графа SIEM в доверенной рабочей области `auto` использует `contracts/xp_appendix/appendix.xp` из KB. Если его нет, используется файл KBT. В режиме `workspace` файл KB обязателен. Режим `kbt` всегда использует файл из комплекта. На отдельные тесты формул настройка не влияет.",
+	"xp.xpConfig.normalizationUnitAppendixDescription": "Применять appendix.xp из KBT в модульных тестах нормализации, если файл доступен. Отключите для проверки только формулы в редакторе и MCP. На граф интеграционных тестов и подготовку событий для локализации эта настройка не влияет."
 }

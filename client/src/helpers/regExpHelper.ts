@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { maskXpSource, xpFunctionBefore } from './xpSource';
 import { FileSystemHelper } from './fileSystemHelper';
+import { extractJsonObjects, parseSiemj2Events } from './siemj2EventsParser';
 
 export interface IResultTestFiles {
   detailedReportFilePath: string;
@@ -9,111 +10,76 @@ export interface IResultTestFiles {
 
 export class RegExpHelper {
   public static getExpectSectionRegExp(): RegExp {
-    return /expect\s*(\d+|not)\s*{(.*)}/gm;
+    return /expect\s*(\d+|not|any)\s*{(.*)}/gm;
+  }
+
+  private static v1Output(ruleName: string, testNumber: number | undefined, suffix: string): RegExp {
+    const owner = ruleName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const number = testNumber === undefined ? String.raw`\d+` : String(testNumber);
+    return new RegExp(String.raw`(?:^|[\\/])${owner}[\\/](?:tests[\\/])?raw_events_${number}_norm_(?:agg_)?${suffix}\.json$`, 'i');
   }
 
   public static getEnrichedNormTestEventsFileNameV1(ruleName: string, testNumber?: number): RegExp {
-    let regExpTemplate: string;
-    if (testNumber) {
-      regExpTemplate = `.+?${ruleName}.+?raw_events_${testNumber}_norm_(agg_)?enr\.json`;
-    } else {
-      regExpTemplate = `.+?${ruleName}.+?raw_events_\\d+_norm_(agg_)?enr\.json`;
-    }
-
-    return RegExp(regExpTemplate, 'i');
+    return this.v1Output(ruleName, testNumber, 'enr');
   }
 
   public static getEnrichedCorrTestEventsFileNameV1(ruleName: string, testNumber?: number): RegExp {
-    let regExpTemplate: string;
-    if (testNumber) {
-      regExpTemplate = `.+?${ruleName}.+?raw_events_${testNumber}_norm_(agg_)?enr_cor(r)?_(agg_)?enr\.json`;
-    } else {
-      regExpTemplate = `.+?${ruleName}.+?raw_events_\\d+_norm_(agg_)?enr_cor(r)?_(agg_)?enr\.json`;
-    }
-
-    return RegExp(regExpTemplate, 'i');
+    return this.v1Output(ruleName, testNumber, 'enr_corr?_(?:agg_)?enr');
   }
 
-  public static getEnrichedCorrTestEventsFileNameV2(ruleName: string, testNumber?: number): RegExp {
-    let regExpTemplate: string;
-    if (testNumber) {
-      regExpTemplate = `.*test_conds_${testNumber}_(events|result)\\.txt`;
-    } else {
-      regExpTemplate = `.*test_conds_\\d+_(events|result)\\.txt`;
-    }
+  public static getEnrichedCorrTestEventsFileNameV2(_ruleName: string, testNumber?: number): RegExp {
+    // SIEMJ 2 normally reports a per-run reports/tests directory without the owner name.
+    const number = testNumber === undefined ? String.raw`\d+` : String(testNumber);
+    return new RegExp(String.raw`(?:^|[\\/])test_conds_${number}_(?:events|result)\.txt$`, 'i');
+  }
 
-    return RegExp(regExpTemplate, 'i');
+  /** A test number alone cannot disambiguate multiple pipeline owners. */
+  private static singleOwnerReports(files: Iterable<string>): Map<string, IResultTestFiles> {
+    const results = new Map<string, IResultTestFiles>();
+    const refused = new Set<string>();
+    for (const file of files) {
+      const match = /(?:^|[\\/])test_conds_(\d+)_(result|events)\.txt$/i.exec(file);
+      if (!match || refused.has(match[1])) continue;
+      const number = match[1];
+      const field = match[2].toLowerCase() === 'events' ? 'actualEventsFilePath' : 'detailedReportFilePath';
+      const pair = results.get(number) ?? { actualEventsFilePath: '', detailedReportFilePath: '' };
+      const previous = pair.actualEventsFilePath || pair.detailedReportFilePath;
+      const directory = (value: string) => value.replace(/\\/g, '/').replace(/[^/]+$/, '');
+      if (pair[field] || (previous && directory(previous) !== directory(file))) {
+        refused.add(number);
+        results.delete(number);
+        continue;
+      }
+      pair[field] = file;
+      results.set(number, pair);
+    }
+    return results;
   }
 
   public static getEnrichedCorrTestEventsFileNameNew(
     consoleOutput: string
   ): Map<string, IResultTestFiles> {
-    var resulults = new Map<string, IResultTestFiles>();
-
-    const detaledReportRegex = /Detailed report: (.*test_conds_(\d+)_result.txt)/g;
-    for (const fileInfo of [...consoleOutput.matchAll(detaledReportRegex)]) {
-      const testNumber = fileInfo[2];
-      const detailedReportFilePath = fileInfo[1];
-      if (!resulults.has(testNumber)) {
-        resulults.set(testNumber, { detailedReportFilePath: '', actualEventsFilePath: '' });
-      }
-      resulults.get(testNumber).detailedReportFilePath = detailedReportFilePath;
+    const files: string[] = [];
+    const marker = /^(?:TEST_PIPELINE :: )?(?:\[[\d:., -]+\][ \t]*)?(Detailed report|Actual events):[ \t]+(.+?)[ \t]*$/gm;
+    for (const match of consoleOutput.matchAll(marker)) {
+      if (match[1] === 'Detailed report' ? /_result\.txt$/i.test(match[2]) : /_events\.txt$/i.test(match[2]))
+        files.push(match[2]);
     }
-
-    const actualEventsRegex = /Actual events: (.*test_conds_(\d+)_events.txt)/g;
-    for (const fileInfo of [...consoleOutput.matchAll(actualEventsRegex)]) {
-      const testNumber = fileInfo[2];
-      const actualEventsFilePath = fileInfo[1];
-      if (!resulults.has(testNumber)) {
-        resulults.set(testNumber, { detailedReportFilePath: '', actualEventsFilePath: '' });
-      }
-      resulults.get(testNumber).actualEventsFilePath = actualEventsFilePath;
-    }
-    return resulults;
+    return this.singleOwnerReports(files);
   }
 
   public static getEnrichedCorrTestEventsFileNameFromDirectory(
     directoryPath: string
   ): Map<string, IResultTestFiles> {
-    const results = new Map<string, IResultTestFiles>();
-    const files = FileSystemHelper.getRecursiveFilesSync(directoryPath);
-
-    for (const filePath of files) {
-      const detailedReportMatch = /test_conds_(\d+)_result\.txt$/i.exec(filePath);
-      if (detailedReportMatch) {
-        const testNumber = detailedReportMatch[1];
-        if (!results.has(testNumber)) {
-          results.set(testNumber, { detailedReportFilePath: '', actualEventsFilePath: '' });
-        }
-        results.get(testNumber).detailedReportFilePath = filePath;
-      }
-
-      const actualEventsMatch = /test_conds_(\d+)_events\.txt$/i.exec(filePath);
-      if (actualEventsMatch) {
-        const testNumber = actualEventsMatch[1];
-        if (!results.has(testNumber)) {
-          results.set(testNumber, { detailedReportFilePath: '', actualEventsFilePath: '' });
-        }
-        results.get(testNumber).actualEventsFilePath = filePath;
-      }
-    }
-
-    return results;
+    return this.singleOwnerReports(FileSystemHelper.getRecursiveFilesSync(directoryPath));
   }
 
   public static getCorrTestEventsFileName(ruleName: string, testNumber?: number): RegExp {
-    let regExpTemplate: string;
-    if (testNumber) {
-      regExpTemplate = `.+?${ruleName}.+?raw_events_${testNumber}_norm_(agg_)?enr_cor(r)\.json`;
-    } else {
-      regExpTemplate = `.+?${ruleName}.+?raw_events_\\d+_norm_(agg_)?enr_cor(r)?\.json`;
-    }
-
-    return RegExp(regExpTemplate, 'i');
+    return this.v1Output(ruleName, testNumber, 'enr_corr?');
   }
 
   public static getSingleExpectEvent(text: string): string {
-    const result = /expect\s*(?:\d+|not)\s*({.*})/gm.exec(text);
+    const result = /expect\s*(?:\d+|not|any)\s*({.*})/gm.exec(text);
 
     if (!result || result.length !== 2) {
       return null;
@@ -123,24 +89,12 @@ export class RegExpHelper {
   }
 
   public static parseJsonsFromMultilineString(str: string): string[] {
-    const jsons: string[] = [];
-    let currResult: RegExpExecArray | null;
-    const regExp = /^\{[\s\S]+\}/gm;
-    while ((currResult = regExp.exec(str))) {
-      const curValue = currResult[0];
-      jsons.push(curValue);
-    }
-
-    return jsons;
+    return extractJsonObjects(str || '', undefined, true);
   }
 
   public static parseJsonsFromMultilineStringSIEMJ2(str: string): string {
-    const regExp = /^Event (\{[\s\S]+\}):/gm;
-    const currResult = regExp.exec(str);
-    if (currResult.length == 2) {
-      return currResult[1];
-    }
-    return '';
+    const events = parseSiemj2Events(str);
+    return events.length === 1 ? events[0] : '';
   }
 
   /**

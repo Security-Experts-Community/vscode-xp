@@ -347,13 +347,15 @@ suite('portable KBT settings', () => {
     }
   });
 
-  test('refreshes both LSP paths when the selected taxonomy moves', async () => {
+  test('refreshes both LSP paths in memory without touching existing user or workspace settings', async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'xp-lsp-taxonomy-'));
     try {
       const values: Settings = {
         kbtBaseDirectory: {},
-        taxonomy_i18n_path: { globalValue: '' }
+        taxonomy_path: { globalValue: 'old global taxonomy', workspaceValue: 'old workspace taxonomy' },
+        taxonomy_i18n_path: { workspaceFolderValue: 'old folder translations' }
       };
+      const taxonomySettings = JSON.stringify([values.taxonomy_path, values.taxonomy_i18n_path]);
       const { config, writes } = createConfiguration(directory, values);
       for (const version of ['kbt.1', 'kbt.2']) {
         const base = path.join(directory, version);
@@ -363,23 +365,15 @@ suite('portable KBT settings', () => {
         fs.writeFileSync(taxonomy, '{}');
         values.kbtBaseDirectory.globalValue = base;
 
-        assert.deepEqual(await config.updateLspTaxonomyPaths(), {
-          taxonomyPath: taxonomy,
-          taxonomyI18nPath: translations
-        });
-        assert.equal(values.taxonomy_path.globalValue, taxonomy);
-        assert.equal(values.taxonomy_i18n_path.globalValue, translations);
-        const hasWorkspace = !!(
-          vscode.workspace.workspaceFile || vscode.workspace.workspaceFolders?.length
-        );
-        assert.equal(values.taxonomy_path.workspaceValue, hasWorkspace ? taxonomy : undefined);
-        assert.equal(
-          values.taxonomy_i18n_path.workspaceValue,
-          hasWorkspace ? translations : undefined
-        );
-        writes.length = 0;
-        await config.updateLspTaxonomyPaths();
-        assert.deepEqual(writes, []);
+        for (let attempt = 0; attempt < 2; attempt++) {
+          assert.deepEqual(await config.prepareLspTaxonomyPaths(), {
+            taxonomyPath: taxonomy,
+            taxonomyI18nPath: translations
+          });
+          assert.equal(config.getLSPTaxonomyPath(), taxonomy);
+          assert.deepEqual(writes, []);
+          assert.equal(JSON.stringify([values.taxonomy_path, values.taxonomy_i18n_path]), taxonomySettings);
+        }
       }
     } finally {
       fs.rmSync(directory, { recursive: true, force: true });

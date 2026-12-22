@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { UnitTestOutputParser } from './unitTestOutputParser';
 import { XpException } from '../xpException';
 import { VsCodeApiHelper } from '../../helpers/vsCodeApiHelper';
+import { setUnitDiagnosticFile } from './unitTestDiagnostics';
 
 export class NormalizationUnitTestOutputParser implements UnitTestOutputParser {
   parseFailedOutput(output: string, expectation: string): string {
@@ -11,73 +12,32 @@ export class NormalizationUnitTestOutputParser implements UnitTestOutputParser {
     throw new XpException('Method not implemented.');
   }
 
-  private diagnostics: vscode.Diagnostic[];
-
   /**
    * Разбирает ошибки из вывода модульных тестов нормализаций.
    * @param testOutput вывод модульных тестов нормализаций.
    * @returns список локаций ошибок.
    */
   public parse(testOutput: string): vscode.Diagnostic[] {
-    this.diagnostics = [];
-    this.patterns.forEach((handler) => {
-      handler(testOutput);
-    });
-    return this.diagnostics;
-  }
-
-  private constructDiagnostics(
-    ruleLineNumber: number,
-    ruleCharNumber: number,
-    errorDescription: string
-  ) {
-    // Выделяем строку с начала, так как в выводе координаты только одного символа.
-    const startPosition = new vscode.Position(ruleLineNumber, ruleCharNumber);
-    const endPosition = new vscode.Position(ruleLineNumber, ruleCharNumber);
-    return {
-      severity: vscode.DiagnosticSeverity.Error,
-      range: new vscode.Range(startPosition, endPosition),
-      message: errorDescription,
-      source: 'xp'
-    };
-  }
-
-  patterns = [
-    (testOutput: string) => {
-      // eslint-disable-next-line no-cond-assign
-      const m = /\[ERROR\] (.*)/gm.exec(testOutput);
-      if (m) {
-        const ruleLineNumber = 0;
-        const ruleCharNumber = 0;
-        const errorDescription = (m[1] as string).trim();
-        const diagnostic = VsCodeApiHelper.createDiagnostic(
-          ruleLineNumber,
-          ruleCharNumber,
-          ruleLineNumber,
-          ruleCharNumber,
-          errorDescription
-        );
-        this.diagnostics.push(diagnostic);
-      }
-    },
-    (testOutput: string) => {
-      const m = /Failed to compile graph:\r?\n\t\t.*formula\.xp:(\d+):(\d+): (.*)\r?\n\r?\n/gm.exec(
-        testOutput
-      );
-      if (m) {
-        const ruleLineNumber = parseInt(m[1]);
-        const ruleCharNumber = parseInt(m[2]);
-        const errorDescription = (m[3] as string).trim();
-        // Почему-то интерфейс прибавляет 1 к строке и столбцу, вычтем для точности
-        const diagnostic = VsCodeApiHelper.createDiagnostic(
-          ruleLineNumber,
-          ruleCharNumber,
-          ruleLineNumber,
-          ruleCharNumber,
-          errorDescription
-        );
-        this.diagnostics.push(diagnostic);
-      }
+    const diagnostics: vscode.Diagnostic[] = [];
+    const located = /^[\t ]*([^"\r\n]+?\.(?:co|en|agr|xp|flt)):(\d+):(\d+):[\t ]*([^\r\n]+)/gim;
+    let match: RegExpExecArray | null;
+    while ((match = located.exec(testOutput))) {
+      const line = Math.max(parseInt(match[2]) - 1, 0);
+      const column = Math.max(parseInt(match[3]) - 1, 0);
+      const warning = match[4].startsWith('warning: ');
+      const message = warning ? match[4].substring('warning: '.length) : match[4];
+      const diagnostic = VsCodeApiHelper.createDiagnostic(line, column, line, column, message);
+      diagnostic.severity = warning
+        ? vscode.DiagnosticSeverity.Warning
+        : vscode.DiagnosticSeverity.Error;
+      setUnitDiagnosticFile(diagnostic, match[1].trim());
+      diagnostics.push(diagnostic);
     }
-  ];
+    if (diagnostics.length > 0) return diagnostics;
+
+    const errors = /^[\t ]*(?:\[ERROR\][\t ]+|\[[^\r\n]+\][\t ]+(?:\d+[\t ]+)?(?:ERROR|FATAL)\b[\t :]*)([^\r\n]+)/gm;
+    while((match=errors.exec(testOutput)))
+      diagnostics.push(VsCodeApiHelper.createDiagnostic(0, 0, 0, 0, match[1].trim()));
+    return diagnostics;
+  }
 }

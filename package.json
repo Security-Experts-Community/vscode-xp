@@ -398,6 +398,16 @@
           "command": "xp.contentTree.deleteItemCommand",
           "when": "view == KnowledgebaseTree && viewItem != KbRoot",
           "group": "7_modification@3"
+        },
+        {
+          "command": "xp.tests.run",
+          "when": "view == KnowledgebaseTree && (viewItem == Normalization || viewItem == Correlation || viewItem == Enrichment || viewItem == Aggregation)",
+          "group": "verify@0"
+        },
+        {
+          "command": "xp.tests.results",
+          "when": "view == KnowledgebaseTree && (viewItem == Normalization || viewItem == Correlation || viewItem == Enrichment || viewItem == Aggregation || viewItem == AnotherFolder || viewItem == PackageFolder)",
+          "group": "verify@4"
         }
       ],
       "commandPalette": [
@@ -697,10 +707,6 @@
         "category": "%xp.commonCommandCategory%"
       },
       {
-        "command": "xp.commonCommands.showOutputChannel",
-        "title": "%xp.commonCommands.showOutputChannel%"
-      },
-      {
         "command": "KnowledgebaseTree.unpackKbPackage",
         "title": "%xp.views.knowledgebaseTree.importKbFileCommand%",
         "category": "%xp.commonCommandCategory%",
@@ -813,6 +819,24 @@
         "command": "xp.contentTree.verifyFolder",
         "title": "%xp.views.knowledgebaseTree.verifyFolderCommand%",
         "category": "%xp.commonCommandCategory%"
+      },
+      {
+        "command": "xp.tests.results",
+        "title": "%xp.tests.results%",
+        "category": "XP",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "xp.tests.run",
+        "title": "%xp.tests.run%",
+        "category": "XP",
+        "icon": "$(play)"
+      },
+      {
+        "command": "xp.tests.rerunFailed",
+        "title": "%xp.tests.rerunFailed%",
+        "category": "XP",
+        "icon": "$(debug-restart)"
       }
     ],
     "configuration": [
@@ -1043,6 +1067,23 @@
             "description": "%xp.xpConfig.integrationTests.buildCacheDescription%",
             "default": true,
             "order": 2
+          },
+          "xpConfig.normalizationUnitAppendix": {
+            "scope": "window",
+            "type": "boolean",
+            "default": true,
+            "markdownDescription": "%xp.xpConfig.normalizationUnitAppendixDescription%"
+          },
+          "xpConfig.graphAppendixSource": {
+            "scope": "window",
+            "type": "string",
+            "enum": [
+              "auto",
+              "workspace",
+              "kbt"
+            ],
+            "default": "kbt",
+            "markdownDescription": "%xp.xpConfig.graphAppendixSourceDescription%"
           }
         }
       },
@@ -1125,7 +1166,9 @@
     "lint": "eslint {client,server}/**",
     "format": "prettier {client,server}/**/*.{js,ts,jsx,tsx,css,scss} --write",
     "mitre-attack:fetch": "node ./mitre_attack/fetchMitreAttackData.js",
-    "mitre-attack:parse": "node ./mitre_attack/parseMitreAttackData.js"
+    "mitre-attack:parse": "node ./mitre_attack/parseMitreAttackData.js",
+    "typecheck": "tsc -p client --noEmit && tsc -p server --noEmit",
+    "test": "node ./client/out/test/runTest.js"
   },
   "devDependencies": {
     "@types/diff": "^5.0.3",
@@ -1166,6 +1209,7 @@
     "mustache": "4.1.0",
     "util": "^0.12.4",
     "uuid": "^8.3.2",
-    "xml2json-light": "^1.0.6"
+    "xml2json-light": "^1.0.6",
+    "yaml": "^2.9.1"
   }
 }

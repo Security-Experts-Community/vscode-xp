@@ -20,7 +20,7 @@ import { XpRenameProvide } from './providers/xpRenameProvider';
 import { UnitTestContentEditorViewProvider } from './views/unitTestEditor/unitTestEditorViewProvider';
 import { IntegrationTestEditorViewProvider } from './views/integrationTests/integrationTestEditorViewProvider';
 import { MetainfoViewProvider } from './views/metaInfo/metainfoViewProvider';
-import { Configuration } from './models/configuration';
+import { Configuration, LspTaxonomyPaths } from './models/configuration';
 import { XpCompletionItemProvider } from './providers/xpCompletionItemProvider';
 import { ContentTreeProvider } from './views/contentTree/contentTreeProvider';
 import { RunningCorrelationGraphProvider } from './views/correlationGraph/runningCorrelationGraphProvider';
@@ -52,14 +52,20 @@ import {
 import type { PathMapper } from './tools/pathMapper';
 import { MacOSContainerSetup } from './tools/macosContainerSetup';
 import { XpDocumentFormattingProvider } from './providers/xpDocumentFormattingProvider';
+import { TestResultsCommands } from './views/testResults/testResultsCommands';
+import { SiemjManager } from './models/siemj/siemjManager';
+import { NativeLspPaths, prepareNativeLspSchema, withNativeLspPaths } from './tools/nativeLspSchema';
+import { NativeStartupRevalidation } from './tools/nativeStartupRevalidation';
 
 export let Log: Logger;
 let client: LanguageClient | undefined;
+let nativeLspCancellation: vscode.CancellationTokenSource | undefined;
 let siemCustomPackingTaskProvider: vscode.Disposable | undefined;
 
 interface LspStartupResult {
   client?: LanguageClient;
-  usesKbtFormatter: boolean;
+  startNative?: (token: vscode.CancellationToken) => Promise<boolean>;
+  updateNativeTaxonomy?: (paths: LspTaxonomyPaths) => Promise<void>;
   builtInLspDisabled: boolean;
 }
 
@@ -104,6 +110,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
     // Инициализация реестр глобальных параметров.
     const config = await Configuration.init(context);
     Log = Logger.init(config);
+    new TestResultsCommands(config, context);
     context.subscriptions.push(
       vscode.commands.registerCommand('xp.commonCommands.showActiveToolPaths', () =>
         showActiveToolPaths(config)
@@ -178,7 +185,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
     TableListsEditorViewProvider.init(config);
     if (!config.shouldUseDockerToolRunner() && config.getKbtVersionsDirectory()) {
       try {
-        await SetKBTVersionCommand.init(config);
+        await SetKBTVersionCommand.init(config, lspStartupResult.updateNativeTaxonomy);
       } catch (error) {
         Log.warn(`Failed to initialize the KBT version selection: ${error.message}`);
       }
@@ -202,11 +209,24 @@ export async function activate(context: ExtensionContext): Promise<void> {
       new XPPackingTaskProvider(config)
     );
 
-    if (lspStartupResult.usesKbtFormatter) {
-      Log.info('Skipping fallback XP formatter registration because KBT LSP formatting is active.');
+    const registerFormatter = (usesKbtFormatter: boolean) => {
+      if (usesKbtFormatter) {
+        Log.info('Skipping fallback XP formatter registration because KBT LSP formatting is active.');
+      } else {
+        XpDocumentFormattingProvider.init(config);
+        Log.info('Registered fallback XP formatter because KBT LSP formatting is not active.');
+      }
+    };
+    if (lspStartupResult.startNative) {
+      // Prepare and verify the schema after the editor commands are registered.
+      const cancellation = new vscode.CancellationTokenSource();
+      nativeLspCancellation = cancellation;
+      context.subscriptions.push({ dispose: () => cancellation.cancel() });
+      void lspStartupResult.startNative(cancellation.token).then(started => {
+        if (!cancellation.token.isCancellationRequested) registerFormatter(started);
+      }).catch(error => Log.warn('Failed to finish native LSP startup.', error));
     } else {
-      XpDocumentFormattingProvider.init(config);
-      Log.info('Registered fallback XP formatter because KBT LSP formatting is not active.');
+      registerFormatter(false);
     }
 
     if (lspStartupResult.builtInLspDisabled) {
@@ -242,10 +262,19 @@ export async function activate(context: ExtensionContext): Promise<void> {
 }
 
 export async function deactivate(): Promise<void> | undefined {
+  const cancellation = nativeLspCancellation;
+  cancellation?.cancel();
   if (siemCustomPackingTaskProvider) {
     siemCustomPackingTaskProvider.dispose();
   }
 
+  if (cancellation) {
+    // Preparation can still be queued behind another SDK run. It observes cancellation before startup.
+    nativeLspCancellation = undefined;
+    cancellation.dispose();
+    if (client?.needsStop()) await stopFailedLspClient(client);
+    return;
+  }
   return client?.stop();
 }
 
@@ -267,7 +296,7 @@ async function configureLSPClient(
       ? { kind: 'legacy' as const }
       : { kind: 'unavailable' as const, configuredPath: undefined };
   });
-  const disabled = { usesKbtFormatter: false, builtInLspDisabled: true };
+  const disabled = { builtInLspDisabled: true };
   if (server.kind === 'unavailable') {
     const message = server.configuredPath
       ? config.getMessage('LSPServer.BuiltInLspDisabled', server.configuredPath)
@@ -278,78 +307,16 @@ async function configureLSPClient(
   }
 
   if (server.kind !== 'legacy') {
-    const mapper = server.kind === 'docker' ? server.mapper : undefined;
-    const initializationOptions = await buildKbtLspInitializationOptions(config, mapper);
-    const useHostStreams = config.shouldUseDockerToolRunner() || config.isLocalMacOS();
-    // With no explicit transport the client uses stdio without appending --stdio to XPLang.
-    const options: ServerOptions =
-      server.kind === 'docker'
-        ? { command: 'docker', args: server.args }
-        : useHostStreams
-          ? createHostLspServerOptions(config, server.executable)
-          : { command: server.executable, args: [], options: { cwd: __dirname } };
-
-    const location =
-      server.kind === 'docker' ? `${server.container}:${server.executable}` : server.executable;
-    Log.info(config.getMessage('LSPServer.ServerExecutableFoundAt', location));
-
-    const clientOptions: LanguageClientOptions = {
-      documentSelector,
-      initializationOptions,
-      outputChannel: config.getOutputChannel(),
-      synchronize: {
-        configurationSection: useHostStreams
-          ? ['xplang_ls']
-          : [config.getExtensionSettingsPrefix(), 'xplang_ls']
-      }
-    };
-    if (mapper) {
-      clientOptions.uriConverters = dockerUriConverters(mapper);
-      // XPLang loads the taxonomy on didChangeConfiguration. VS Code stores host paths.
-      clientOptions.middleware = {
-        workspace: {
-          didChangeConfiguration: () => {
-            const schema = config.getKBTLSPConfiguration().get<string>('schema_path')?.trim();
-            const settings = {
-              ...initializationOptions,
-              schema_path: schema ? mapper.tryHostToContainer(schema) : undefined
-            };
-            return externalClient.sendNotification(DidChangeConfigurationNotification.type, {
-              settings: { xplang_ls: settings }
-            });
-          }
-        }
-      };
-    }
-
-    const externalClient = new XpLanguageClient(
-      location,
-      'XP Language Server',
-      options,
-      clientOptions,
-      mapper
-    );
-    try {
-      await externalClient.start();
-      notifyAboutStartedLspServer(
-        config,
-        externalClient,
-        'KBT XPLang LSP server',
-        server.kind === 'docker' ? server.container : undefined
-      );
-      return { client: externalClient, usesKbtFormatter: true, builtInLspDisabled: true };
-    } catch (error) {
-      void vscode.window.showErrorMessage(
-        config.getMessage('LSPServer.FailedToStart', error.message)
-      );
-      Log.error(`Failed to start XPLang at '${location}'.`, error);
-      await stopFailedLspClient(externalClient);
-      return disabled;
-    }
+    return configureNativeLspClient(context, config, documentSelector, server);
   }
 
   Log.info(config.getMessage('LSPServer.UsingLegacyLSPServer'));
 
+  /**
+   * Legacy LSP server
+   */
+
+  // Показывает общую информацию по наведению на конструкцию.
   await XpHoverProvider.init(config);
 
   const serverModule = context.asAbsolutePath(path.join('server', 'out', 'server.js'));
@@ -391,50 +358,171 @@ async function configureLSPClient(
 
   return {
     client: legacyClient,
-    usesKbtFormatter: false,
     builtInLspDisabled: false
   };
 }
 
+function configureNativeLspClient(
+  context: vscode.ExtensionContext,
+  config: Configuration,
+  documentSelector: LanguageClientOptions['documentSelector'],
+  server: Extract<Awaited<ReturnType<typeof resolveLanguageServer>>, { kind: 'host' | 'docker' }>
+): LspStartupResult {
+  const { executable } = server;
+  const docker = server.kind === 'docker' ? server : undefined;
+  const mapper = docker?.mapper;
+  const location = docker ? `${docker.container}:${executable}` : executable;
+  const useHostStreams = config.isLocalMacOS() || config.shouldUseDockerToolRunner();
+  // With no explicit transport the client uses stdio without appending --stdio to XPLang.
+  const options: ServerOptions = docker
+    ? { command: 'docker', args: docker.args }
+    : useHostStreams
+      ? createHostLspServerOptions(config, executable)
+      : {
+          command: executable,
+          args: [],
+          // Windows keeps the working directory open while XPLang runs.
+          options: { cwd: process.platform === 'win32' ? path.parse(process.execPath).root : __dirname }
+        };
+  Log.info(config.getMessage('LSPServer.ServerExecutableFoundAt', location));
+
+  let initializationOptions: Record<string, string> = {};
+  let startupSetting: string | undefined;
+  let taxonomyOptions: NativeLspPaths = {};
+  const taxonomySettings = ({ taxonomyPath, taxonomyI18nPath }: LspTaxonomyPaths): NativeLspPaths => ({
+    taxonomy_path: taxonomyPath,
+    taxonomy_i18n_path: taxonomyI18nPath
+  });
+  const configuredSchema = () => config.getKBTLSPConfiguration().get<string>('schema_path')?.trim();
+  const mapSchema = (file: string | undefined) =>
+    mapper && file ? mapper.tryHostToContainer(file) : file;
+  const pathsForSettings = (): NativeLspPaths => {
+    const schema = configuredSchema();
+    return {
+      ...taxonomyOptions,
+      schema_path: (schema === startupSetting ? initializationOptions.schema_path : mapSchema(schema)) ?? ''
+    };
+  };
+
+  const revalidation = new NativeStartupRevalidation(uri =>
+    workspace.textDocuments.find(document => document.uri.toString() === uri.toString() && !document.isClosed),
+  error => Log.warn('Failed to revalidate an opened XPLang document after startup.',
+    error instanceof Error ? error : new Error(String(error))));
+  context.subscriptions.push(revalidation);
+  const clientOptions: LanguageClientOptions = {
+    documentSelector,
+    initializationOptions: {},
+    outputChannel: config.getOutputChannel(),
+    synchronize: {
+      configurationSection: useHostStreams ? ['xplang_ls'] : [config.getExtensionSettingsPrefix(), 'xplang_ls']
+    },
+    middleware: {
+      ...revalidation.middleware,
+      workspace: {
+        configuration: async (params, token, next) => {
+          const values = await next(params, token);
+          const paths = pathsForSettings();
+          return Array.isArray(values) ? values.map((value, index) =>
+            withNativeLspPaths(value, params.items[index]?.section, paths)) : values;
+        }
+      },
+      sendNotification: (type, next, params) => {
+        const method = typeof type === 'string' ? type : type.method;
+        const configured = method === 'workspace/didChangeConfiguration' && params &&
+          typeof params === 'object' && 'settings' in params
+          ? { ...params, settings: withNativeLspPaths(params.settings, undefined, pathsForSettings()) } : params;
+        return revalidation.middleware.sendNotification(type, next, configured);
+      }
+    }
+  };
+
+  if (mapper) clientOptions.uriConverters = dockerUriConverters(mapper);
+  const externalClient = new XpLanguageClient(location, 'XP Language Server', options, clientOptions, mapper);
+  revalidation.attach(externalClient);
+  const sendNativeConfiguration = () => externalClient.sendNotification(DidChangeConfigurationNotification.type, {
+    settings: { xplang_ls: workspace.getConfiguration().get('xplang_ls') }
+  }).catch(error => Log.warn('Failed to update XPLang taxonomy paths.', error));
+  const updateNativeTaxonomy = async (paths: LspTaxonomyPaths): Promise<void> => {
+    taxonomyOptions = taxonomySettings(paths);
+    if (externalClient.isRunning()) await sendNativeConfiguration();
+  };
+
+  const startNative = async (token: vscode.CancellationToken): Promise<boolean> => {
+    context.subscriptions.push(token.onCancellationRequested(() => revalidation.dispose()));
+    try {
+      startupSetting = configuredSchema();
+      initializationOptions = await buildKbtLspInitializationOptions(config, token);
+      if (token.isCancellationRequested) return false;
+      if (mapper && initializationOptions.schema_path) {
+        const schema = initializationOptions.schema_path;
+        const mapped = mapSchema(schema);
+        if (mapped) {
+          initializationOptions.schema_path = mapped;
+        } else {
+          delete initializationOptions.schema_path;
+          Log.warn(`XPLang schema is outside the configured Docker mounts: '${schema}'.`);
+        }
+      }
+      const previousTaxonomy = taxonomyOptions;
+      try {
+        const paths = await config.prepareLspTaxonomyPaths(
+          docker ? dockerTaxonomyPaths(config.getKbtBaseDirectory()) : undefined
+        );
+        if (taxonomyOptions === previousTaxonomy) taxonomyOptions = taxonomySettings(paths);
+      } catch (error) {
+        Log.warn(`Failed to prepare KBT LSP taxonomy paths: ${error.message}`);
+      }
+      if (token.isCancellationRequested) return false;
+      const startupTaxonomy = taxonomyOptions;
+      initializationOptions = { ...initializationOptions, ...startupTaxonomy };
+      Log.info(
+        `KBT LSP initialization options: taxonomy_path='${initializationOptions.taxonomy_path ?? ''}', taxonomy_i18n_path='${initializationOptions.taxonomy_i18n_path ?? ''}', schema_path='${initializationOptions.schema_path ?? ''}'`
+      );
+      externalClient.clientOptions.initializationOptions = initializationOptions;
+      await externalClient.start();
+      if (token.isCancellationRequested) {
+        if (externalClient.needsStop()) await stopFailedLspClient(externalClient);
+        return false;
+      }
+      if (startupTaxonomy !== taxonomyOptions) await sendNativeConfiguration();
+      notifyAboutStartedLspServer(config, externalClient, 'KBT XPLang LSP server', docker?.container);
+      return true;
+    } catch (error) {
+      if (!token.isCancellationRequested) {
+        void vscode.window.showErrorMessage(config.getMessage('LSPServer.FailedToStart', error.message));
+        Log.error(`Failed to start XPLang at '${location}'.`, error);
+      }
+      if (externalClient.needsStop()) await stopFailedLspClient(externalClient);
+      return false;
+    }
+  };
+  return { client: externalClient, startNative, updateNativeTaxonomy, builtInLspDisabled: true };
+}
+
 async function buildKbtLspInitializationOptions(
   config: Configuration,
-  mapper?: PathMapper
+  token: vscode.CancellationToken
 ): Promise<Record<string, string>> {
   const initializationOptions: Record<string, string> = {
     locale: vscode.env.language
   };
 
   try {
-    const paths = mapper
-      ? dockerTaxonomyPaths(config.getKbtBaseDirectory())
-      : await config.updateLspTaxonomyPaths();
-    initializationOptions.taxonomy_path = paths.taxonomyPath;
-    initializationOptions.taxonomy_i18n_path = paths.taxonomyI18nPath;
-  } catch (error) {
-    Log.warn(`Failed to prepare KBT LSP taxonomy paths: ${error.message}`);
-  }
-
-  try {
-    const schemaPath = await config.ensureLspSchemaPath();
+    const schemaPath = await prepareNativeLspSchema(config, (root, publish) =>
+      new SiemjManager(config, token).prepareNativeLspSchema(root, publish), token);
     if (schemaPath) {
-      const mapped = mapper ? mapper.tryHostToContainer(schemaPath) : schemaPath;
-      if (mapped) {
-        initializationOptions.schema_path = mapped;
-      } else {
-        Log.warn(`XPLang schema is outside the configured Docker mounts: '${schemaPath}'.`);
-      }
+      initializationOptions.schema_path = schemaPath;
     } else {
       Log.info(
         'KBT LSP schema is not available yet. Starting without schema_path; build schema to enable schema-based diagnostics and completions.'
       );
     }
   } catch (error) {
-    Log.warn(`Failed to prepare KBT LSP schema path: ${error.message}`);
+    if (!token.isCancellationRequested && !(error instanceof vscode.CancellationError)) {
+      Log.warn(`Failed to prepare KBT LSP schema path: ${error.message}`);
+      void vscode.window.showWarningMessage(config.getMessage('LSPServer.SchemaPreparationFailed'));
+    }
   }
-
-  Log.info(
-    `KBT LSP initialization options: taxonomy_path='${initializationOptions.taxonomy_path ?? ''}', taxonomy_i18n_path='${initializationOptions.taxonomy_i18n_path ?? ''}', schema_path='${initializationOptions.schema_path ?? ''}'`
-  );
 
   return initializationOptions;
 }
@@ -445,7 +533,7 @@ function createHostLspServerOptions(
 ): ServerOptions {
   return async (): Promise<StreamInfo> => {
     const child = spawn(lspServerExecutablePath, [], {
-      cwd: path.dirname(lspServerExecutablePath),
+      cwd: process.platform === 'win32' ? path.parse(process.execPath).root : path.dirname(lspServerExecutablePath),
       stdio: ['pipe', 'pipe', 'pipe']
     });
 
@@ -474,7 +562,7 @@ function createHostLspServerOptions(
       const reason = signal
         ? `signal ${signal}${
             signal === 'SIGKILL'
-              ? " (likely blocked by macOS Gatekeeper — clear the file's com.apple.quarantine attribute)"
+              ? " (likely blocked by macOS Gatekeeper - clear the file's com.apple.quarantine attribute)"
               : ''
           }`
         : `exit code ${code}`;

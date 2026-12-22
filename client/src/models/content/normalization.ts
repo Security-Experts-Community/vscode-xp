@@ -1,6 +1,6 @@
 import * as path from 'path';
 import * as fs from 'fs';
-import * as vscode from 'vscode';
+import { withContentWriteLock } from '../../helpers/resourceWriteCoordinator';
 
 import { RuleBaseItem } from './ruleBaseItem';
 import { MetaInfo } from '../metaInfo/metaInfo';
@@ -16,9 +16,10 @@ import { UnitTestOutputParser } from '../tests/unitTestOutputParser';
 import { NormalizationUnitTestOutputParser } from '../tests/normalizationUnitTestOutputParser';
 import { FileSystemHelper } from '../../helpers/fileSystemHelper';
 import { XPObjectType } from './xpObjectType';
-import { ContentHelper } from '../../helpers/contentHelper';
 import { XpException } from '../xpException';
 import { GetSIEMJVersion, SIEMJVersion } from '../siemj/siemjManager';
+import { maskXpSource } from '../../helpers/xpSource';
+import { normalizationEventIdRenames, renameNormalizationExpected, renameNormalizationIdentifier, renameNormalizationLiterals } from '../../helpers/normalizationRename';
 
 export class Normalization extends RuleBaseItem {
   protected getLocalizationPrefix(): string {
@@ -26,11 +27,10 @@ export class Normalization extends RuleBaseItem {
   }
 
   protected getId(): string {
-    const matches = this._ruleCode.match(/id\s*=\s*"(.*?)"/);
-    if (matches.length != 2) {
-      return this.name;
-    }
-    return matches[1];
+    const source = this._ruleCode || '';
+    const assignment = /^\s*id\s*=(?!=)/m.exec(maskXpSource(source));
+    const literal = assignment && /^\s*"([^"\r\n]+)"/.exec(source.slice(assignment.index + assignment[0].length));
+    return literal?.[1] || this.name;
   }
 
   /**
@@ -48,20 +48,14 @@ export class Normalization extends RuleBaseItem {
       }
     }
 
-    const localizations = this.getLocalizations();
-
-    if (localizations.length == 0) {
-      return `${id}`;
-    } else {
-      return `${id}_${localizations.length + 1}`;
-    }
+    return this.getAvailableLocalizationId(id);
   }
 
   public clearUnitTests(): void {
     const testDirPath = this.getTestsPath();
     fs.readdirSync(testDirPath)
       .map((f) => path.join(testDirPath, f))
-      .filter((f) => f.endsWith('.js') || f.endsWith('.txt'))
+      .filter((f) => /^(?:norm_[1-9]\d*\.js|raw_[1-9]\d*\.txt)$/.test(path.basename(f)))
       .forEach((f) => fs.unlinkSync(f));
   }
 
@@ -69,8 +63,7 @@ export class Normalization extends RuleBaseItem {
     return new NormalizationUnitTestOutputParser();
   }
 
-  public getUnitTestRunner(): UnitTestRunner {
-    const config = Configuration.get();
+  public getUnitTestRunner(config:Configuration=Configuration.get()): UnitTestRunner {
     const outputParser = this.getUnitTestOutputParser();
 
     if (GetSIEMJVersion(config) === SIEMJVersion.Second) {
@@ -82,8 +75,7 @@ export class Normalization extends RuleBaseItem {
 
   public reloadUnitTests(): void {
     const unitTests = NormalizationUnitTest.parseFromRuleDirectory(this);
-    this._unitTests = [];
-    this.addUnitTests(unitTests);
+    this._unitTests = unitTests;
   }
 
   public createNewUnitTest(): BaseUnitTest {
@@ -98,101 +90,18 @@ export class Normalization extends RuleBaseItem {
   }
 
   public async rename(newName: string): Promise<void> {
-    const oldRuleName = this.getName();
-    const ruleCode = await this.getRuleCode();
+    const oldName = this.getName(), code = await this.getRuleCode();
+    const ids = normalizationEventIdRenames(code || '', oldName, newName);
     this.setName(newName);
-
-    // id события строится из имени формулы с префиксом (PT_Rule), поэтому сначала переименовываем
-    // все id из формулы, а затем заменяем их целиком в формуле, критериях и ожиданиях модульных тестов.
-    const renamedIds = Normalization.renameEventIds(oldRuleName, newName, ruleCode);
-    const replaceIds = (text: string): string => {
-      for (const [oldId, newId] of renamedIds) {
-        text = ContentHelper.replaceRuleNameLiteralsWithinCode(oldId, newId, text);
-      }
-      return text;
-    };
-
-    // Код записывается на диск, только если директория с новым именем уже есть.
-    if (ruleCode) {
-      await this.setRuleCode(replaceIds(ruleCode));
+    if (code) await this.setRuleCode(renameNormalizationLiterals(code, ids), false);
+    const metadata = this.getMetaInfo();
+    metadata.setName(ids[metadata.getName()] ?? renameNormalizationIdentifier(metadata.getName() || '', oldName, newName));
+    for (const entry of metadata.getEventDescriptions()) {
+      entry.setCriteria(renameNormalizationLiterals(entry.getCriteria(), ids));
+      entry.setLocalizationId(renameNormalizationIdentifier(entry.getLocalizationId(), oldName, newName));
     }
-
-    // ContentAutoName формулы совпадает с ее id, поэтому меняем его так же, как id.
-    const metainfo = this.getMetaInfo();
-    const contentAutoName = metainfo.getName();
-    if (contentAutoName) {
-      metainfo.setName(
-        renamedIds.get(contentAutoName) ??
-          ContentHelper.replaceRuleNameWithinIdentifier(oldRuleName, newName, contentAutoName)
-      );
-    }
-
-    // Замена в критериях.
-    this.getMetaInfo()
-      .getEventDescriptions()
-      .forEach((ed) => {
-        const criteria = ed.getCriteria();
-        const newCriteria = ContentHelper.replaceAllRuleNamesWithinString(
-          oldRuleName,
-          newName,
-          criteria
-        );
-        ed.setCriteria(replaceIds(newCriteria));
-
-        const localizationId = ed.getLocalizationId();
-        const newLocalizationId = ContentHelper.replaceRuleNameWithinIdentifier(
-          oldRuleName,
-          newName,
-          localizationId
-        );
-        ed.setLocalizationId(newLocalizationId);
-      });
-
-    this.getUnitTests().forEach((unitTest) => {
-      const testExpectation = unitTest.getTestExpectation();
-      const newTestExpectation = ContentHelper.replaceAllRuleNamesWithinString(
-        oldRuleName,
-        newName,
-        testExpectation
-      );
-      unitTest.setTestExpectation(replaceIds(newTestExpectation));
-      const testInputData = unitTest.getTestInputData();
-      const newTestInputData = ContentHelper.replaceAllRuleNamesWithinString(
-        oldRuleName,
-        newName,
-        testInputData
-      );
-      unitTest.setTestInputData(newTestInputData);
-    });
-
-    // Замена в правилах локализации
-    this.getLocalizations().forEach((loc) => {
-      const localizationId = loc.getLocalizationId();
-      const newLocalizationId = ContentHelper.replaceRuleNameWithinIdentifier(
-        oldRuleName,
-        newName,
-        localizationId
-      );
-      loc.setLocalizationId(newLocalizationId);
-    });
-  }
-
-  /**
-   * Возвращает соответствие старых и новых значений id = "..." из кода формулы, в которых встречается имя формулы.
-   */
-  private static renameEventIds(
-    oldRuleName: string,
-    newRuleName: string,
-    ruleCode: string
-  ): Map<string, string> {
-    const renamedIds = new Map<string, string>();
-    for (const [, id] of (ruleCode ?? '').matchAll(/^\s*id\s*=\s*"([^"]+)"/gm)) {
-      const newId = ContentHelper.replaceRuleNameWithinIdentifier(oldRuleName, newRuleName, id);
-      if (newId !== id) {
-        renamedIds.set(id, newId);
-      }
-    }
-    return renamedIds;
+    for (const test of this.getUnitTests()) test.setTestExpectation(renameNormalizationExpected(test.getTestExpectation(), ids));
+    for (const entry of this.getLocalizations()) entry.setLocalizationId(renameNormalizationIdentifier(entry.getLocalizationId(), oldName, newName));
   }
 
   public async save(parentFullPath: string): Promise<void> {
@@ -209,18 +118,19 @@ export class Normalization extends RuleBaseItem {
       rulePath = this.getDirectoryPath();
     }
 
-    if (!fs.existsSync(rulePath)) {
-      await fs.promises.mkdir(rulePath, { recursive: true });
-    }
+    await withContentWriteLock(rulePath, async () => {
+      if (!fs.existsSync(rulePath)) {
+        await fs.promises.mkdir(rulePath, { recursive: true });
+      }
 
-    const ruleFullPath = path.join(rulePath, this.getFileName());
-    const ruleCode = await this.getRuleCode();
-    await FileSystemHelper.writeContentFile(ruleFullPath, ruleCode);
+      const ruleFullPath = path.join(rulePath, this.getFileName());
+      const ruleCode = await this.getRuleCode();
+      await FileSystemHelper.writeContentFile(ruleFullPath, ruleCode);
 
-    await this.getMetaInfo().save(rulePath);
-    await this.saveLocalization(rulePath);
-    await this.saveIntegrationTests(rulePath);
-    await this.saveUnitTests();
+      await this.saveMetaInfoAndLocalizations();
+      await this.saveIntegrationTests(rulePath);
+      await this.saveUnitTests();
+    });
   }
 
   private constructor(name: string, parentDirectoryPath?: string) {
@@ -282,7 +192,8 @@ export class Normalization extends RuleBaseItem {
 
     const ruleFilePath = normalization.getRuleFilePath();
     const ruleCode = await FileSystemHelper.readContentFile(ruleFilePath);
-    normalization.setRuleCode(ruleCode, false);
+    // Parsing reads; it must never rewrite the rule file (encoding/BOM, external editors).
+    await normalization.setRuleCode(ruleCode, false);
 
     // Парсим описания на разных языках.
     const ruDescription = await Localization.parseRuDescription(directoryPath);
@@ -306,7 +217,9 @@ export class Normalization extends RuleBaseItem {
     });
 
     const unitTests = NormalizationUnitTest.parseFromRuleDirectory(normalization);
-    normalization.addUnitTests(unitTests);
+    // Saved filenames own test identities; a missing neighbour must not renumber
+    // norm_7.js into norm_1.js on the next save.
+    normalization._unitTests = unitTests;
 
     // Добавляем команду на открытие.
     normalization.setCommand({
@@ -316,10 +229,6 @@ export class Normalization extends RuleBaseItem {
     });
 
     return normalization;
-  }
-
-  protected getTypeIcon(): vscode.ThemeIcon {
-    return new vscode.ThemeIcon('symbol-structure', new vscode.ThemeColor('symbolIcon.structForeground'));
   }
 
   contextValue = 'Normalization';

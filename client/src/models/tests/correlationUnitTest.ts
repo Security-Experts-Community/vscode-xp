@@ -9,10 +9,13 @@ import { Correlation } from '../content/correlation';
 import { XpException } from '../xpException';
 import { Enrichment } from '../content/enrichment';
 import { TestHelper } from '../../helpers/testHelper';
-import { StringHelper } from '../../helpers/stringHelper';
+import { TestScenario } from '../../helpers/testScenario';
 
 export class CorrelationUnitTest extends BaseUnitTest {
   public getDefaultExpectation(): string {
+    if (this._rule instanceof Enrichment) {
+      return `# Укажите в expect поля, которые должно заполнить обогащение.\ntable_list default\ntable_list {}\nexpect 1 {}\n`;
+    }
     return `# Тут будет твой модульный тест.
 # Пример:
 ## создать для теста временную БД с табличными списками
@@ -28,7 +31,8 @@ expect 1 {"correlation_name":"${this._rule.getName()}"}\n`;
   }
 
   public getDefaultInputData(): string {
-    return `# Здесь укажи какие нормализованные события (одно или несколько) ты подаешь на вход правилу корреляции.\n# События отделяются друг от друга символом новой строки. Каждое их них должно быть записано в строку.\n`;
+    const ruleType = this._rule instanceof Enrichment ? 'обогащения' : 'корреляции';
+    return `# Здесь укажи какие нормализованные события (одно или несколько) ты подаешь на вход правилу ${ruleType}.\n# События отделяются друг от друга символом новой строки. Каждое их них должно быть записано в строку.\n`;
   }
 
   public static containsInputData(fileContent: string): boolean {
@@ -40,7 +44,7 @@ expect 1 {"correlation_name":"${this._rule.getName()}"}\n`;
   }
 
   public static containsExpectation(fileContent: string): boolean {
-    const expectation = /(?:^expect\s+(?:\d+|not)\s+\{.*?\}$)/gms.exec(fileContent);
+    const expectation = /(?:^\s*expect\s+(?:\d+|not|any)\s+\{.*?\}$)/gms.exec(fileContent);
     if (!expectation || expectation.length === 0) {
       return false;
     }
@@ -59,37 +63,15 @@ expect 1 {"correlation_name":"${this._rule.getName()}"}\n`;
       throw new XpException(`Невозможно создать тест. Файла ${filePath} нет на диске`);
     }
     const testFileContent = FileSystemHelper.readContentFileSync(filePath);
-    const unitTest = rule.createNewUnitTest();
+    const number = Number(/^test_([1-9]\d*)\.sc$/.exec(path.basename(filePath))?.[1]);
+    if (!Number.isSafeInteger(number)) throw new XpException('Invalid unit test file name.');
+    const unitTest = new CorrelationUnitTest(number);
+    unitTest.setRule(rule);
 
-    const inputDataStrings: string[] = [];
-
-    // const table_list_default = /(?:^#.*$|\r?\n)*^table_list\s+default$/m.exec(testFileContent);
-    // if (table_list_default && table_list_default.length === 1) {
-    //   inputDataStrings.push(table_list_default[0].trim());
-    // }
-
-    // const table_list = /(?:^#.*$|\r?\n)*^table_list\s+\{.*?\}$/m.exec(testFileContent);
-    // if (table_list && table_list.length === 1) {
-    //   inputDataStrings.push(table_list[0].trim());
-    // }
-
-    let m: RegExpExecArray;
-    const event_pattern = /(?:^#.*?$|\s)*(?:^\{.*?\}$)/gm;
-    while ((m = event_pattern.exec(testFileContent))) {
-      inputDataStrings.push(m[0].trim());
-    }
-
-    const inputDataResultString = inputDataStrings.join(BaseUnitTest.UNIT_TEST_NEWLINE_SYMBOL);
-    unitTest.setTestInputData(inputDataResultString);
-
-    // expected block
-    let expectationData = testFileContent;
-    for (const ids of inputDataStrings) {
-      expectationData = StringHelper.safeReplace(expectationData, ids, '');
-    }
-
-    expectationData = expectationData.trim();
-    unitTest.setTestExpectation(expectationData);
+    const scenario = new TestScenario(testFileContent);
+    unitTest.setTestInputData(scenario.getInput());
+    unitTest.setTestExpectation(scenario.getExpectation());
+    unitTest.scenario = scenario;
 
     unitTest.command = {
       command: UnitTestContentEditorViewProvider.onTestSelectionChangeCommand,
@@ -109,10 +91,9 @@ expect 1 {"correlation_name":"${this._rule.getName()}"}\n`;
 
     try {
       const tests = fs
-        .readdirSync(testsFullPath)
-        .map((f) => path.join(testsFullPath, f))
-        .filter((f) => f.endsWith('.sc'))
-        .filter((f) => fs.existsSync(f))
+        .readdirSync(testsFullPath, { withFileTypes: true })
+        .filter(entry => entry.isFile() && /^test_[1-9]\d*\.sc$/.test(entry.name))
+        .map(entry => path.join(testsFullPath, entry.name))
         .map((f, _) => {
           return CorrelationUnitTest.readFromFile(f, rule);
         })
@@ -133,7 +114,9 @@ expect 1 {"correlation_name":"${this._rule.getName()}"}\n`;
       testsFullPath = path.join(baseDirFullPath, RuleBaseItem.TESTS_DIRNAME);
     }
 
-    for (let testNumber = 1; testNumber < CorrelationUnitTest.MAX_TEST_INDEX; testNumber++) {
+    const used = new Set(rule.getUnitTests().map(test => test.getNumber()));
+    for (let testNumber = 1; ; testNumber++) {
+      if (used.has(testNumber)) continue;
       // Если задан путь к правилу
       if (testsFullPath) {
         const testFullPath = path.join(testsFullPath, `test_${testNumber}.sc`);
@@ -154,6 +137,27 @@ expect 1 {"correlation_name":"${this._rule.getName()}"}\n`;
   }
 
   public async save(): Promise<void> {
+    const prepared = this.prepareSave();
+    await FileSystemHelper.writeContentFileIfChanged(prepared.file, prepared.content);
+    prepared.commit();
+  }
+
+  public copyForRule(rule: RuleBaseItem): CorrelationUnitTest {
+    const test = new CorrelationUnitTest(this.getNumber());
+    test.setRule(rule);
+    test.setTestInputData(this.getTestInputData());
+    test.setTestExpectation(this.getTestExpectation());
+    if (this.scenario) test.scenario = new TestScenario(this.scenario.source);
+    test.setCommand({
+      command: UnitTestContentEditorViewProvider.onTestSelectionChangeCommand,
+      title: 'Open File',
+      arguments: [test]
+    });
+    return test;
+  }
+
+  /** The exact file of a Save, for a caller that publishes several tests as one transaction. */
+  public prepareSave(): { file: string; content: string; commit: () => void } {
     if (!this.getTestsDirPath()) {
       throw new XpException('Не задан путь для сохранения');
     }
@@ -164,19 +168,22 @@ expect 1 {"correlation_name":"${this._rule.getName()}"}\n`;
 
     // Модульные тесты корреляций содержат условия и начальные данные в одном файле
     const minifiedTestInput = this.getTestInputData();
-    this.setTestInputData(minifiedTestInput);
-
     const minifiedTestExpectation = TestHelper.compressTestCode(this.getTestExpectation());
-    this.setTestExpectation(minifiedTestExpectation);
 
-    const fileContent =
-      minifiedTestInput +
-      BaseUnitTest.UNIT_TEST_NEWLINE_SYMBOL +
-      BaseUnitTest.UNIT_TEST_NEWLINE_SYMBOL +
-      minifiedTestExpectation;
+    // A unit test received from the editor can carry a serialized scenario.
+    const scenario = this.scenario && new TestScenario(this.scenario.source);
+    const fileContent = scenario
+      ? scenario.compose(minifiedTestInput, minifiedTestExpectation)
+      : minifiedTestInput +
+        BaseUnitTest.UNIT_TEST_NEWLINE_SYMBOL +
+        BaseUnitTest.UNIT_TEST_NEWLINE_SYMBOL +
+        minifiedTestExpectation;
     const filePath = this.getTestExpectationPath();
-
-    return fs.writeFileSync(filePath, fileContent, FileSystemHelper._fileEncoding);
+    return { file: filePath, content: fileContent, commit: () => {
+      this.setTestInputData(minifiedTestInput);
+      this.setTestExpectation(minifiedTestExpectation);
+      this.scenario = new TestScenario(fileContent);
+    } };
   }
 
   constructor(testNumber: number) {
@@ -191,5 +198,5 @@ expect 1 {"correlation_name":"${this._rule.getName()}"}\n`;
     return '';
   }
 
-  private static MAX_TEST_INDEX = 255;
+  private scenario: TestScenario;
 }

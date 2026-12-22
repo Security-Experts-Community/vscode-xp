@@ -6,13 +6,19 @@ import { TestStatus } from './testStatus';
 import { BaseUnitTest } from './baseUnitTest';
 import { SDKUtilitiesWrappers } from '../../tools/sdkUtilitiesWrappers';
 import { NormalizationUnitTest } from './normalizationUnitTest';
-import { diffJson } from 'diff';
 import { UnitTestOptions, UnitTestRunner } from './unitTestsRunner';
 import { UnitTestOutputParser } from './unitTestOutputParser';
 import { XpException } from '../xpException';
-import { RegExpHelper } from '../../helpers/regExpHelper';
 import { JsHelper } from '../../helpers/jsHelper';
 import { EVENT_PRIORITY_FIELDS } from '../../helpers/testHelper';
+import { ExecutionResult } from '../../helpers/processHelper';
+import { parseSdkTestResult } from './sdkTestResult';
+import { isLosslessJsonObject, losslessJsonTruthy, matchesLosslessEventSubset, parseLosslessJson } from '../../helpers/losslessJson';
+import { hasLosslessJsonNumbers } from '../../helpers/jsonNumberSafety';
+import { publishUnitTestDiagnostics } from './unitTestDiagnostics';
+import { normalizationComparableEvent } from './normalizationEventPolicy';
+import { eventAssertionFields } from './eventAssertionPolicy';
+import { runInSharedOutput } from '../siemj/sharedOutputQueue';
 
 export class NormalizationUnitTestsRunner implements UnitTestRunner {
   constructor(
@@ -20,17 +26,27 @@ export class NormalizationUnitTestsRunner implements UnitTestRunner {
     protected outputParser: UnitTestOutputParser
   ) {}
 
-  protected async getNormalizerOutput(
+  protected async getNormalizerResult(
     unitTest: BaseUnitTest,
     options?: UnitTestOptions
-  ): Promise<string> {
+  ): Promise<ExecutionResult> {
     const SDKTools = new SDKUtilitiesWrappers(this.config);
-    return SDKTools.testNormalization(unitTest as NormalizationUnitTest, {
-      useAppendix: options?.useAppendix
+    return SDKTools.testNormalizationResult(unitTest as NormalizationUnitTest, {
+      useAppendix: options?.useAppendix ?? true,
+      cancellationToken: options?.cancellationToken
     });
   }
 
-  public async run(unitTest: BaseUnitTest, options?: UnitTestOptions): Promise<BaseUnitTest> {
+  // Unit runs write tmp/<root> and read shared graphs: queue them with builds and other SDK runs
+  // (reentrant, so a replay that already holds the queue does not wait).
+  public run(unitTest: BaseUnitTest, options?: UnitTestOptions): Promise<BaseUnitTest> {
+    return runInSharedOutput(this.config, () => this.runCore(unitTest, options));
+  }
+
+  private async runCore(unitTest: BaseUnitTest, options?: UnitTestOptions): Promise<BaseUnitTest> {
+    unitTest.setStatus(TestStatus.Unknown);
+    unitTest.setActualEvent('');
+    unitTest.setOutput('');
     // Нормализатор не переваривает кириллицу в пути
     // 20 May 2024 - 16:36:53.900 | ERROR | normalize | normalizer-cli returned code 1:
     // Terminated due to exception, what(): Can't cast from NIL to DICTIONARY
@@ -43,46 +59,53 @@ export class NormalizationUnitTestsRunner implements UnitTestRunner {
       );
     }
 
-    const utilityOutput = await this.getNormalizerOutput(unitTest, options);
-    if (!utilityOutput) {
-      throw new XpException(
-        'Нормализатор не вернул никакого события. Исправьте правило нормализации и повторите'
-      );
-    }
-
+    const useAppendix = options?.useAppendix ?? this.config.useAppendixInUnitTests?.() ?? true;
+    const cancelled = () => {
+      unitTest.setActualEvent('');
+      unitTest.setOutput('');
+      unitTest.setStatus(TestStatus.Unknown);
+      return unitTest;
+    };
+    if (options?.cancellationToken?.isCancellationRequested) return cancelled();
+    const execution = await this.getNormalizerResult(unitTest, { ...options, useAppendix });
+    if (options?.cancellationToken?.isCancellationRequested) return cancelled();
+    const utilityOutput = execution.output || '';
     unitTest.setOutput(utilityOutput);
     const diagnostics = this.outputParser.parse(utilityOutput);
 
     // Выводим ошибки в нативной для VsCode форме.
     const rule = unitTest.getRule();
-    const ruleFileUri = vscode.Uri.file(rule.getFilePath());
-    this.config.getDiagnosticCollection().set(ruleFileUri, diagnostics);
+    await publishUnitTestDiagnostics(
+      this.config.getDiagnosticCollection(),
+      rule.getFilePath(),
+      diagnostics
+    );
 
-    if (diagnostics && diagnostics.length > 0) {
+    const result = parseSdkTestResult(execution, 'normalization');
+    if (result.kind === 'cancelled' || options?.cancellationToken?.isCancellationRequested)
+      return cancelled();
+    unitTest.setStatus(TestStatus.Failed);
+    if (diagnostics?.some((d) => d.severity === vscode.DiagnosticSeverity.Error)) {
       return unitTest;
     }
-
-    if (utilityOutput.includes('\nFAIL\n') || utilityOutput.includes('Normalization failed at')) {
+    if (result.kind !== 'success') {
       throw new XpException(
-        'Нормализация не вернул никакого события. Некорректен код нормализации или входные данные. [Смотри Output](command:xp.commonCommands.showOutputChannel)'
+        `${result.message}. [Смотри Output](command:xp.commonCommands.showOutputChannel)`
       );
     }
-
-    const normalizedEventResult = RegExpHelper.parseJsonsFromMultilineString(utilityOutput);
-    if (!normalizedEventResult || normalizedEventResult.length != 1) {
-      throw new XpException(
-        'Нормализатор не вернул никакого события. Некорректен код нормализации или входные данные. [Смотри Output](command:xp.commonCommands.showOutputChannel)'
-      );
-    }
-    const actualEvent = normalizedEventResult[0];
+    const actualEvent = result.events[0];
 
     // Проверяем ожидаемое событие
-    let expectationObject = {};
+    let expectationObject: Record<string, unknown> = {};
     try {
-      expectationObject = JSON.parse(unitTest.getTestExpectation());
-      if (!JsHelper.isEmptyObj(expectationObject)) {
-        expectationObject = this.clearIrrelevantFields(expectationObject);
+      const parsed = parseLosslessJson(unitTest.getTestExpectation());
+      if (!isLosslessJsonObject(parsed)) {
+        throw new Error('Expected event must be a JSON object');
       }
+      expectationObject = parsed;
+      if (eventAssertionFields(expectationObject).length) {
+        expectationObject = this.clearIrrelevantFields(expectationObject);
+      } else expectationObject = {};
     } catch (error) {
       throw new XpException(
         'Ожидаемый результат содержит некорректный JSON. Скорректируйте его и повторите',
@@ -90,15 +113,20 @@ export class NormalizationUnitTestsRunner implements UnitTestRunner {
       );
     }
 
-    let clearActualEventObject = {};
+    let clearActualEventObject: Record<string, unknown> = {};
     try {
-      const actualEventObject = JSON.parse(actualEvent);
+      const actualEventObject = parseLosslessJson(actualEvent);
+      if (!isLosslessJsonObject(actualEventObject)) throw new Error('Actual event must be a JSON object');
       // Сохраняем фактическое события для последующего обновления ожидаемого.
-      const sortedActualEventObject = JsHelper.sortEventKeys(actualEventObject, EVENT_PRIORITY_FIELDS);
+      const sortedActualEventObject = JsHelper.sortEventKeys(
+        JSON.parse(actualEvent),
+        EVENT_PRIORITY_FIELDS
+      );
       const actualEventString = JsHelper.formatJsonObject(sortedActualEventObject);
-      unitTest.setActualEvent(actualEventString);
+      // Formatting an unsafe JS number would already change the SDK's value.
+      unitTest.setActualEvent(hasLosslessJsonNumbers(actualEvent) ? actualEventString : actualEvent);
 
-      clearActualEventObject = this.clearIrrelevantFields(actualEventObject);
+      clearActualEventObject = normalizationComparableEvent(actualEventObject, losslessJsonTruthy, expectationObject);
     } catch (error) {
       throw new XpException(
         'Возвращенное нормализатором событие не является корректным JSON. Проверьте и скорректируйте входное событие после чего повторите',
@@ -106,119 +134,39 @@ export class NormalizationUnitTestsRunner implements UnitTestRunner {
       );
     }
 
-    // Подсчитываем количество ожидаемых полей, которые существуют и равны фактическим.
-    let equalFieldCounter = 0;
-    for (const fieldName in expectationObject) {
-      if (
-        clearActualEventObject[fieldName] &&
-        expectationObject[fieldName] === clearActualEventObject[fieldName]
-      ) {
-        ++equalFieldCounter;
-        continue;
+    // A Windows-style hostname may be copied to fqdn by the appendix. Equal values
+    // are not proof: a formula can explicitly assign both fields on this branch.
+    const fqdn = clearActualEventObject['event_src.fqdn'];
+    if (useAppendix && typeof fqdn === 'string' && fqdn &&
+        fqdn === clearActualEventObject['event_src.hostname'] &&
+        !Object.prototype.hasOwnProperty.call(expectationObject, 'event_src.fqdn') &&
+        this.config.getOptionalAppendixFullPath?.()) {
+      if (options?.cancellationToken?.isCancellationRequested) return cancelled();
+      let control: ExecutionResult;
+      try {
+        control = await this.getNormalizerResult(unitTest, { ...options, useAppendix: false });
+      } catch (error) {
+        if (error instanceof vscode.CancellationError || options?.cancellationToken?.isCancellationRequested) return cancelled();
+        throw error;
       }
-      break;
+      const plain = parseSdkTestResult(control, 'normalization');
+      if (plain.kind === 'cancelled' || options?.cancellationToken?.isCancellationRequested) return cancelled();
+      if (plain.kind === 'success') {
+        const original = JSON.parse(plain.events[0]);
+        unitTest.appendixFqdn = original['event_src.fqdn'] == null && original['event_src.hostname'] === fqdn;
+      }
     }
 
-    // Случай, когда тест корректно покрывает часть полей.
-    if (equalFieldCounter === Object.keys(expectationObject).length) {
-      unitTest.setStatus(TestStatus.Success);
-      return unitTest;
-    } else {
-      unitTest.setStatus(TestStatus.Failed);
-    }
-
-    const difference = diffJson(expectationObject, clearActualEventObject);
-
-    // let eventsDiff = "";
-    // for (const part of difference) {
-    // 	const sign = part.added ? '+' :	(part.removed ? '-' : ' ');
-    // 	const lines = part.value.split(/\r?\n/).filter((line)=>{return line != '';});
-    // 	for (const line of lines) {
-    // 		eventsDiff += sign + line + '\n';
-    // 	}
-    // }
-    // unitTest.setOutput(eventsDiff);
-
-    if (difference.length == 1) {
-      unitTest.setStatus(TestStatus.Success);
-    } else {
-      unitTest.setStatus(TestStatus.Failed);
-    }
+    unitTest.setStatus(
+      matchesLosslessEventSubset(expectationObject, clearActualEventObject)
+        ? TestStatus.Success
+        : TestStatus.Failed
+    );
 
     return unitTest;
   }
 
-  private clearIrrelevantFields(eventObject: any): any {
-    if (eventObject['recv_time']) {
-      delete eventObject['recv_time'];
-    }
-
-    if (eventObject['time']) {
-      delete eventObject['time'];
-    }
-
-    // Костыль. Нивелируем appendix.xp
-    // event_src.host = coalesce(event_src.fqdn, event_src.hostname, event_src.ip, recv_ipv4, recv_ipv6, recv_host)
-    if (
-      eventObject['event_src.fqdn'] ||
-      eventObject['event_src.hostname'] ||
-      eventObject['event_src.ip'] ||
-      eventObject['recv_ipv4'] ||
-      eventObject['recv_ipv6'] ||
-      eventObject['recv_host']
-    ) {
-      delete eventObject['event_src.host'];
-    }
-
-    // src.host = coalesce(src.fqdn, src.hostname, src.ip, src.mac)
-    if (
-      eventObject['src.fqdn'] ||
-      eventObject['src.hostname'] ||
-      eventObject['src.ip'] ||
-      eventObject['src.mac']
-    ) {
-      delete eventObject['src.host'];
-    }
-
-    // dst.host = coalesce(dst.fqdn, dst.hostname, dst.ip, dst.mac)
-    if (
-      eventObject['dst.fqdn'] ||
-      eventObject['dst.hostname'] ||
-      eventObject['dst.ip'] ||
-      eventObject['dst.mac']
-    ) {
-      delete eventObject['dst.host'];
-    }
-
-    // external_src.host = coalesce(external_src.fqdn, external_src.hostname, external_src.ip)
-    if (
-      eventObject['external_src.fqdn'] ||
-      eventObject['external_src.hostname'] ||
-      eventObject['external_src.ip']
-    ) {
-      delete eventObject['external_src.host'];
-    }
-
-    // external_dst.host = coalesce(external_dst.fqdn, external_dst.hostname, external_dst.ip)
-    if (
-      eventObject['external_dst.fqdn'] ||
-      eventObject['external_dst.hostname'] ||
-      eventObject['external_dst.ip']
-    ) {
-      delete eventObject['external_dst.host'];
-    }
-
-    // if importance == null then
-    // 		importance = "info"
-    // endif
-    if (!eventObject['importance']) {
-      eventObject['importance'] = 'info';
-    }
-
-    // if(eventObject['event_src.host']) {
-    // 	delete eventObject['event_src.host'];
-    // }
-
-    return eventObject;
+  private clearIrrelevantFields(eventObject: Record<string, unknown>): Record<string, unknown> {
+    return normalizationComparableEvent(eventObject, losslessJsonTruthy, eventObject);
   }
 }

@@ -2,7 +2,6 @@ import { strict as assert } from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import * as vscode from 'vscode';
 import { Configuration } from '../../models/configuration';
 import { RuntimeDirectories } from '../../tools/runtimeDirectories';
 
@@ -29,11 +28,7 @@ suite('Каталоги запусков XP', () => {
       getKBTLSPConfiguration: () => ({
         get: () => setting,
         inspect: () => ({ workspaceValue: setting }),
-        update: (key: string, value: string, target: vscode.ConfigurationTarget) => {
-          assert.equal(key, 'schema_path');
-          assert.equal(target, vscode.ConfigurationTarget.Workspace);
-          setting = value;
-        }
+        update: () => assert.fail('Preparing a managed schema must not write VS Code settings.')
       })
     });
   });
@@ -107,7 +102,8 @@ suite('Каталоги запусков XP', () => {
     write(legacy, '{"old":{}}');
     const schema = await config.ensureLspSchemaPath();
     assert.equal(schema, path.join(paths.lsp, 'schema.json'));
-    assert.equal(setting, schema);
+    assert.equal(setting, legacy);
+    assert.equal(config.getActiveLspSchemaPath(), schema);
     assert.equal(fs.readFileSync(schema, 'utf8'), '{"old":{}}');
     const file = path.join(paths.newRun(), 'schema.json');
     write(file, '{"new":{}}');
@@ -119,6 +115,7 @@ suite('Каталоги запусков XP', () => {
     setting = external;
     write(external, '{"external":{}}');
     assert.equal(await config.ensureLspSchemaPath(), external);
+    assert.equal(config.getActiveLspSchemaPath(), external);
     await config.publishLspSchema(file);
     assert.equal(setting, external);
     assert.equal(fs.readFileSync(external, 'utf8'), '{"external":{}}');

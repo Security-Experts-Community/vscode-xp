@@ -19,11 +19,10 @@ import { CorrelationUnitTestsRunnerViaEvtTests } from '../tests/correlationUnitT
 import { UnitTestOutputParser } from '../tests/unitTestOutputParser';
 import { CorrelationUnitTestOutputParser } from '../tests/correlationUnitTestOutputParser';
 import { XpException } from '../xpException';
-import { UnitTestContentEditorViewProvider } from '../../views/unitTestEditor/unitTestEditorViewProvider';
 import { MetaInfoEventDescription } from '../metaInfo/metaInfoEventDescription';
 import { XPObjectType } from './xpObjectType';
 import { FileSystemException } from '../fileSystemException';
-import { ParserHelper } from '../../helpers/parserHelper';
+import { readDeclaredContentName } from '../../helpers/contentIdentityEdit';
 
 import { GetSIEMJVersion, SIEMJVersion } from '../siemj/siemjManager';
 
@@ -33,6 +32,26 @@ export class CorrelationEvent {
 }
 
 export class Correlation extends RuleBaseItem {
+  private parsedDirectoryName?: string;
+
+  public getDirectoryPath(): string {
+    return this.parsedDirectoryName && this.getParentPath()
+      ? path.join(this.getParentPath(), this.parsedDirectoryName)
+      : super.getDirectoryPath();
+  }
+
+  public getFilePath(): string {
+    return this.getRuleFilePath();
+  }
+
+  public setName(newName: string): void {
+    super.setName(newName);
+    this.parsedDirectoryName = undefined;
+  }
+
+  public getDeclaredName(): string {
+    return readDeclaredContentName(this._ruleCode || '', 'CR') || this.getName();
+  }
   protected getLocalizationPrefix(): string {
     return 'corrname';
   }
@@ -40,7 +59,7 @@ export class Correlation extends RuleBaseItem {
     const testDirPath = this.getTestsPath();
     fs.readdirSync(testDirPath)
       .map((f) => path.join(testDirPath, f))
-      .filter((f) => f.endsWith('.sc'))
+      .filter((f) => /^test_[1-9]\d*\.sc$/.test(path.basename(f)))
       .forEach((f) => fs.unlinkSync(f));
   }
 
@@ -55,17 +74,16 @@ export class Correlation extends RuleBaseItem {
 
     switch (siemjVersion) {
       case SIEMJVersion.First:
-        return new CorrelationUnitTestsRunner(Configuration.get(), outputParser);
+        return new CorrelationUnitTestsRunner(config, outputParser);
       case SIEMJVersion.Second:
-        return new CorrelationUnitTestsRunnerViaEvtTests(Configuration.get(), outputParser);
+        return new CorrelationUnitTestsRunnerViaEvtTests(config, outputParser);
       default:
         vscode.window.showErrorMessage(`Ошибка определения версии SIEMJ: ${siemjVersion}`);
     }
   }
   public reloadUnitTests(): void {
     const unitTests = CorrelationUnitTest.parseFromRuleDirectory(this);
-    this._unitTests = [];
-    this.addUnitTests(unitTests);
+    this.setUnitTests(unitTests, true);
   }
   public createNewUnitTest(): BaseUnitTest {
     return CorrelationUnitTest.create(this);
@@ -109,14 +127,13 @@ export class Correlation extends RuleBaseItem {
     }
 
     const ruleCode = await FileSystemHelper.readContentFile(ruleFilePath);
-    correlation.setRuleCode(ruleCode, false);
+    // Parsing reads; it must never rewrite the rule file (encoding/BOM, external editors).
+    await correlation.setRuleCode(ruleCode, false);
 
-    // Если из кода удалось извлечь имя правила, то именно оно будет использоваться в дереве объектов
-    if (ruleCode) {
-      const ruleName = ParserHelper.parseRuleName(ruleCode);
-      if (ruleName) {
-        correlation.setName(ruleName);
-      }
+    const displayedName = correlation.getDeclaredName();
+    if (displayedName !== correlationName) {
+      correlation.setName(displayedName);
+      correlation.parsedDirectoryName = correlationName;
     }
 
     // Парсим описания на разных языках.
@@ -136,7 +153,7 @@ export class Correlation extends RuleBaseItem {
     correlation.setLocalizationTemplates(localizations);
 
     const modularTests = CorrelationUnitTest.parseFromRuleDirectory(correlation);
-    correlation.addUnitTests(modularTests);
+    correlation.setUnitTests(modularTests, true);
 
     const integrationTests = IntegrationTest.parseFromRuleDirectory(directoryPath);
     correlation.addIntegrationTests(integrationTests);
@@ -158,7 +175,7 @@ export class Correlation extends RuleBaseItem {
     // Дублируем правило без цикличных зависимостей
     const copy: Correlation = JSON.parse(
       JSON.stringify(this, (key, value) => {
-        const filterList = ['_rule', 'command', 'id', 'resourceUri', 'iconPath'];
+        const filterList = ['_rule', '_unitTests', 'command'];
         return filterList.indexOf(key) === -1 ? value : undefined;
       })
     );
@@ -180,22 +197,11 @@ export class Correlation extends RuleBaseItem {
       duplicatedRule.setParentPath(newParentPath);
     }
 
-    // Каждый тест связываем с новым правилом и задаем команду на открытие
-    const unitTests = duplicatedRule.getUnitTests();
-    const fixedUnitTests = unitTests.map((test): BaseUnitTest => {
-      const fixedTest = Object.assign(
-        CorrelationUnitTest.create(duplicatedRule),
-        test
-      ) as CorrelationUnitTest;
-      fixedTest.setRule(duplicatedRule);
-      fixedTest.setCommand({
-        command: UnitTestContentEditorViewProvider.onTestSelectionChangeCommand,
-        title: 'Open File',
-        arguments: [fixedTest]
-      });
-      return fixedTest;
+    const unitTests = this.getUnitTests().map(test => {
+      if (!(test instanceof CorrelationUnitTest)) throw new XpException('Invalid correlation unit test.');
+      return test.copyForRule(duplicatedRule);
     });
-    duplicatedRule.setUnitTests(fixedUnitTests);
+    duplicatedRule.setUnitTests(unitTests, true);
 
     const integrationTests = duplicatedRule.getIntegrationTests();
     const fixedIntegrationTests = integrationTests.map((test): IntegrationTest => {
@@ -211,9 +217,6 @@ export class Correlation extends RuleBaseItem {
       MetaInfo.create(duplicatedRule),
       duplicatedRule.getMetaInfo()
     ) as MetaInfo;
-    // Обновление ObjectId
-    fixedMetainfo.setObjectId(duplicatedRule.generateObjectId());
-
     const fixedCreatedDate = Object.assign(new Date(), fixedMetainfo.getCreatedDate()) as Date;
     fixedMetainfo.setCreatedDate(fixedCreatedDate);
     const fixedUpdatedDate = Object.assign(new Date(), fixedMetainfo.getUpdatedDate()) as Date;
@@ -235,6 +238,8 @@ export class Correlation extends RuleBaseItem {
     duplicatedRule.setLocalizationTemplates(fixedLocalizations);
 
     await duplicatedRule.rename(newName);
+    // ObjectId копии вычисляется по новому имени, а не имени исходного правила.
+    fixedMetainfo.setObjectId(duplicatedRule.generateObjectId());
     return duplicatedRule;
   }
 
@@ -292,7 +297,7 @@ export class Correlation extends RuleBaseItem {
     // Путь либо передан как параметр, либо он уже задан в правиле.
     let corrDirPath = '';
     if (parentFullPath) {
-      corrDirPath = path.join(parentFullPath, this.name);
+      corrDirPath = path.join(parentFullPath, this.parsedDirectoryName ?? this.name);
       this.setParentPath(parentFullPath);
     } else {
       const parentPath = this.getParentPath();
@@ -303,42 +308,33 @@ export class Correlation extends RuleBaseItem {
       corrDirPath = this.getDirectoryPath();
     }
 
-    if (!fs.existsSync(corrDirPath)) {
-      await fs.promises.mkdir(corrDirPath, { recursive: true });
-    }
-
-    const ruleFullPath = this.getRuleFilePath();
-    const ruleCode = await this.getRuleCode();
-    await FileSystemHelper.writeContentFile(ruleFullPath, ruleCode);
-
-    // Параллельно сохраняем все данные правила.
-    const metainfoPromise = this.getMetaInfo().save(corrDirPath);
-    const localizationPromise = this.saveLocalization(corrDirPath);
-    const integrationTestsPromise = this.saveIntegrationTests(corrDirPath);
-    const unitTestsPromise = this.saveUnitTests();
-    await Promise.all([
-      metainfoPromise,
-      localizationPromise,
-      integrationTestsPromise,
-      unitTestsPromise
-    ]);
+    await RuleBaseItem.saveRuleDirectory(this, corrDirPath);
   }
 
   public async rename(newRuleName: string): Promise<void> {
     // Старые значения.
     const oldRuleName = this.getName();
-    const ruleCode = await this.getRuleCode();
+
+    // Переименовываем директорию с правилом
+    const parentDirectoryPath = this.getParentPath();
+    if (parentDirectoryPath && fs.existsSync(parentDirectoryPath)) {
+      // Переименовываем в коде правила.
+      const ruleCode = await this.getRuleCode();
+
+      // Модифицируем код, если он есть
+      if (ruleCode) {
+        const newRuleCode = ContentHelper.replaceAllCorrelationNameWithinCode(
+          newRuleName,
+          ruleCode
+        );
+        await this.setRuleCode(newRuleCode, false);
+      }
+    }
 
     // В метаинформации.
     const metainfo = this.getMetaInfo();
     this.setName(newRuleName);
     metainfo.setName(newRuleName);
-
-    // Переименовываем в коде правила. Код записывается на диск, только если директория с новым именем уже есть.
-    if (ruleCode) {
-      const newRuleCode = ContentHelper.replaceAllCorrelationNameWithinCode(newRuleName, ruleCode);
-      await this.setRuleCode(newRuleCode);
-    }
 
     // Замена в критериях.
     this.getMetaInfo()
@@ -400,10 +396,6 @@ export class Correlation extends RuleBaseItem {
       );
       loc.setLocalizationId(newLocalizationId);
     });
-  }
-
-  protected getTypeIcon(): vscode.ThemeIcon {
-    return new vscode.ThemeIcon('symbol-event', new vscode.ThemeColor('symbolIcon.eventForeground'));
   }
 
   contextValue = 'Correlation';

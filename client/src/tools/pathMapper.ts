@@ -98,12 +98,51 @@ export class PathMapper {
   }
 
   public mapText(text: string): string {
-    let result = text;
-    for (const mapping of this.mappings) {
-      result = result.split(mapping.hostPath).join(mapping.containerPath);
-    }
+    // SIEMJ configuration uses scalar paths and a comma-separated rules_src.
+    // Scan the values only, so comments, unrelated text and JSON stay intact.
+    return text.replace(
+      /^([ \t\uFEFF]*([\w.-]+)[ \t]*[=:])([^\r\n]*)/gm,
+      (_line, assignment: string, key: string, value: string) =>
+        assignment +
+        (key.toLowerCase() === 'rules_src' ? this.mapConfigPathList(value) : this.mapConfigPath(value))
+    );
+  }
 
-    return result;
+  private mapConfigPathList(value: string): string {
+    if (/^[ \t]*[\[{]/.test(value)) {
+      return value;
+    }
+    const delimiters = /(?:^|(?<=,))[ \t]*(?:"[^"]*"|'[^']*')|[ \t]+[;#].*|,/g;
+    const paths: string[] = [];
+    let start = 0;
+    for (const match of value.matchAll(delimiters)) {
+      if (match[0] === ',') {
+        paths.push(this.mapConfigPath(value.slice(start, match.index)));
+        start = match.index + 1;
+      }
+    }
+    paths.push(this.mapConfigPath(value.slice(start)));
+    return paths.join(',');
+  }
+
+  private mapConfigPath(value: string): string {
+    const parts = /^([ \t]*)(?:"([^"]*)"|'([^']*)'|([^"' \t].*?))([ \t]*(?:[ \t]+[;#].*)?)$/.exec(
+      value
+    );
+    if (!parts) {
+      return value;
+    }
+    const [, leading, doubleQuoted, singleQuoted, unquoted, trailing] = parts;
+    const hostPath = doubleQuoted ?? singleQuoted ?? unquoted;
+    if (!path.isAbsolute(hostPath) || (process.platform === 'win32' && /^[\\/](?![\\/])/.test(hostPath))) {
+      return value;
+    }
+    const mapped = this.tryHostToContainer(hostPath);
+    if (mapped === undefined) {
+      return value;
+    }
+    const quote = doubleQuoted !== undefined ? '"' : singleQuoted !== undefined ? "'" : '';
+    return leading + quote + mapped + quote + trailing;
   }
 
   /**
@@ -138,23 +177,30 @@ export class PathMapper {
       direction === 'hostToContainer'
         ? PathMapper.normalizeHostPath(inputPath)
         : PathMapper.normalizeContainerPath(inputPath);
+    const useWindowsDriveKey = direction === 'hostToContainer' && process.platform === 'win32';
+    const inputKey = useWindowsDriveKey ? PathMapper.windowsDriveKey(normalizedInput) : normalizedInput;
 
     const mappings = direction === 'hostToContainer' ? this.mappings : this.containerMappings;
     for (const mapping of mappings) {
       const from = direction === 'hostToContainer' ? mapping.hostPath : mapping.containerPath;
       const to = direction === 'hostToContainer' ? mapping.containerPath : mapping.hostPath;
+      const fromKey = useWindowsDriveKey ? PathMapper.windowsDriveKey(from) : from;
 
-      if (normalizedInput === from) {
+      if (inputKey === fromKey) {
         return to;
       }
 
-      if (normalizedInput.startsWith(from + path.sep) || normalizedInput.startsWith(from + '/')) {
+      if (inputKey.startsWith(fromKey + path.sep) || inputKey.startsWith(fromKey + '/')) {
         const relativePath = normalizedInput.substring(from.length).replace(/^[\\/]/, '');
         return PathMapper.joinContainerAware(to, relativePath);
       }
     }
 
     return undefined;
+  }
+
+  private static windowsDriveKey(inputPath: string): string {
+    return inputPath.replace(/^[A-Z](?=:)/, (drive) => drive.toLowerCase());
   }
 
   private static joinContainerAware(basePath: string, relativePath: string): string {
@@ -173,7 +219,7 @@ export class PathMapper {
     const resolved = path.resolve(inputPath);
 
     // path.resolve не разворачивает симлинки. На macOS системная tmp (/var/folders/…)
-    // — симлинк на /private/var/folders/…, поэтому одна и та же директория может прийти
+    // - симлинк на /private/var/folders/…, поэтому одна и та же директория может прийти
     // в двух формах и промахнуться мимо маппинга. Приводим к каноничному виду по
     // существующему префиксу пути (сам файл может ещё не существовать).
     try {

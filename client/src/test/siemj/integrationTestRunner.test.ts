@@ -9,6 +9,7 @@ import { Correlation } from '../../models/content/correlation';
 import { Enrichment } from '../../models/content/enrichment';
 import { RuleBaseItem } from '../../models/content/ruleBaseItem';
 import { SIEMPathHelper } from '../../models/locator/SIEMPathLocator';
+import { BuildArtifactsCache } from '../../models/siemj/buildArtifactsCache';
 import { SiemjManager } from '../../models/siemj/siemjManager';
 import { IntegrationTest } from '../../models/tests/integrationTest';
 import {
@@ -17,6 +18,7 @@ import {
   IntegrationTestRunnerOptions
 } from '../../models/tests/integrationTestRunner';
 import { RunIntegrationTestDialog } from '../../views/runIntegrationDialog';
+import { publishSchema } from '../../tools/lspSchema';
 
 suite('Конфигурация интеграционных тестов', () => {
   let directory: string;
@@ -34,6 +36,7 @@ suite('Конфигурация интеграционных тестов', () =
   let execute: () => void;
   let capturedPipeline: { graphs: Record<string, string>; schema: string; root: string };
   let exitCode: number;
+  let integrationResultDirectory: string;
 
   setup(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'xp-graphs-'));
@@ -42,6 +45,12 @@ suite('Конфигурация интеграционных тестов', () =
     fs.mkdirSync(root);
     fs.mkdirSync(output, { recursive: true });
     fs.writeFileSync(path.join(root, 'table.tl'), 'name: test');
+    const tools = path.join(directory, 'fake-sdk');
+    fs.mkdirSync(tools);
+    fs.writeFileSync(path.join(tools, 'siemj'), 'synthetic compiler identity');
+    fs.writeFileSync(path.join(directory, 'taxonomy.json'), '{}');
+    fs.writeFileSync(path.join(directory, 'appendix.xp'), '# synthetic appendix\n');
+    fs.writeFileSync(path.join(directory, 'contract.yaml'), '{}\n');
     version = '2';
     cacheEnabled = true;
     exitCode = 0;
@@ -59,8 +68,11 @@ suite('Конфигурация интеграционных тестов', () =
       shouldUseDockerToolRunner: () => false,
       getSiemkbTestsPath: () => assert.equal(version, '1'),
       getEvtTestsFullPath: () => assert.equal(version, '2'),
-      getSiemSdkDirectoryPath: () => directory,
-      getBuildToolsDirectoryFullPath: () => directory,
+      getSiemSdkDirectoryPath: () => tools,
+      getBuildToolsDirectoryFullPath: () => tools,
+      getSiemjPath: () => path.join(tools, 'siemj'),
+      getContentRevision: () => 0,
+      getKBTLSPConfiguration: () => ({ get: () => undefined }),
       getTaxonomyFullPath: () => path.join(directory, 'taxonomy.json'),
       getAppendixFullPath: () => path.join(directory, 'appendix.xp'),
       getTablesContract: () => path.join(directory, 'contract.yaml'),
@@ -81,14 +93,19 @@ suite('Конфигурация интеграционных тестов', () =
             capturedPipeline = JSON.parse(fs.readFileSync(pipelineFile, 'utf8'));
           }
           execute();
-          const message =
-            version === '2'
-              ? '1 tests found\nAll tests passed successfully'
-              : 'Collected 1 tests.\nAll tests OK';
+          const message = version === '2'
+            ? syntheticPipelineOutput()
+            : 'Collected 1 tests.\nAll tests OK';
           return { output: exitCode ? 'build failed' : message, exitCode };
         }
       })
     });
+    const getResultDirectoryPath = config.getResultDirectoryPath.bind(config);
+    config.getResultDirectoryPath = (kind: Parameters<Configuration['getResultDirectoryPath']>[0]) => {
+      const directory = getResultDirectoryPath(kind);
+      if (kind === 'integration') integrationResultDirectory = directory;
+      return directory;
+    };
     cancellation = new vscode.CancellationTokenSource();
     dialog = new RunIntegrationTestDialog(config, { cancellationToken: cancellation.token });
     const pkg = path.join(root, 'example');
@@ -100,6 +117,10 @@ suite('Конфигурация интеграционных тестов', () =
       item.setRawEvents('{}');
       item.setTestCode('expect 1 {}');
       rule.addIntegrationTests([item]);
+      fs.mkdirSync(rule.getTestsPath(), { recursive: true });
+      fs.writeFileSync(rule.getFilePath(), '# synthetic owner\n');
+      fs.writeFileSync(item.getRawEventsFilePath(), item.getRawEvents());
+      fs.writeFileSync(item.getTestCodeFilePath(), item.getTestCode());
     }
   });
 
@@ -107,6 +128,20 @@ suite('Конфигурация интеграционных тестов', () =
     cancellation.dispose();
     fs.rmSync(directory, { recursive: true, force: true });
   });
+
+  function syntheticPipelineOutput(): string {
+    const section = siemj.split('[evt-tests-local]')[1];
+    if (!section) return '';
+    const reports = path.join(/^temp=(.+)$/m.exec(section)[1], 'reports', 'tests');
+    fs.mkdirSync(reports, { recursive: true });
+    const detail = path.join(reports, 'test_conds_1_result.txt');
+    const events = path.join(reports, 'test_conds_1_events.txt');
+    fs.writeFileSync(detail, 'Test SUCCESS\n');
+    fs.writeFileSync(events, '{}\n');
+    return ['1 tests found', '[12:00:00] <1/1> Test start: tests/test_conds_1.tc',
+      'Test SUCCESS', 'Detailed report: ' + detail, 'Actual events: ' + events,
+      '[12:00:01] <1/1> Test end', 'All tests passed successfully'].join('\n');
+  }
 
   function runner() {
     return new IntegrationTestRunner(config, new SiemjManager(config).getConfigBuilder(root));
@@ -159,7 +194,8 @@ suite('Конфигурация интеграционных тестов', () =
     assert.equal(fs.readFileSync(graph, 'utf8'), 'cached');
     assert.equal(pipeline().schema, path.join(output, 'schema.json'));
     const temp = /^temp=(.+)$/m.exec(siemj.split('[evt-tests-local]')[1])[1];
-    assert.equal(path.dirname(temp), output);
+    assert.equal(temp, path.join(integrationResultDirectory, 'reports'));
+    assert.notEqual(path.dirname(temp), output);
   });
 
   test('Корреляция использует граф и при пересборке, и при попадании в кеш', async () => {
@@ -205,10 +241,12 @@ suite('Конфигурация интеграционных тестов', () =
     assert.ok(siemj.includes('rules_src=' + enrichment.getPackagePath(config) + '\n'));
     await batch.run(aggregation);
     assert.ok(!('correlation' in pipeline().graphs));
-    await batch.run(correlation);
-    assert.equal(pipeline().graphs.correlation, path.join(output, 'corrules_graph.json'));
-    await batch.run(enrichment);
-    assert.equal(pipeline().graphs.correlation, path.join(output, 'corrules_graph.json'));
+    const prepared = batch.preparedArtifactsDirectory;
+    for (const owner of [correlation, enrichment]) {
+      await batch.run(owner);
+      assert.equal(pipeline().graphs.correlation, path.join(prepared, 'corrules_graph.json'));
+      assert.notEqual(prepared, output);
+    }
   });
 
   test('Порядок правил не меняет набор пакетов и внешних зависимостей', async () => {
@@ -369,6 +407,75 @@ suite('Конфигурация интеграционных тестов', () =
     await batch.compileArtifacts(options);
     assert.equal(fs.readFileSync(schema, 'utf8'), '{"Test":{}}');
     await batch.dispose();
+  });
+
+  test('Тёплый запуск проверяет исходники один раз, а запись схемы и кеша проверяется с обеих сторон', async () => {
+    const verifications = BuildArtifactsCache.sourceFingerprint;
+    let checks = 0;
+    BuildArtifactsCache.sourceFingerprint = (...args) => {
+      checks++;
+      return verifications.call(BuildArtifactsCache, ...args);
+    };
+    try {
+      execute = buildFiles;
+      await runOnce(correlation);
+      assert.equal(checks, 2);
+
+      const schema = config.getLspSchemaPath();
+      const stamp = fs.statSync(schema).mtimeMs;
+      checks = 0;
+      await runOnce(correlation);
+      assert.deepEqual(scenario(), ['evt-tests-local']);
+      assert.equal(checks, 1);
+      assert.equal(fs.statSync(schema).mtimeMs, stamp);
+
+      fs.unlinkSync(schema);
+      checks = 0;
+      await runOnce(correlation);
+      assert.deepEqual(scenario(), ['evt-tests-local']);
+      assert.equal(checks, 2);
+      assert.equal(fs.readFileSync(schema, 'utf8'), '{"Test":{}}');
+    } finally {
+      BuildArtifactsCache.sourceFingerprint = verifications;
+    }
+  });
+
+  test('Правка тех же байтовых размеров и времён во время SDK отклоняет результат и запись схемы из кеша', async () => {
+    const formula = path.join(root, 'input.xp');
+    fs.writeFileSync(formula, 'old');
+    const original = fs.statSync(formula);
+    const internals = BuildArtifactsCache as unknown as { statSignature(stat: fs.Stats): string };
+    const originalSignature = internals.statSignature;
+    internals.statSignature = stat => originalSignature.call(BuildArtifactsCache,
+      stat.ino === original.ino && stat.dev === original.dev && stat.size === original.size ? original : stat);
+    try {
+      execute = buildFiles;
+      await runOnce(correlation);
+      const schema = config.getLspSchemaPath();
+      for (const restore of [false, true]) {
+        if (restore) fs.unlinkSync(schema);
+        execute = () => {
+          fs.writeFileSync(formula, 'new');
+          fs.utimesSync(formula, original.atime, original.mtime);
+        };
+        await assert.rejects(runOnce(correlation), /Content or SDK changed during integration tests/);
+        assert.deepEqual(scenario(), ['evt-tests-local']);
+        assert.equal(fs.existsSync(schema), !restore);
+        fs.writeFileSync(formula, 'old');
+      }
+    } finally {
+      internals.statSignature = originalSignature;
+    }
+  });
+
+  test('Если другое окно восстановило схему во время проверки, кеш её не заменяет', async () => {
+    const cached = path.join(directory, 'restored.schema.json');
+    const target = path.join(directory, 'lsp.schema.json');
+    fs.writeFileSync(cached, '{"cached":{}}');
+    assert.equal(await publishSchema(cached, target, true, async () => {
+      await fs.promises.writeFile(target, '{"newer":{}}');
+    }), true);
+    assert.equal(fs.readFileSync(target, 'utf8'), '{"newer":{}}');
   });
 
   test('Модульные тесты получают независимые копии одной схемы с дефолтами', async () => {

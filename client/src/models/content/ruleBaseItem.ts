@@ -1,3 +1,4 @@
+import { ContentFileAdmission } from '../../helpers/contentFileAdmission';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as vscode from 'vscode';
@@ -15,6 +16,8 @@ import { XpException } from '../xpException';
 import { BaseUnitTest } from '../tests/baseUnitTest';
 import { UnitTestRunner } from '../tests/unitTestsRunner';
 import { UnitTestOutputParser } from '../tests/unitTestOutputParser';
+import { ContentFileSetWrite, publishContentFileSet } from '../../helpers/contentFileSetTransaction';
+import { withContentWriteLock } from '../../helpers/resourceWriteCoordinator';
 
 export enum ContentItemStatus {
   Default = 1,
@@ -29,14 +32,7 @@ export enum ContentItemStatus {
 export abstract class RuleBaseItem extends ContentTreeBaseItem {
   constructor(name: string, parentDirectoryPath?: string) {
     super(name, parentDirectoryPath);
-    this.iconPath = this.getTypeIcon();
-  }
-
-  /**
-   * Иконка типа объекта, которая показывается в дереве, пока для правила не запускались тесты.
-   */
-  protected getTypeIcon(): vscode.ThemeIcon {
-    return new vscode.ThemeIcon('file');
+    this.iconPath = new vscode.ThemeIcon('file');
   }
 
   public abstract convertUnitTestFromObject(object: any): BaseUnitTest;
@@ -49,7 +45,7 @@ export abstract class RuleBaseItem extends ContentTreeBaseItem {
 
   public addNewUnitTest(): BaseUnitTest {
     const newUnitTest = this.createNewUnitTest();
-    this.addUnitTests([newUnitTest]);
+    this._unitTests.push(newUnitTest);
     return newUnitTest;
   }
 
@@ -78,51 +74,69 @@ export abstract class RuleBaseItem extends ContentTreeBaseItem {
       throw new ArgumentException(`Не задан путь к директории правила '${this.getName()}'.`);
     }
 
-    const pathEntities = this.getDirectoryPath().split(path.sep);
-    const roots = config.getContentRoots().map((folder) => {
-      return path.basename(folder);
-    });
-    for (const root of roots) {
-      const packagesDirectoryIndex = pathEntities.findIndex(
-        (pe) => pe.toLocaleLowerCase() === root
-      );
-      if (packagesDirectoryIndex === -1) {
-        continue;
-      }
-
-      // Удаляем лишние элементы пути и собираем результирующий путь.
-      const packageNameIndex = packagesDirectoryIndex + 2;
-      pathEntities.splice(packageNameIndex);
-      const packageDirectoryPath = pathEntities.join(path.sep);
-      return packageDirectoryPath;
-    }
-
-    throw new XpException(
-      `Путь к правилу ${this.getName()} не содержит ни одну из корневых директорий: [${roots.join(', ')}]. Приведите структуру в соответствие ([пример](https://github.com/Security-Experts-Community/open-xp-rules)) и повторите`
-    );
+    const root = this.getContentRootPath(config);
+    const relative = path.relative(root, this.getDirectoryPath());
+    return path.join(root, relative.split(path.sep)[0]);
   }
 
   public getTestsPath(): string {
     return path.join(this.getDirectoryPath(), RuleBaseItem.TESTS_DIRNAME);
   }
 
-  public async saveUnitTests(): Promise<void> {
-    // Создаем или очищаем директорию с тестами.
+  public async saveUnitTests(tests: readonly BaseUnitTest[] = this._unitTests, admission?: ContentFileAdmission): Promise<void> {
     const testDirPath = this.getTestsPath();
-    if (!fs.existsSync(testDirPath)) {
-      await fs.promises.mkdir(testDirPath, { recursive: true });
-    } else {
-      // Удаляем файлы, которые относятся к модульным тестам
-      this.clearUnitTests();
+    FileSystemHelper.assertNoDirtyDocuments(testDirPath, true);
+    const normalization = path.extname(this.getRuleFilePath()) === '.xp';
+    const unitFilePattern = normalization ? /^(?:norm_[1-9]\d*\.js|raw_[1-9]\d*\.txt)$/ : /^test_[1-9]\d*\.sc$/;
+    const numbers = tests.map(test => test.getNumber());
+    if (numbers.some(number => !Number.isSafeInteger(number) || number < 1) || new Set(numbers).size !== numbers.length)
+      throw new XpException('Unit test case IDs must be unique positive integers.');
+    const previousNumbers = new Set(this._unitTests.map(test => test.getNumber()));
+    const oldFiles = (fs.existsSync(testDirPath) ? await fs.promises.readdir(testDirPath, { withFileTypes: true }) : [])
+      .filter((entry) => entry.isFile() && unitFilePattern.test(entry.name))
+      // A skipped/incomplete test and arbitrary scratch files are not owned by this editor.
+      .filter(entry => previousNumbers.has(Number(/_(\d+)\./.exec(entry.name)?.[1])))
+      .map((entry) => entry.name);
+    const newTarget = (test: BaseUnitTest) => previousNumbers.has(test.getNumber()) ? {} : { expectedBytes: undefined };
+    const retainedFiles = new Set<string>();
+    for (const unitTest of tests) {
+      unitTest.setRule(this);
+      for (const filePath of [unitTest.getTestInputDataPath(), unitTest.getTestExpectationPath()])
+        if (filePath) retainedFiles.add(path.basename(filePath));
     }
-
-    // Сохраняем тесты и перезаписываем.
-    await Promise.all(
-      this._unitTests.map((unitTest, index) => {
-        unitTest.setNumber(index + 1);
-        return unitTest.save();
-      })
-    );
+    if (normalization) {
+      // Each raw/expect pair is a single logical Save. Preflight all targets before
+      // changing a pair or removing a deleted case, preserving sparse on-disk IDs.
+      const writes: ContentFileSetWrite[] = tests.flatMap(test => [
+        { file: test.getTestInputDataPath(), content: test.getTestInputData(), ...newTarget(test) },
+        { file: test.getTestExpectationPath(), content: test.getTestExpectation(), ...newTarget(test) }
+      ]);
+      await publishContentFileSet({ root: this.getDirectoryPath(), admission, writes,
+        deletes: oldFiles.filter(name => !retainedFiles.has(name)).map(name => path.join(testDirPath, name)) });
+      return;
+    }
+    if (!fs.existsSync(testDirPath)) await fs.promises.mkdir(testDirPath, { recursive: true });
+    type Prepared = { file: string; content: string; commit: () => void };
+    const preparable = (test: BaseUnitTest): test is BaseUnitTest & { prepareSave(): Prepared } =>
+      typeof (test as { prepareSave?: unknown }).prepareSave === 'function';
+    if (tests.every(preparable)) {
+      // One transaction like NF: a failed write or a concurrent edit must not leave some test_N.sc
+      // replaced and deleted cases already unlinked.
+      const prepared = tests.map(test => test.prepareSave());
+      await publishContentFileSet({ root: this.getDirectoryPath(), admission, writes: prepared.map(({ file, content }, index) => ({ file, content, ...newTarget(tests[index]) })),
+        deletes: oldFiles.filter(name => !retainedFiles.has(name)).map(name => path.join(testDirPath, name)) });
+      for (const item of prepared) item.commit();
+      return;
+    }
+    if (admission) throw new XpException('This test type cannot be saved atomically.');
+    // Do not delete the previous tests before all replacement writes succeed.
+    for (const unitTest of tests) {
+      await unitTest.save();
+    }
+    FileSystemHelper.assertNoDirtyDocuments(testDirPath, true);
+    for (const fileName of oldFiles) {
+      if (!retainedFiles.has(fileName)) await fs.promises.unlink(path.join(testDirPath, fileName));
+    }
   }
 
   /**
@@ -143,11 +157,11 @@ export abstract class RuleBaseItem extends ContentTreeBaseItem {
     });
   }
 
-  public setUnitTests(tests: BaseUnitTest[]): void {
+  public setUnitTests(tests: BaseUnitTest[], preserveNumbers = false): void {
     this._unitTests = [];
     tests.forEach((unitTest, index) => {
       const newNumber = index + 1;
-      unitTest.setNumber(newNumber);
+      if (!preserveNumbers) unitTest.setNumber(newNumber);
       unitTest.setRule(this);
       this._unitTests.push(unitTest);
     });
@@ -172,21 +186,39 @@ export abstract class RuleBaseItem extends ContentTreeBaseItem {
 
   public addIntegrationTests(tests: IntegrationTest[]): void {
     const ruleDirectoryPath = this.getDirectoryPath();
-    tests.forEach((it, index) => {
-      it.setNumber(index + 1);
-      it.setRuleDirectoryPath(ruleDirectoryPath);
-
-      this.integrationTests.push(it);
-    });
+    const ids = new Set(this.integrationTests.map(test => test.getNumber()));
+    for (const test of tests) {
+      const number = test.getNumber();
+      if (!Number.isSafeInteger(number) || number < 1 || ids.has(number))
+        throw new XpException('Integration test case IDs must be unique positive integers.');
+      ids.add(number);
+    }
+    for (const test of tests) test.setRuleDirectoryPath(ruleDirectoryPath);
+    this.integrationTests = this.integrationTests.concat(tests).sort((a, b) => a.getNumber() - b.getNumber());
   }
 
   public setIntegrationTests(tests: IntegrationTest[]): void {
+    const previous = this.integrationTests;
     this.integrationTests = [];
-    this.addIntegrationTests(tests);
+    try { this.addIntegrationTests(tests); }
+    catch (error) { this.integrationTests = previous; throw error; }
+  }
+
+  public occupiedIntegrationNumbers(): number[] {
+    const ids = new Set(this.integrationTests.map(test => test.getNumber()));
+    if (this.getDirectoryPath() && fs.existsSync(this.getTestsPath())) {
+      for (const file of fs.readdirSync(this.getTestsPath())) {
+        const match = /^(?:test_conds_([1-9]\d*)\.tc|raw_events_([1-9]\d*)\.json)$/.exec(file);
+        if (match) ids.add(Number(match[1] ?? match[2]));
+      }
+    }
+    return [...ids].filter(Number.isSafeInteger);
   }
 
   public createIntegrationTest(): IntegrationTest {
-    const newItTestNumber = this.integrationTests.length + 1;
+    const occupied = new Set(this.occupiedIntegrationNumbers());
+    let newItTestNumber = 1;
+    while (occupied.has(newItTestNumber)) newItTestNumber++;
     if (this.getDirectoryPath()) {
       return IntegrationTest.create(newItTestNumber, this.getDirectoryPath());
     }
@@ -207,67 +239,48 @@ export abstract class RuleBaseItem extends ContentTreeBaseItem {
       this.getDirectoryPath()
     );
 
-    for (
-      let reloadedTestIndex = 0;
-      reloadedTestIndex < reloadedIntegrationTests.length;
-      reloadedTestIndex++
-    ) {
-      if (this.integrationTests?.[reloadedTestIndex]) {
-        IntegrationTest.updateTestStatus(
-          this.integrationTests[reloadedTestIndex],
-          reloadedIntegrationTests[reloadedTestIndex]
-        );
-      }
+    const previous = new Map(this.integrationTests.map(test => [test.getNumber(), test]));
+    for (const reloaded of reloadedIntegrationTests) {
+      const existing = previous.get(reloaded.getNumber());
+      if (existing) IntegrationTest.updateTestStatus(existing, reloaded);
     }
-    this.setIntegrationTests(reloadedIntegrationTests);
+    // Disk filenames, not array positions, own saved case identities (including sparse numbers).
+    this.integrationTests = reloadedIntegrationTests;
   }
 
-  public async saveIntegrationTests(ruleDirPath?: string): Promise<void> {
-    let testDirectoryPath: string;
-    if (!ruleDirPath) {
-      testDirectoryPath = path.join(this.getDirectoryPath(), RuleBaseItem.TESTS_DIRNAME);
-    } else {
-      testDirectoryPath = path.join(ruleDirPath, RuleBaseItem.TESTS_DIRNAME);
+  public async saveIntegrationTests(ruleDirPath?: string, tests: readonly IntegrationTest[] = this.integrationTests, form?: ContentFileAdmission): Promise<void> {
+    const root = ruleDirPath || this.getDirectoryPath();
+    const testDirectoryPath = path.join(root, RuleBaseItem.TESTS_DIRNAME);
+    const writes: ContentFileSetWrite[] = [];
+    const editing = tests !== this.integrationTests;
+    const previous = new Set(this.integrationTests.map(test => test.getNumber()));
+    const seen = new Set<number>();
+    for (const test of tests) {
+      if (!Number.isSafeInteger(test.getNumber()) || test.getNumber() < 1 || seen.has(test.getNumber()))
+        throw new XpException('Для интеграционного теста не задан корректный порядковый номер');
+      if (test.getRawEvents() === undefined) throw new XpException('Сырые события не заданы');
+      seen.add(test.getNumber());
+      test.setRuleDirectoryPath(root);
+      // A new draft may not claim an orphan or a case created by another writer.
+      const admission = editing && !previous.has(test.getNumber()) ? { expectedBytes: undefined } : {};
+      if (test.getTestCode() !== undefined) writes.push({ file: test.getTestCodeFilePath(), content: test.getTestCode(), ...admission });
+      writes.push({ file: test.getRawEventsFilePath(), content: test.getRawEvents(), ...admission });
     }
-
-    // Удаляем только те файлы тестов, для которых больше нет соответствующего теста.
-    if (fs.existsSync(testDirectoryPath)) {
-      let oldTestFilePaths = FileSystemHelper.readFilesNameFilter(
-        testDirectoryPath,
-        /test_conds_\d+.tc/g
-      ).map((fileName) => path.join(testDirectoryPath, fileName));
-
-      const rawEventFilePaths = FileSystemHelper.readFilesNameFilter(
-        testDirectoryPath,
-        /raw_events_\d+.json/g
-      ).map((fileName) => path.join(testDirectoryPath, fileName));
-
-      oldTestFilePaths = oldTestFilePaths.concat(rawEventFilePaths);
-
-      const actualFilePaths = new Set<string>();
-      for (const it of this.integrationTests) {
-        if (ruleDirPath) {
-          it.setRuleDirectoryPath(ruleDirPath);
-        }
-
-        actualFilePaths.add(it.getTestCodeFilePath());
-        actualFilePaths.add(it.getRawEventsFilePath());
-      }
-
-      for (const it of oldTestFilePaths) {
-        if (!actualFilePaths.has(it)) {
-          await fs.promises.unlink(it);
-        }
-      }
+    const actual = new Set(writes.map(write => path.resolve(write.file)));
+    const files = new Set(fs.existsSync(testDirectoryPath)
+      ? (await fs.promises.readdir(testDirectoryPath, { withFileTypes: true }))
+        .filter(entry => entry.isFile()).map(entry => entry.name) : []);
+    const obsolete: string[] = [];
+    for (const file of files) {
+      const match = /^test_conds_([1-9]\d*)\.tc$/.exec(file);
+      if (!match || !Number.isSafeInteger(Number(match[1])) || (editing && !previous.has(Number(match[1])))) continue;
+      const raw = 'raw_events_' + match[1] + '.json';
+      if (!files.has(raw)) continue;
+      const pair = [file, raw].map(name => path.join(testDirectoryPath, name));
+      if (pair.every(file => !actual.has(path.resolve(file)))) obsolete.push(...pair);
     }
-
-    for (const it of this.integrationTests) {
-      if (ruleDirPath) {
-        it.setRuleDirectoryPath(ruleDirPath);
-      }
-
-      await it.save();
-    }
+    // Prepare and preflight every TC/raw replacement before deleting any obsolete case.
+    await publishContentFileSet({ root, admission: form, writes, deletes: obsolete });
   }
 
   public getLocaleDescription(): string {
@@ -331,25 +344,23 @@ export abstract class RuleBaseItem extends ContentTreeBaseItem {
     return this._enDescription;
   }
 
-  public async saveMetaInfoAndLocalizations(): Promise<void> {
+  public async saveMetaInfoAndLocalizations(admission?: ContentFileAdmission): Promise<void> {
     const fullPath = this.getDirectoryPath();
-    // Обновление метаинформации.
-    await this.getMetaInfo().save(fullPath);
-
-    // Обновление локализаций.
-    await this.saveLocalization(fullPath);
+    const metadata = await this.getMetaInfo().serializeForSave(fullPath);
+    const localizations = await this.buildLocalizationWrites(fullPath);
+    await publishContentFileSet({ root: fullPath, admission, writes: [metadata, ...localizations] });
+    metadata.markSaved();
   }
 
   protected async saveLocalization(fullPath: string): Promise<void> {
+    await publishContentFileSet({ root: fullPath, writes: await this.buildLocalizationWrites(fullPath) });
+  }
+
+  private async buildLocalizationWrites(fullPath: string): Promise<ContentFileSetWrite[]> {
     // TODO: check that empty descriptions are allowed
     // if (!this.getRuDescription() && !this.getEnDescription()) {
     //   return;
     // }
-
-    const localizationDirPath = path.join(fullPath, Localization.LOCALIZATIONS_DIRNAME);
-    if (!fs.existsSync(localizationDirPath)) {
-      await fs.promises.mkdir(localizationDirPath, { recursive: true });
-    }
 
     // Русские локализации
     const ruLocFullPath = this.getLocalizationPath(LocalizationLanguage.Ru, fullPath);
@@ -372,7 +383,7 @@ export abstract class RuleBaseItem extends ContentTreeBaseItem {
       };
     });
 
-    const writeRuLocalization = this.writeLocalizationToDisk(
+    const writeRuLocalization = () => this.buildLocalizationFile(
       ruLocFullPath,
       ruEventDescriptions,
       this.getRuDescription(),
@@ -398,23 +409,27 @@ export abstract class RuleBaseItem extends ContentTreeBaseItem {
       };
     });
 
-    const writeEnLocalization = this.writeLocalizationToDisk(
+    const writeEnLocalization = () => this.buildLocalizationFile(
       enLocFullPath,
       enEventDescriptions,
       this.getEnDescription(),
       this.getEnWhitelistingDescriptions()
     );
 
-    await Promise.all([writeRuLocalization, writeEnLocalization]);
+    const results = await Promise.allSettled([writeRuLocalization(), writeEnLocalization()]);
+    const failure = results.find(result => result.status === 'rejected') as PromiseRejectedResult | undefined;
+    if (failure) throw failure.reason;
+    return results.map(result => (result as PromiseFulfilledResult<ContentFileSetWrite>).value);
   }
 
-  private async writeLocalizationToDisk(
+  private async buildLocalizationFile(
     localizationFullPath: string,
-    eventDescriptions: any[],
-    description: string,
-    whitelistingDescriptions: any
-  ): Promise<void> {
-    const localizationYamlObject = { Description: description };
+    eventDescriptions: readonly { LocalizationId: string; EventDescription?: string | null }[],
+    description: string | null | undefined,
+    whitelistingDescriptions: unknown
+  ): Promise<ContentFileSetWrite> {
+    const localizationYamlObject: Record<string, unknown> = {};
+    if (description !== undefined) localizationYamlObject.Description = description;
 
     if (eventDescriptions.length != 0) {
       localizationYamlObject['EventDescriptions'] = eventDescriptions;
@@ -424,23 +439,17 @@ export abstract class RuleBaseItem extends ContentTreeBaseItem {
       localizationYamlObject['WhitelistingDescriptions'] = whitelistingDescriptions;
     }
 
-    const currentYamlContent = fs.existsSync(localizationFullPath)
-      ? await FileSystemHelper.readContentFile(localizationFullPath)
+    const expectedBytes = fs.existsSync(localizationFullPath)
+      ? await fs.promises.readFile(localizationFullPath)
       : undefined;
+    const currentYamlContent = expectedBytes?.toString('utf8');
     const localizationYamlContent = await YamlHelper.localizationsStringify(
       localizationYamlObject,
-      currentYamlContent
+      currentYamlContent,
+      true
     );
 
-    // Если локализация не менялась, не перезаписываем файл, чтобы не изменить его форматирование.
-    if (
-      currentYamlContent &&
-      YamlHelper.isSameContent(currentYamlContent, localizationYamlContent)
-    ) {
-      return;
-    }
-
-    await FileSystemHelper.writeContentFileIfChanged(localizationFullPath, localizationYamlContent);
+    return { file: localizationFullPath, content: localizationYamlContent, expectedBytes };
   }
 
   protected getLocalizationPath(
@@ -530,13 +539,16 @@ export abstract class RuleBaseItem extends ContentTreeBaseItem {
       name = 'name';
     }
 
-    const localizations = this.getLocalizations();
+    return this.getAvailableLocalizationId(`${this.getLocalizationPrefix()}_${name}`,
+      this.getLocalizations().length > 0);
+  }
 
-    if (localizations.length == 0) {
-      return `${this.getLocalizationPrefix()}_${name}`;
-    } else {
-      return `${this.getLocalizationPrefix()}_${name}_${localizations.length + 1}`;
-    }
+  protected getAvailableLocalizationId(base: string, numbered = false): string {
+    const existing = new Set(this.getLocalizations().map((loc) => loc.getLocalizationId()));
+    if (!existing.has(base) && !numbered) return base;
+    let suffix = existing.has(base) ? 2 : 1;
+    while (existing.has(`${base}_${suffix}`)) suffix++;
+    return `${base}_${suffix}`;
   }
 
   /**
@@ -593,6 +605,25 @@ export abstract class RuleBaseItem extends ContentTreeBaseItem {
     throw new XpException('Сохранение данного типа контента не реализовано');
   }
 
+  protected static async saveRuleDirectory(rule: RuleBaseItem, directory: string): Promise<void> {
+    await withContentWriteLock(directory, async () => {
+      if (!fs.existsSync(directory)) await fs.promises.mkdir(directory, { recursive: true });
+
+      const ruleFile = rule.getRuleFilePath();
+      const ruleCode = await rule.getRuleCode();
+      await FileSystemHelper.writeContentFile(ruleFile, ruleCode);
+
+      // Wait for every sibling before releasing the shared owner lease, including failure.
+      const results = await Promise.allSettled([
+        rule.saveMetaInfoAndLocalizations(),
+        rule.saveIntegrationTests(directory),
+        rule.saveUnitTests()
+      ]);
+      const failure = results.find(result => result.status === 'rejected');
+      if (failure?.status === 'rejected') throw failure.reason;
+    });
+  }
+
   /**
    * Создает копию правила с новым именем и ObjectId.
    * @param newName новое имя правила
@@ -602,8 +633,12 @@ export abstract class RuleBaseItem extends ContentTreeBaseItem {
     throw new XpException('Дублирование данного типа контента не реализовано');
   }
 
+  public getStatus(): ContentItemStatus { return this._status ?? ContentItemStatus.Default; }
+
   public setStatus(status: ContentItemStatus, tooltip?: string): void {
     this._status = status;
+    const config = Configuration.get();
+    const extensionResources = path.join(config.getExtensionPath(), 'resources');
 
     if (tooltip) {
       this.tooltip = tooltip;
@@ -614,17 +649,24 @@ export abstract class RuleBaseItem extends ContentTreeBaseItem {
 
     switch (this._status) {
       case ContentItemStatus.Default: {
-        this.iconPath = this.getTypeIcon();
+        this.iconPath = vscode.ThemeIcon.File;
         return;
       }
 
       case ContentItemStatus.Verified: {
-        this.iconPath = new vscode.ThemeIcon('pass', new vscode.ThemeColor('testing.iconPassed'));
+        const iconPath = vscode.Uri.file(path.join(extensionResources, 'test-passed.svg'));
+        this.iconPath = { light: iconPath, dark: iconPath };
+        return;
+      }
+
+      case ContentItemStatus.VerifiedWithWarnings: {
+        this.iconPath = new vscode.ThemeIcon('warning',new vscode.ThemeColor('list.warningForeground'));
         return;
       }
 
       case ContentItemStatus.Unverified: {
-        this.iconPath = new vscode.ThemeIcon('error', new vscode.ThemeColor('testing.iconFailed'));
+        const iconPath = vscode.Uri.file(path.join(extensionResources, 'test-failed.svg'));
+        this.iconPath = { light: iconPath, dark: iconPath };
         return;
       }
       default: {

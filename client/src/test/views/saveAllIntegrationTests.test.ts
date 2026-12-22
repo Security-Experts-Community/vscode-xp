@@ -8,6 +8,7 @@ import { TestHelper } from '../../helpers/testHelper';
 import { Configuration } from '../../models/configuration';
 import { Correlation } from '../../models/content/correlation';
 import { TestStatus } from '../../models/tests/testStatus';
+import { EditorConflictException } from '../../models/xpException';
 import { SaveAllCommand } from '../../views/integrationTests/command/saveAllCommand';
 
 suite('Сохранение перед запуском интеграционных тестов', () => {
@@ -34,7 +35,7 @@ suite('Сохранение перед запуском интеграционн
     fs.utimesSync(codePath, timestamp, timestamp);
     fs.utimesSync(rawPath, timestamp, timestamp);
     rule.reloadIntegrationTests();
-    rule.getIntegrationTests()[0].setStatus(TestStatus.Success);
+    rule.getIntegrationTests()[0].setStatus(TestStatus.Success, 0);
     DialogHelper.showInfo = async () => undefined;
   });
 
@@ -50,13 +51,13 @@ suite('Сохранение перед запуском интеграционн
     };
   }
 
-  async function save(...tests: ReturnType<typeof editorValues>[]) {
+  async function save(...tests: (ReturnType<typeof editorValues> & { number?: number })[]) {
     const config = { getMessage: (key: string) => key } as Configuration;
     return new SaveAllCommand({
       config,
       rule,
       testNumber: 1,
-      tests,
+      tests: tests.map((test, index) => ({ ...test, number: String(test.number ?? index + 1) })),
       skipUnchanged: true
     }).execute();
   }
@@ -108,6 +109,15 @@ suite('Сохранение перед запуском интеграционн
     assertUnchanged(rawPath, originalRaw);
   });
 
+  test('Повторяющийся номер теста отменяет сохранение всех файлов', async () => {
+    const first = { number: 1, rawEvents: 'changed first', testCode: 'expect 1 {}' };
+    const duplicate = { number: 1, rawEvents: 'changed second', testCode: 'expect not {}' };
+
+    await assert.rejects(save(first, duplicate), /InvalidTestNumbers/);
+    assertUnchanged(codePath, originalCode);
+    assertUnchanged(rawPath, originalRaw);
+  });
+
   test('После ошибки записи повторный запуск сохраняет правку', async () => {
     const test = { ...editorValues(), rawEvents: 'changed' };
     const saveIntegrationTests = rule.saveIntegrationTests;
@@ -132,5 +142,33 @@ suite('Сохранение перед запуском интеграционн
     assert.ok(!fs.existsSync(added.getTestCodeFilePath()));
     assertUnchanged(codePath, originalCode);
     assertUnchanged(rawPath, originalRaw);
+  });
+
+  test('Удаление первого теста сохраняет номер и файлы оставшегося', async () => {
+    const second = { number: 7, rawEvents: 'plain  text', testCode: 'expect 1 {}' };
+    await save(editorValues(), second);
+    const remaining = rule.getIntegrationTests()[1];
+    const remainingCode = remaining.getTestCodeFilePath();
+    const remainingRaw = remaining.getRawEventsFilePath();
+    fs.utimesSync(remainingCode, timestamp, timestamp);
+    fs.utimesSync(remainingRaw, timestamp, timestamp);
+
+    assert.equal(await save(second), true);
+    assert.deepEqual(rule.getIntegrationTests().map(test => test.getNumber()), [7]);
+    assert.ok(!fs.existsSync(codePath));
+    assert.ok(!fs.existsSync(rawPath));
+    assertUnchanged(remainingCode, second.testCode);
+    assertUnchanged(remainingRaw, second.rawEvents);
+    assert.equal(await save(second), false);
+  });
+
+  test('Изменение условия на диске отменяет запись устаревшей формы', async () => {
+    const externalCode = 'expect not {"id":"external"}';
+    fs.writeFileSync(codePath, externalCode);
+
+    await assert.rejects(save({ ...editorValues(), rawEvents: 'changed' }), EditorConflictException);
+    assert.equal(fs.readFileSync(codePath, 'utf8'), externalCode);
+    assertUnchanged(rawPath, originalRaw);
+    assert.equal(rule.getIntegrationTests()[0].getTestCode(), originalCode);
   });
 });

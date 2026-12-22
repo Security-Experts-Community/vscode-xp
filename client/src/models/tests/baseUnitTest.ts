@@ -58,7 +58,11 @@ export abstract class BaseUnitTest extends vscode.TreeItem {
     return this._actualEvent;
   }
 
+  /** Set only after an SDK control run on the same input without the appendix. */
+  public appendixFqdn?: boolean;
+
   public setActualEvent(actualEvent: string): void {
+    this.appendixFqdn = undefined;
     this._actualEvent = actualEvent;
   }
 

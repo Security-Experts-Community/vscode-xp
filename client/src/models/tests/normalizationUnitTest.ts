@@ -24,25 +24,29 @@ export class NormalizationUnitTest extends BaseUnitTest {
     if (!fs.existsSync(testsFullPath)) {
       return [];
     }
-    const tests = fs
-      .readdirSync(testsFullPath)
-      .map((f) => path.join(testsFullPath, f))
-      .filter((f) => f.endsWith('.js'))
-      .filter((f) => fs.existsSync(f))
-      .map((f, _) => {
-        const expectedNormalizedEvent = FileSystemHelper.readContentFileSync(f);
-        const regex = /norm_(\d+)\.js/.exec(f);
-        if (regex && regex.length > 0) {
-          const index = parseInt(regex[1]);
+    const tests: NormalizationUnitTest[] = [];
+    const used = new Set<number>();
+    for (const entry of fs.readdirSync(testsFullPath, { withFileTypes: true })) {
+      const regex = /^norm_([1-9]\d*)\.js$/.exec(entry.name);
+      if (!regex || !entry.isFile() || entry.isSymbolicLink()) continue;
+      const f = path.join(testsFullPath, entry.name);
+      try {
+          const index = Number(regex[1]);
+          if (!Number.isSafeInteger(index) || index < 1 || used.has(index)) {
+            Log.error(`Invalid or duplicate normalization test number: '${f}'`);
+            continue;
+          }
+          used.add(index);
+          const expectedNormalizedEvent = FileSystemHelper.readContentFileSync(f);
 
           const unitTest = NormalizationUnitTest.create(index, rule);
           unitTest.setTestExpectation(expectedNormalizedEvent);
 
           const rawEventFileName = `raw_${index}.txt`;
           const rawEventFilePath = path.join(unitTest.getTestsDirPath(), rawEventFileName);
-          if (!fs.existsSync(rawEventFilePath)) {
+          if (!fs.existsSync(rawEventFilePath) || !fs.lstatSync(rawEventFilePath).isFile() || fs.lstatSync(rawEventFilePath).isSymbolicLink()) {
             Log.error(`Повреждены файлы тестов, не найден файл '${rawEventFilePath}'`);
-            return;
+            continue;
           }
 
           const rawEvent = FileSystemHelper.readContentFileSync(rawEventFilePath);
@@ -54,13 +58,12 @@ export class NormalizationUnitTest extends BaseUnitTest {
             arguments: [unitTest]
           };
 
-          return unitTest;
-        }
-      })
-      // Сортируем тесты, ибо в противном случае сначала будет 1, потом 10 и т.д.
-      .sort((a, b) => a.getNumber() - b.getNumber());
-
-    return tests;
+          tests.push(unitTest);
+      } catch (error) {
+        Log.error(`Cannot load normalization test '${f}': ${error.message}`);
+      }
+    }
+    return tests.sort((a, b) => a.getNumber() - b.getNumber());
   }
 
   public static convertFromObject(object: any): NormalizationUnitTest {
@@ -87,7 +90,9 @@ export class NormalizationUnitTest extends BaseUnitTest {
     const baseDirFullPath = rule.getDirectoryPath();
     const testsFullPath = path.join(baseDirFullPath, RuleBaseItem.TESTS_DIRNAME);
 
-    for (let testNumber = 1; testNumber < NormalizationUnitTest.MaxTestIndex; testNumber++) {
+    const used = new Set(rule.getUnitTests().map(test => test.getNumber()));
+    for (let testNumber = 1; ; testNumber++) {
+      if (used.has(testNumber) || fs.existsSync(path.join(testsFullPath, 'raw_' + testNumber + '.txt'))) continue;
       const testFullPath = path.join(testsFullPath, `norm_${testNumber}.js`);
       if (fs.existsSync(testFullPath)) continue;
 
@@ -137,5 +142,4 @@ export class NormalizationUnitTest extends BaseUnitTest {
     super(number);
   }
 
-  private static MaxTestIndex = 255;
 }
