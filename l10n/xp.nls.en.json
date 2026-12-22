@@ -221,6 +221,10 @@
 
     "View.Metainfo.Message.MetadataIsSaved": "The rule metadata is saved",
     "View.Metainfo.Message.DefaultErrorMetaInfoSave": "Could not save the metadata. You can refer to [output data](command:xp.commonCommands.showOutputChannel) and ask for advice in the [Telegram chat](https://t.me/s3curity_experts_community/75).",
+    "View.Metainfo.Message.FilterFieldMustBeString": "{0} must be a string.",
+    "View.Metainfo.Message.FilterFieldMustBeMapping": "{0} must be a mapping.",
+    "View.Metainfo.Message.CannotEditFieldSafely": "Could not edit {0} without changing other metadata.",
+    "View.Metainfo.Message.ChangedOnDisk": "metainfo.yaml changed on disk. Reopen the editor before saving.",
 
     "MacrosName": "Macro Name",
 

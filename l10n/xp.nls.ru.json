@@ -221,6 +221,10 @@
 
     "View.Metainfo.Message.MetadataIsSaved": "Метаданные правила сохранены",
     "View.Metainfo.Message.DefaultErrorMetaInfoSave": "Не удалось сохранить метаданные. Вы можете посмотреть [выходные данные](command:xp.commonCommands.showOutputChannel) и задать вопрос [в Telegram-чате](https://t.me/s3curity_experts_community/75)",
+    "View.Metainfo.Message.FilterFieldMustBeString": "В поле {0} ожидается строка.",
+    "View.Metainfo.Message.FilterFieldMustBeMapping": "В поле {0} ожидается объект.",
+    "View.Metainfo.Message.CannotEditFieldSafely": "Не удалось изменить поле {0} без изменения других метаданных.",
+    "View.Metainfo.Message.ChangedOnDisk": "Файл metainfo.yaml изменился на диске. Откройте редактор заново перед сохранением.",
 
     "MacrosName": "Название макроса",
 
