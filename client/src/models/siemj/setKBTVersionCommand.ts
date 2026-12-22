@@ -5,6 +5,7 @@ import { Configuration } from '../../models/configuration';
 import { join } from 'path';
 import { FileSystemHelper } from '../../helpers/fileSystemHelper';
 import { Log } from '../../extension';
+import { listInstalledKbtVersions } from '../../tools/kbtVersions';
 
 export class SetKBTVersionCommand {
   static Name = 'xpContentEditor.setKBTVersion';
@@ -33,9 +34,9 @@ export class SetKBTVersionCommand {
         );
       }
 
-      const list = fs.readdirSync(config.getKbtVersionsDirectory());
-
-      const kbtVersionsFolders = list.filter((folder) => folder.match(/kbt(:?\.\d)+/));
+      const kbtVersionsFolders = listInstalledKbtVersions(config.getKbtVersionsDirectory()).map(
+        ({ name }) => name
+      );
 
       const selectedKBTVersion = await vscode.window.showQuickPick(kbtVersionsFolders, {
         placeHolder: 'Select KBT version'

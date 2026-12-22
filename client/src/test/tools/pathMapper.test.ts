@@ -1,8 +1,14 @@
 import * as assert from 'assert';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 
 import { PathMapper } from '../../tools/pathMapper';
 
 suite('PathMapper', () => {
+  const tempRoot = fs.realpathSync.native(os.tmpdir());
+  const workspaceHostPath = path.join(tempRoot, 'xp-path-mapper', 'knowledgebase');
+
   test('maps host paths to container paths', () => {
     const mapper = new PathMapper({
       workspaceHostPath: '/Users/alice/Work/knowledgebase',
@@ -17,13 +23,13 @@ suite('PathMapper', () => {
 
   test('maps container paths to host paths', () => {
     const mapper = new PathMapper({
-      workspaceHostPath: '/Users/alice/Work/knowledgebase',
+      workspaceHostPath,
       workspaceContainerPath: '/workspaces/knowledgebase'
     });
 
     assert.strictEqual(
       mapper.containerToHost('/workspaces/knowledgebase/packages/demo/rule.co'),
-      '/Users/alice/Work/knowledgebase/packages/demo/rule.co'
+      path.join(workspaceHostPath, 'packages', 'demo', 'rule.co')
     );
   });
 
@@ -53,17 +59,29 @@ suite('PathMapper', () => {
 
   test('maps container paths in text to host paths', () => {
     const mapper = new PathMapper({
-      workspaceHostPath: '/Users/alice/Work/knowledgebase',
+      workspaceHostPath,
       workspaceContainerPath: '/workspaces/knowledgebase'
     });
 
+    const mappedOutput = mapper.mapTextToHost(
+      'TEST_PIPELINE :: Detailed report: /workspaces/knowledgebase/tmp/xp-output/reports/tests/test_conds_4_result.txt\n' +
+        'TEST_PIPELINE :: Temporary directory: /workspaces/knowledgebase\n'
+    );
+    const reportPath = path.join(
+      workspaceHostPath,
+      'tmp',
+      'xp-output',
+      'reports',
+      'tests',
+      'test_conds_4_result.txt'
+    );
     assert.strictEqual(
-      mapper.mapTextToHost(
-        'TEST_PIPELINE :: Detailed report: /workspaces/knowledgebase/tmp/xp-output/reports/tests/test_conds_4_result.txt\n' +
-          'TEST_PIPELINE :: Temporary directory: /workspaces/knowledgebase\n'
+      mappedOutput.replace(
+        /^(TEST_PIPELINE :: Detailed report: )([^\r\n]+)/,
+        (_line, prefix: string, filePath: string) => prefix + path.normalize(filePath)
       ),
-      'TEST_PIPELINE :: Detailed report: /Users/alice/Work/knowledgebase/tmp/xp-output/reports/tests/test_conds_4_result.txt\n' +
-        'TEST_PIPELINE :: Temporary directory: /Users/alice/Work/knowledgebase\n'
+      `TEST_PIPELINE :: Detailed report: ${reportPath}\n` +
+        `TEST_PIPELINE :: Temporary directory: ${workspaceHostPath}\n`
     );
   });
 
@@ -92,20 +110,27 @@ suite('PathMapper', () => {
   });
 
   test('maps nested container path in text by the most specific mapping', () => {
+    const outputHostPath = path.join(tempRoot, 'xp-path-mapper-output');
     const mapper = new PathMapper({
-      workspaceHostPath: '/Users/alice/Work/knowledgebase',
+      workspaceHostPath,
       workspaceContainerPath: '/workspaces/knowledgebase',
       extraMappings: [
         {
-          hostPath: '/Users/alice/xp-output',
+          hostPath: outputHostPath,
           containerPath: '/workspaces/knowledgebase/tmp/xp-output'
         }
       ]
     });
 
+    const mappedOutput = mapper.mapTextToHost(
+      'Temporary directory: /workspaces/knowledgebase/tmp/xp-output/guid'
+    );
     assert.strictEqual(
-      mapper.mapTextToHost('Temporary directory: /workspaces/knowledgebase/tmp/xp-output/guid'),
-      'Temporary directory: /Users/alice/xp-output/guid'
+      mappedOutput.replace(
+        /^(Temporary directory: )([^\r\n]+)/,
+        (_line, prefix: string, filePath: string) => prefix + path.normalize(filePath)
+      ),
+      `Temporary directory: ${path.join(outputHostPath, 'guid')}`
     );
   });
 

@@ -34,40 +34,19 @@ export class ResetKbtSettingsCommand extends Command {
       return false;
     }
 
-    const settingsToReset = ResetKbtSettingsCommand.RESETTABLE_SETTINGS.filter(
+    const settingsToReset = Configuration.KBT_PATH_SETTINGS.filter(
       (section) =>
         !isLocalMacOS || !ResetKbtSettingsCommand.MACOS_NATIVE_TOOL_SETTINGS.includes(section)
     );
 
-    const configuration = this.config.getWorkspaceConfiguration();
-    for (const section of settingsToReset) {
-      for (const target of [
-        vscode.ConfigurationTarget.WorkspaceFolder,
-        vscode.ConfigurationTarget.Workspace,
-        vscode.ConfigurationTarget.Global
-      ]) {
-        try {
-          await configuration.update(section, undefined, target, false);
-        } catch (error) {
-          Log.warn(`Failed to reset the '${section}' setting: ${error.message}`);
-        }
-      }
+    if (!(await this.config.resetKbtPathSettings(settingsToReset))) {
+      return false;
     }
-
-    await this.config.resetKbtCaches();
-    await this.config.autoSelectKbtVersionIfNeeded();
 
     Log.info('KBT settings have been reset');
     await vscode.commands.executeCommand('workbench.action.reloadWindow');
     return true;
   }
-
-  private static readonly RESETTABLE_SETTINGS = [
-    'kbtBaseDirectory',
-    'kbtVersionsDirectory',
-    'lspServerExecutablePath',
-    'formatterExecutablePath'
-  ];
 
   private static readonly MACOS_NATIVE_TOOL_SETTINGS = [
     'kbtBaseDirectory',

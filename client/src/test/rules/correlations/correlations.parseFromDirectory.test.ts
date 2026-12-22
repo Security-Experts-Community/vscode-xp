@@ -1,5 +1,5 @@
 import * as assert from 'assert';
-import * as os from 'os';
+import * as fs from 'fs';
 
 import { Correlation } from '../../../models/content/correlation';
 import { TestFixture } from '../../helper';
@@ -41,19 +41,36 @@ suite('Correlations.parseFromDirectory', () => {
     const rulePath = TestFixture.getCorrelationPath('Active_Directory_Snapshot');
     const correlation = await Correlation.parseFromDirectory(rulePath);
 
-    assert.strictEqual(
-      await correlation.getRuleCode(),
-      `event Event {` +
-        os.EOL +
-        os.EOL +
-        `}` +
-        os.EOL +
-        os.EOL +
-        `rule Active_Directory_Snapshot : Event {` +
-        os.EOL +
-        os.EOL +
-        `}`
-    );
+    assert.deepStrictEqual((await correlation.getRuleCode()).split(/\r?\n/), [
+      'event Event {',
+      '',
+      '}',
+      '',
+      'rule Active_Directory_Snapshot : Event {',
+      '',
+      '}'
+    ]);
+  });
+
+  test('Сохранение исходных переводов строк LF и CRLF в коде правила', async () => {
+    const tmpPath = TestFixture.getTmpPath();
+    try {
+      for (const [ruleName, eol] of [
+        ['Preserve_Code_LF', '\n'],
+        ['Preserve_Code_CRLF', '\r\n']
+      ]) {
+        const code = ['event Event {', '}', '', `rule ${ruleName} : Event {`, '}', ''].join(eol);
+        const correlation = Correlation.create(ruleName, tmpPath);
+        await correlation.setRuleCode(code, false);
+        await correlation.save();
+
+        assert.strictEqual(await fs.promises.readFile(correlation.getRuleFilePath(), 'utf8'), code);
+        const savedRule = await Correlation.parseFromDirectory(correlation.getDirectoryPath());
+        assert.strictEqual(await savedRule.getRuleCode(), code);
+      }
+    } finally {
+      await fs.promises.rm(tmpPath, { recursive: true, force: true });
+    }
   });
 
   test('Парсинг наиболее полной корреляции', async () => {

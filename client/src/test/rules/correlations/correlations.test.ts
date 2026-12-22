@@ -31,7 +31,8 @@ suite('Корреляции', () => {
 
     assert.strictEqual(rule.getTestsPath(), path.join(newRuleDir, RuleBaseItem.TESTS_DIRNAME));
     assert.deepStrictEqual(rule.getUnitTestOutputParser(), templateRule.getUnitTestOutputParser());
-    assert.deepStrictEqual(rule.getUnitTestRunner(), templateRule.getUnitTestRunner());
+    const config = Configuration.get();
+    assert.deepStrictEqual(rule.getUnitTestRunner(config), templateRule.getUnitTestRunner(config));
     rule.getUnitTests().forEach((unitTest) => {
       assert.strictEqual(unitTest.getRule(), rule);
       assert.strictEqual(unitTest.getRuleDirectoryPath(), rule.getDirectoryPath());

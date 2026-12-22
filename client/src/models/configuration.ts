@@ -25,6 +25,7 @@ import {
   ToolRunnerFactory
 } from '../tools/toolRunner';
 import { DEFAULT_CONTAINER_KBT_BASE_DIRECTORY } from '../tools/kbtToolPaths';
+import { listInstalledKbtVersions } from '../tools/kbtVersions';
 import {
   getHostStorageToken,
   isWithinHostPath,
@@ -40,6 +41,8 @@ export class Configuration {
   private SIEMJVersion: string;
   private kbtPathSettingsSnapshot: string | undefined;
   private isPersistingKbtPaths = false;
+  private isResettingKbtPaths = false;
+  private kbtPathSettingsUpdate?: Promise<unknown>;
 
   private static readonly KBT_VERSIONS_DIRECTORY_STATE_KEY = 'KBTVersionsDirectory';
   private static readonly OUTPUT_DIRECTORY_SETTING = 'outputDirectoryPath';
@@ -639,29 +642,35 @@ export class Configuration {
       return undefined;
     }
 
+    const kbtVersionFolders = listInstalledKbtVersions(kbtVersionsDirectory);
     const cachedKbtVersion = this.getKbtVersion();
-    if (cachedKbtVersion && fs.existsSync(path.join(kbtVersionsDirectory, cachedKbtVersion))) {
+    const matchesCachedVersion = ({ name }: { name: string }) =>
+      process.platform === 'win32'
+        ? name.toLowerCase() === cachedKbtVersion.toLowerCase()
+        : name === cachedKbtVersion;
+    if (cachedKbtVersion && kbtVersionFolders.some(matchesCachedVersion)) {
       return cachedKbtVersion;
     }
-
-    const kbtVersionFolders = fs
-      .readdirSync(kbtVersionsDirectory)
-      .filter((folder) => folder.match(/^kbt(\.\d+)+$/))
-      .sort();
 
     if (kbtVersionFolders.length === 0) {
       Log.warn(`No KBT version folders found in '${kbtVersionsDirectory}'`);
       return undefined;
     }
 
-    return kbtVersionFolders[0];
+    const numericVersions = kbtVersionFolders.filter((version) => !version.hasSuffix);
+    const candidates = numericVersions.length ? numericVersions : kbtVersionFolders;
+    return candidates.map(({ name }) => name).sort()[0];
   }
 
   /**
    * Выбирает версию KBT, если она ещё не выбрана или указывает на несуществующую директорию,
    * и прописывает в настройках найденные пути к KBT.
    */
-  public async autoSelectKbtVersionIfNeeded(): Promise<void> {
+  public autoSelectKbtVersionIfNeeded(): Promise<void> {
+    return this.updateKbtPathSettingsInOrder(() => this.autoSelectKbtVersion());
+  }
+
+  private async autoSelectKbtVersion(): Promise<void> {
     this.isPersistingKbtPaths = true;
     try {
       await this.migrateKbtHostPaths();
@@ -689,15 +698,28 @@ export class Configuration {
   }
 
   // Только явный выбор версии заменяет KBT, заданный вне каталога версий.
-  public async persistKbtPaths(kbtVersion: string, selectFromVersions = false): Promise<void> {
-    this.isPersistingKbtPaths = true;
-    try {
-      await this.migrateKbtHostPaths();
-      await this.writeKbtPaths(kbtVersion, selectFromVersions);
-    } finally {
-      this.isPersistingKbtPaths = false;
-      this.rememberKbtPathSettings();
-    }
+  public persistKbtPaths(kbtVersion: string, selectFromVersions = false): Promise<void> {
+    return this.updateKbtPathSettingsInOrder(async () => {
+      this.isPersistingKbtPaths = true;
+      try {
+        // Пока явный выбор ждал записи путей, команда сброса могла очистить версию.
+        if (selectFromVersions && this.getKbtVersion() !== kbtVersion) {
+          await this.setKBTVersion(kbtVersion);
+        }
+        await this.migrateKbtHostPaths();
+        await this.writeKbtPaths(kbtVersion, selectFromVersions);
+      } finally {
+        this.isPersistingKbtPaths = false;
+        this.rememberKbtPathSettings();
+      }
+    });
+  }
+
+  private updateKbtPathSettingsInOrder<T>(update: () => Promise<T>): Promise<T> {
+    const previous = this.kbtPathSettingsUpdate ?? Promise.resolve();
+    const result = previous.then(update, update);
+    this.kbtPathSettingsUpdate = result;
+    return result;
   }
 
   private async migrateHostPathSetting(
@@ -863,11 +885,67 @@ export class Configuration {
 
   // Запись путей самим расширением не должна вызывать предложение перезагрузить окно.
   public haveKbtPathSettingsChanged(): boolean {
-    if (this.isPersistingKbtPaths) {
+    if (this.isPersistingKbtPaths || this.isResettingKbtPaths) {
       return false;
     }
 
     return this.getKbtPathSettingsSnapshot() !== this.kbtPathSettingsSnapshot;
+  }
+
+  public async refreshKbtPathsAfterSettingsChange(): Promise<boolean> {
+    if (!this.haveKbtPathSettingsChanged()) {
+      return false;
+    }
+
+    return this.updateKbtPathSettingsInOrder(async () => {
+      if (!this.haveKbtPathSettingsChanged()) {
+        return false;
+      }
+
+      Log.info('KBT path settings have changed, resetting the cached KBT version');
+      await this.resetKbtCaches();
+      if (this.isResettingKbtPaths) {
+        return false;
+      }
+      await this.autoSelectKbtVersion();
+      return !this.isResettingKbtPaths;
+    });
+  }
+
+  public async resetKbtPathSettings(sections: readonly string[]): Promise<boolean> {
+    if (this.isResettingKbtPaths) {
+      return false;
+    }
+
+    this.isResettingKbtPaths = true;
+    try {
+      await this.updateKbtPathSettingsInOrder(async () => {
+        const configuration = this.getWorkspaceConfiguration();
+        for (const section of sections) {
+          for (const target of [
+            vscode.ConfigurationTarget.WorkspaceFolder,
+            vscode.ConfigurationTarget.Workspace,
+            vscode.ConfigurationTarget.Global
+          ]) {
+            try {
+              await configuration.update(section, undefined, target, false);
+            } catch (error) {
+              Log.warn(`Failed to reset the '${section}' setting: ${error.message}`);
+            }
+          }
+        }
+
+        await this.resetKbtCaches();
+        await this.context.globalState.update(
+          Configuration.KBT_VERSIONS_DIRECTORY_STATE_KEY,
+          undefined
+        );
+      });
+      return true;
+    } finally {
+      this.rememberKbtPathSettings();
+      this.isResettingKbtPaths = false;
+    }
   }
 
   private getKbtPathSettingsSnapshot(): string {
@@ -880,7 +958,7 @@ export class Configuration {
    * Сбрасывает запомненные значения, производные от путей к KBT, чтобы после смены настроек
    * они не переиспользовались.
    */
-  public async resetKbtCaches(): Promise<void> {
+  private async resetKbtCaches(): Promise<void> {
     this.SIEMJVersion = undefined;
     await this.context.workspaceState.update('KBTVersion', undefined);
   }

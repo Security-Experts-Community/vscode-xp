@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import * as assert from 'assert';
 import * as fs from 'fs';
+import * as path from 'path';
 
 import { getDocUri, activate, TestFixture } from '../helper';
 import { TestHelper } from '../../helpers/testHelper';
@@ -298,7 +299,7 @@ suite('CorrelationHelper.createCorrelationFromTemplate', async () => {
     const ruleName = 'ESC_Super_Duper';
     const rule = await ContentHelper.createCorrelationFromTemplate(
       ruleName,
-      'Windows_Sysmon10',
+      'Windows_ProcessAccess',
       Configuration.get()
     );
 
@@ -306,7 +307,28 @@ suite('CorrelationHelper.createCorrelationFromTemplate', async () => {
     assert.strictEqual(rule.getMetaInfo().getName(), ruleName);
 
     const tmpPath = TestFixture.getTmpPath();
-    await rule.save(tmpPath);
+    try {
+      await rule.save(tmpPath);
+      const savedRule = await Correlation.parseFromDirectory(path.join(tmpPath, ruleName));
+      assert.strictEqual(savedRule.getName(), ruleName);
+      assert.strictEqual(savedRule.getMetaInfo().getName(), ruleName);
+      const savedCode = await savedRule.getRuleCode();
+      assert.match(savedCode, new RegExp(`^rule ${ruleName}\\s*:`, 'm'));
+      assert.match(savedCode, /\bmsgid == "10"/);
+    } finally {
+      await fs.promises.rm(tmpPath, { recursive: true, force: true });
+    }
+  });
+
+  test('Неизвестный шаблон корреляции отклоняется', async () => {
+    await assert.rejects(
+      ContentHelper.createCorrelationFromTemplate(
+        'ESC_Super_Duper',
+        'Unknown_Correlation_Template',
+        Configuration.get()
+      ),
+      { message: 'Такое название шаблона не найдено' }
+    );
   });
 
   test('Сохранение правила по созданию задачи для Windows', async () => {

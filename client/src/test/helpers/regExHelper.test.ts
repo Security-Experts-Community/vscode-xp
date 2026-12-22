@@ -8,7 +8,7 @@ suite('RegExpHelper', async () => {
       'c:\\Users\\userName\\AppData\\Local\\Temp\\eXtraction and Processing\\823b1962-c75c-536b-6b49-68f2943936a5\\2043-01-26_22-07-09_unknown_sdk_yrgriogu\\RuleName\\tests\\raw_events_1_norm_enr.json';
 
     const result =
-      RegExpHelper.getEnrichedNormTestEventsFileName('RuleName').test(corrEventsFilePath);
+      RegExpHelper.getEnrichedNormTestEventsFileNameV1('RuleName').test(corrEventsFilePath);
 
     assert.ok(result);
   });
@@ -18,7 +18,7 @@ suite('RegExpHelper', async () => {
       'c:\\Users\\userName\\AppData\\Local\\Temp\\eXtraction and Processing\\823b1962-c75c-536b-6b49-68f2943936a5\\2043-01-26_22-07-09_unknown_sdk_yrgriogu\\RuleName\\tests\\raw_events_2_norm_enr_corr_enr.json';
 
     const result =
-      RegExpHelper.getEnrichedCorrTestEventsFileName('RuleName').test(corrEventsFilePath);
+      RegExpHelper.getEnrichedCorrTestEventsFileNameV1('RuleName').test(corrEventsFilePath);
 
     assert.ok(result);
   });
@@ -27,7 +27,7 @@ suite('RegExpHelper', async () => {
     const corrEventsFilePath =
       'c:\\Users\\userName\\AppData\\Local\\Temp\\eXtraction and Processing\\823b1962-c75c-536b-6b49-68f2943936a5\\2043-01-26_22-07-09_unknown_sdk_yrgriogu\\RuleName\\tests\\raw_events_2_norm_enr_corr_enr.json';
 
-    const result = RegExpHelper.getEnrichedCorrTestEventsFileName('RuleName', 2).test(
+    const result = RegExpHelper.getEnrichedCorrTestEventsFileNameV1('RuleName', 2).test(
       corrEventsFilePath
     );
 

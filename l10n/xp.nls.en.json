@@ -56,8 +56,8 @@
     "Message.KbtSettingsChanged.Reload": "Reload Window",
     "Message.LspModeChanged": "The language server settings have changed. Reload the VS Code window to apply them.",
 
-    "Command.ResetKbtSettings.Confirmation": "The KBT path settings (xpConfig.kbtBaseDirectory, xpConfig.kbtVersionsDirectory, xpConfig.lspServerExecutablePath, xpConfig.formatterExecutablePath) will be cleared in all scopes and the KBT version will be selected anew. The VSCode window will then be reloaded",
-    "Command.ResetKbtSettings.Confirmation.MacOS": "The xpConfig.kbtVersionsDirectory setting will be cleared in all scopes and the KBT version will be selected anew. The paths to the native language server and formatter (xpConfig.kbtBaseDirectory, xpConfig.lspServerExecutablePath, xpConfig.formatterExecutablePath) are kept: on macOS they are the only way to enable them. The VSCode window will then be reloaded",
+    "Command.ResetKbtSettings.Confirmation": "The KBT path settings (xpConfig.kbtBaseDirectory, xpConfig.kbtVersionsDirectory, xpConfig.lspServerExecutablePath, xpConfig.formatterExecutablePath) will be cleared in all scopes. The extension will look for KBT again after the window reloads",
+    "Command.ResetKbtSettings.Confirmation.MacOS": "The xpConfig.kbtVersionsDirectory setting will be cleared in all scopes. The paths to the native language server and formatter (xpConfig.kbtBaseDirectory, xpConfig.lspServerExecutablePath, xpConfig.formatterExecutablePath) are kept: on macOS they are the only way to enable them. The extension will check for KBT again after the window reloads",
     "Command.ResetKbtSettings.Confirm": "Reset",
 
     "Error.OutputDirectoryPathIsNotSet": "The temporary object folder path is not specified. Specify the path in the [setting](command:workbench.action.openSettings?['xpConfig.outputDirectoryPath']).",

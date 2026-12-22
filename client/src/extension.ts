@@ -553,16 +553,9 @@ function subscribeToKbtSettingsChanges(context: ExtensionContext, config: Config
         return;
       }
 
-      // Пути, которые расширение само прописало в настройках, перезагрузки не требуют.
-      if (!config.haveKbtPathSettingsChanged()) {
-        return;
+      if (await config.refreshKbtPathsAfterSettingsChange()) {
+        await offerWindowReload(config.getMessage('Message.KbtSettingsChanged'), config);
       }
-
-      Log.info('KBT path settings have changed, resetting the cached KBT version');
-      await config.resetKbtCaches();
-      await config.autoSelectKbtVersionIfNeeded();
-
-      await offerWindowReload(config.getMessage('Message.KbtSettingsChanged'), config);
     })
   );
 }

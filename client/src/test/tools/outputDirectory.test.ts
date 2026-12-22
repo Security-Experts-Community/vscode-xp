@@ -7,7 +7,7 @@ import { Configuration } from '../../models/configuration';
 
 suite('KBT output directory', () => {
   const outputSetting = 'outputDirectoryPath';
-  const storageRoot = path.resolve('test-storage');
+  const storageRoot = vscode.Uri.file(path.resolve('test-storage')).fsPath;
   const workspaceRoot = path.resolve('test-workspace');
   const portableOutput = '${xpGlobalStorage}/output';
 

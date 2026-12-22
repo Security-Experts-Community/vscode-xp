@@ -54,8 +54,9 @@ suite('macOS local KBT setup', () => {
       message('SelectKnowledgeBaseFolder'),
       message('ChooseLocalKbt')
     ]);
-    assert.deepEqual(builds, [localKbt]);
-    assert.equal(config.resolveHostPath(String(settings.get(localKbtSetting))), localKbt);
+    const selectedKbtPath = vscode.Uri.file(localKbt).fsPath;
+    assert.deepEqual(builds, [selectedKbtPath]);
+    assert.equal(config.resolveHostPath(String(settings.get(localKbtSetting))), selectedKbtPath);
   });
 
   test('downloads KBT only after the user selects the GitHub release', async () => {
@@ -84,8 +85,9 @@ suite('macOS local KBT setup', () => {
     assert.deepEqual(builds, []);
     assert.equal(settings.get('toolExecutionMode'), 'docker');
     assert.equal(settings.get('docker.containerName'), containerName);
-    assert.equal(settings.get('docker.workspaceHostPath'), knowledgebase);
+    assert.equal(settings.get('docker.workspaceHostPath'), vscode.Uri.file(knowledgebase).fsPath);
     assert.equal(settings.get('docker.workspaceContainerPath'), containerWorkspace);
+    assert.equal(settings.get(localKbtSetting), undefined);
     assert.ok(notifications.some((notice) => notice.includes(`xpConfig.${localKbtSetting}`)));
 
     notifications.length = 0;

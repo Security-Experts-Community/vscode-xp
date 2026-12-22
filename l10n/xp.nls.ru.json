@@ -56,8 +56,8 @@
     "Message.KbtSettingsChanged.Reload": "Перезагрузить окно",
     "Message.LspModeChanged": "Изменились параметры запуска языкового сервера. Перезагрузите окно VS Code, чтобы применить изменения.",
 
-    "Command.ResetKbtSettings.Confirmation": "Параметры путей к KBT (xpConfig.kbtBaseDirectory, xpConfig.kbtVersionsDirectory, xpConfig.lspServerExecutablePath, xpConfig.formatterExecutablePath) будут очищены во всех областях, а версия KBT выбрана заново. После этого окно VSCode будет перезагружено",
-    "Command.ResetKbtSettings.Confirmation.MacOS": "Параметр xpConfig.kbtVersionsDirectory будет очищен во всех областях, а версия KBT выбрана заново. Пути к нативным языковому серверу и форматтеру (xpConfig.kbtBaseDirectory, xpConfig.lspServerExecutablePath, xpConfig.formatterExecutablePath) сохранятся: в macOS эти утилиты подключаются только через них. После этого окно VSCode будет перезагружено",
+    "Command.ResetKbtSettings.Confirmation": "Параметры путей к KBT (xpConfig.kbtBaseDirectory, xpConfig.kbtVersionsDirectory, xpConfig.lspServerExecutablePath, xpConfig.formatterExecutablePath) будут очищены во всех областях. Расширение снова выполнит поиск KBT после перезагрузки окна",
+    "Command.ResetKbtSettings.Confirmation.MacOS": "Параметр xpConfig.kbtVersionsDirectory будет очищен во всех областях. Пути к нативным языковому серверу и форматтеру (xpConfig.kbtBaseDirectory, xpConfig.lspServerExecutablePath, xpConfig.formatterExecutablePath) сохранятся: в macOS эти утилиты подключаются только через них. Расширение снова выполнит поиск KBT после перезагрузки окна",
     "Command.ResetKbtSettings.Confirm": "Сбросить",
 
     "Error.OutputDirectoryPathIsNotSet": "Не задан путь к папке для временных объектов. Укажите путь [в параметре](command:workbench.action.openSettings?['xpConfig.outputDirectoryPath'])",

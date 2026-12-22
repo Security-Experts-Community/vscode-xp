@@ -2,12 +2,13 @@ import * as assert from 'assert';
 import * as vscode from 'vscode';
 
 import { SiemJOutputParser } from '../../../models/siemj/siemJOutputParser';
+import { SIEMJVersion } from '../../../models/siemj/siemjManager';
 import { TestFixture } from '../../helper';
 import { Configuration } from '../../../models/configuration';
 
 suite('SiemJOutputParser', () => {
   test('Новый формат вывода siemj ', async () => {
-    const parser = new SiemJOutputParser(Configuration.get());
+    const parser = new SiemJOutputParser(Configuration.get(), SIEMJVersion.First);
 
     const output = `BUILD_EVENT_LOCALIZATION :: [ERROR] Each EventDescriptions entry must be a dict of 2 non-empty elements: C:\\Content\\knowledgebase\\packages\\package\\normalization_formulas\\Login_success\\i18n\\i18n_en.yaml`;
 
@@ -18,7 +19,7 @@ suite('SiemJOutputParser', () => {
   });
 
   test('Новый формат вывода siemj ', async () => {
-    const parser = new SiemJOutputParser(Configuration.get());
+    const parser = new SiemJOutputParser(Configuration.get(), SIEMJVersion.First);
 
     const output = `
 TEST_RULES :: Using 8 threads
@@ -39,7 +40,7 @@ TEST_RULES :: Elapsed time: 43.649 sec`;
   });
 
   test('Прошли все тесты', async () => {
-    const parser = new SiemJOutputParser(Configuration.get());
+    const parser = new SiemJOutputParser(Configuration.get(), SIEMJVersion.First);
 
     const output = `
 TEST_RULES [Err] :: Collected 5 tests.
@@ -53,7 +54,7 @@ TEST_RULES [Err] :: All tests OK`;
   });
 
   test('Сырое событие без конверта', async () => {
-    const parser = new SiemJOutputParser(Configuration.get());
+    const parser = new SiemJOutputParser(Configuration.get(), SIEMJVersion.First);
 
     const output = `
 TEST_RULES [Err] :: Collected 1 tests.
@@ -67,7 +68,7 @@ TEST_RULES [Err] :: Errors found.`;
   });
 
   test('Один тест не прошел', async () => {
-    const parser = new SiemJOutputParser(Configuration.get());
+    const parser = new SiemJOutputParser(Configuration.get(), SIEMJVersion.First);
 
     const output = `
 TEST_RULES [Err] :: Collected 5 tests.
@@ -82,7 +83,7 @@ TEST_RULES :: Expected results are not obtained.`;
   });
 
   test('Одна строка с ошибкой', async () => {
-    const parser = new SiemJOutputParser(Configuration.get());
+    const parser = new SiemJOutputParser(Configuration.get(), SIEMJVersion.First);
 
     const ruleFilePath = TestFixture.getCorrelationFilePath('Active_Directory_Snapshot', 'rule.co');
 
@@ -108,7 +109,7 @@ BUILD_RULES [Err] :: ${ruleFilePath}:5:1: syntax error, unexpected '='`;
   });
 
   test('Одна строка с предупреждением', async () => {
-    const parser = new SiemJOutputParser(Configuration.get());
+    const parser = new SiemJOutputParser(Configuration.get(), SIEMJVersion.First);
 
     const rulePath = TestFixture.getEnrichmentFilePath('MSSQL_user_command', 'rule.en');
     const output = `
