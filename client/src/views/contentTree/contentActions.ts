@@ -20,8 +20,10 @@ export function bindContentActionSelection(read:()=>readonly ContentTreeBaseItem
 export function withContentActionTarget<Args extends unknown[], Result>(
   command: string, action: (...args: Args) => Result
 ): (...args: Args) => Result | undefined;
-export function withContentActionTarget(command: string, action: (...args: unknown[]) => unknown) {
-  return (...args: unknown[]) => {
+export function withContentActionTarget(
+  command: string, action: (...args: unknown[]) => unknown
+): (...args: unknown[]) => unknown {
+  return (...args: unknown[]): unknown => {
     const [target, ...remaining] = args;
     if (!target || typeof target !== 'object' || !('xpTreeShortcut' in target) || target.xpTreeShortcut !== true) {
       return action(...args);

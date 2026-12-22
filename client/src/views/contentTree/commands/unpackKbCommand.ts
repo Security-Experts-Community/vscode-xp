@@ -1,5 +1,4 @@
 import * as fs from 'fs';
-import * as fse from 'fs-extra';
 import * as path from 'path';
 import * as os from 'os';
 import * as vscode from 'vscode';
@@ -16,6 +15,19 @@ import { FileSystemHelper } from '../../../helpers/fileSystemHelper';
 import { Log } from '../../../extension';
 import { ViewCommand } from '../../../models/command/command';
 import { KbHelper } from '../../../helpers/kbHelper';
+import {
+  containedImportPath,
+  decodeImportText,
+  ImportValidationError,
+  inspectUnpackedTree,
+  readImportDestination
+} from '../../../helpers/kbImportSafety';
+import { ContentFileSetWrite, publishContentFileSet } from '../../../helpers/contentFileSetTransaction';
+
+interface UnpackedImportOptions {
+  assertActive?: () => void;
+  confirmOverwrite?: (collisions: readonly string[]) => Promise<boolean>;
+}
 
 export class UnpackKbCommand extends ViewCommand {
   constructor(
@@ -30,7 +42,7 @@ export class UnpackKbCommand extends ViewCommand {
     const knowledgeBasePackagerCli = this.config.getKbPackFullPath();
     if (!this.config.shouldUseDockerToolRunner() && !fs.existsSync(knowledgeBasePackagerCli)) {
       DialogHelper.showError(
-        'Путь к утилите сборке kb-файла задан не верно. Измените его в настройках и повторите попытку'
+        this.config.getMessage('Error.UtilityPathIsIncorrect', knowledgeBasePackagerCli)
       );
       await VsCodeApiHelper.openExtensionSettings(this.config.getExtensionId());
       return;
@@ -47,10 +59,10 @@ export class UnpackKbCommand extends ViewCommand {
     const kbUris = await vscode.window.showOpenDialog({
       canSelectFolders: false,
       canSelectMany: false,
-      filters: { 'Knowledge base (*.kb)': ['kb'] }
+      filters: { [this.config.getMessage('View.Dialogs.KnowledgeBaseFiles')]: ['kb'] }
     });
 
-    if (!kbUris) {
+    if (!kbUris?.length) {
       return;
     }
 
@@ -60,14 +72,18 @@ export class UnpackKbCommand extends ViewCommand {
         cancellable: true
       },
       async (progress, cancellationToken) => {
+        const assertActive = () => {
+          if (cancellationToken.isCancellationRequested) throw new vscode.CancellationError();
+        };
+        if (cancellationToken.isCancellationRequested) return;
         Log.progress(progress, this.config.getMessage('View.ObjectTree.Progress.UnpackKbFile'));
         const kbFilePath = kbUris[0].fsPath;
 
         // Получаем путь к директории пакетов.
-        const packageDirPath = this.selectedPackage.getContentRootPath(Configuration.get());
+        const packageDirPath = this.selectedPackage.getContentRootPath(this.config);
 
         if (!fs.existsSync(packageDirPath)) {
-          DialogHelper.showError(`Не существует такой папки для пакетов`);
+          DialogHelper.showError(this.config.getMessage('View.Dialogs.PackageDirectoryMissing'));
           return;
         }
 
@@ -76,10 +92,11 @@ export class UnpackKbCommand extends ViewCommand {
         Log.debug('Username:', username);
 
         const unpackPackagePath = this.config.getRandTmpSubDirectoryPath();
-        await fs.promises.mkdir(unpackPackagePath, { recursive: true });
+        await fs.promises.mkdir(path.dirname(unpackPackagePath), { recursive: true });
+        // Exclusive ownership: an existing directory/junction is never reused as a new run.
+        await fs.promises.mkdir(unpackPackagePath);
 
-        const kbFileName = path.parse(kbFilePath).name;
-        const outputDirPath = path.join(unpackPackagePath, kbFileName);
+        const outputDirPath = path.join(unpackPackagePath, 'content');
         Log.debug('OutputDirPath: ', outputDirPath);
 
         // Типовая команда выглядит так:
@@ -89,82 +106,165 @@ export class UnpackKbCommand extends ViewCommand {
         const params = [knowledgeBasePackagerCli, 'unpack', '-s', kbFilePath, '-o', outputDirPath];
 
         const cmd = 'dotnet';
-        let executeResult: ExecutionResult;
+        let toolCompleted = false;
         try {
-          executeResult = await this.config.getToolRunner().runTool(cmd, params, {
-            encoding: 'utf-8',
-            outputChannel: this.config.getOutputChannel(),
-            checkCommandBeforeExecution: true,
-            cancellationToken: cancellationToken
+          const executeResult: ExecutionResult = await this.config
+            .getToolRunner()
+            .runTool(cmd, params, {
+              encoding: 'utf-8',
+              outputChannel: this.config.getOutputChannel(),
+              checkCommandBeforeExecution: true,
+              cancellationToken: cancellationToken
+            });
+          toolCompleted = true;
+          assertActive();
+          if (executeResult.isInterrupted) throw new vscode.CancellationError();
+          if (
+            executeResult.exitCode !== 0 ||
+            !executeResult.output.includes(this.SUCCESS_SUBSTRING)
+          ) {
+            DialogHelper.showError(
+              this.config.getMessage(
+                'View.ObjectTree.Message.UnpackKbFile.DefaultErrorAddingEnvelope'
+              )
+            );
+            return;
+          }
+
+          const imported = await UnpackKbCommand.importUnpackedContent(outputDirPath, packageDirPath, {
+            assertActive,
+            confirmOverwrite: async (collisions) => {
+              const replace = this.config.getMessage('View.TestTables.Replace');
+              const decision = await vscode.window.showWarningMessage(
+                this.config.getMessage(
+                  'View.ObjectTree.Message.UnpackKbFile.ConfirmOverwrite',
+                  collisions.length
+                ),
+                { modal: true, detail: collisions.join('\n') },
+                // A modal warning already gets VS Code's own Cancel action.
+                replace
+              );
+              return decision === replace;
+            }
           });
+          if (!imported) return;
+          // The transaction has committed. A late Cancel cannot make that committed import disappear.
+          ContentTreeProvider.refresh();
+          DialogHelper.showInfo(
+            this.config.getMessage('View.ObjectTree.Message.UnpackKbFile.CompletedSuccessfully')
+          );
         } catch (error) {
-          ExceptionHelper.show(
+          if (
+            error instanceof vscode.CancellationError ||
+            (cancellationToken.isCancellationRequested && !toolCompleted)
+          )
+            return;
+          await ExceptionHelper.show(
             error,
-            `Ошибка выполнения команды ${cmd}. Возможно, не был установлены [.NET Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/6.0) или не добавлен путь к нему в переменную PATH`
+            toolCompleted
+              ? this.config.getMessage('View.ObjectTree.Message.UnpackKbFile.ProcessingFailed')
+              : this.config.getMessage('View.Dialogs.DotnetFailed', cmd)
           );
-          return;
+        } finally {
+          // The tool promise settles only after close. This run exclusively owns the scratch root.
+          await fs.promises
+            .rm(unpackPackagePath, { recursive: true, force: true })
+            .catch((error) =>
+              Log.warn(
+                `Could not remove import staging directory '${unpackPackagePath}': ${error.message}`
+              )
+            );
         }
-
-        if (!executeResult.output.includes(this.SUCCESS_SUBSTRING)) {
-          DialogHelper.showError(
-            this.config.getMessage(
-              'View.ObjectTree.Message.UnpackKbFile.DefaultErrorAddingEnvelope'
-            )
-          );
-          return;
-        }
-
-        await UnpackKbCommand.importUnpackedContent(outputDirPath, packageDirPath);
-        ContentTreeProvider.refresh();
-        DialogHelper.showInfo(
-          this.config.getMessage('View.ObjectTree.Message.UnpackKbFile.CompletedSuccessfully')
-        );
       }
     );
   }
 
-  public static async importUnpackedContent(
+  /** Shared UI/MCP staging. Package directory names come from kbpack, including GUIDs. */
+  public static async prepareUnpackedContent(
     outputDirPath: string,
-    packageDirPath: string
-  ): Promise<void> {
+    packageDirPath: string,
+    assertActive?: () => void
+  ): Promise<{ source: string; target: string }[]> {
+    await inspectUnpackedTree(outputDirPath, assertActive);
+    assertActive?.();
     // TODO: Убрать этот фикс, когда починят экспорт из PTKB
     ContentHelper.fixTables(outputDirPath);
 
-    // Меняем новые строки \n для текущей ОС
+    const destinations = new Map([
+      [ContentTreeProvider.PACKAGES_DIRNAME, packageDirPath],
+      [ContentTreeProvider.ROOT_USERS_CONTENT_UNPACKED_DIRNAME, packageDirPath],
+      [ContentTreeProvider.MACRO_DIRNAME, path.join(path.dirname(packageDirPath), ContentTreeProvider.MACRO_DIRNAME)]
+    ]);
+    const files: { source: string; target: string }[] = [];
+    const seen = new Set<string>();
+    for (const source of await inspectUnpackedTree(outputDirPath, assertActive)) {
+      assertActive?.();
+      const [rootName, ...relative] = path.relative(outputDirPath, source).split(path.sep);
+      const destination = destinations.get(rootName.toLowerCase());
+      if (!destination) continue;
+      const target = containedImportPath(destination, relative.join(path.sep));
+      const key = target.toLowerCase();
+      if (seen.has(key)) {
+        throw new ImportValidationError(
+          'unsafe-path', `Imported entries have the same destination: ${target}`
+        );
+      }
+      seen.add(key);
+      files.push({ source, target });
+    }
+    if (!files.length) {
+      throw new ImportValidationError('empty-content', 'The unpacked package contains no importable content');
+    }
+
     Log?.info('Converting new lines to the current OS');
-    const contentFullPaths = FileSystemHelper.getRecursiveFilesSync(outputDirPath);
-    for (const contentFullPath of contentFullPaths) {
-      let content = await FileSystemHelper.readContentFile(contentFullPath);
-      content = KbHelper.convertEOLToCurrOs(content);
-      await fs.promises.writeFile(contentFullPath, content);
+    for (const { source } of files) {
+      assertActive?.();
+      const text = decodeImportText(await fs.promises.readFile(source));
+      if (text === undefined) continue;
+      const normalized = KbHelper.convertEOLToCurrOs(text);
+      if (normalized !== text) {
+        assertActive?.();
+        await fs.promises.writeFile(source, normalized, 'utf8');
+      }
     }
+    assertActive?.();
+    return files;
+  }
 
-    // Сохраняем системные имена каталогов, в том числе GUID.
-    const packagesPath = path.join(outputDirPath, ContentTreeProvider.PACKAGES_DIRNAME);
-    if (fs.existsSync(packagesPath)) {
-      Log?.info('Copying the unpacked package to the target directory');
-      await fse.copy(packagesPath, packageDirPath, { overwrite: true });
+  public static async importUnpackedContent(
+    outputDirPath: string,
+    packageDirPath: string,
+    { assertActive, confirmOverwrite }: UnpackedImportOptions = {}
+  ): Promise<boolean> {
+    const rootContentDirPath = path.dirname(packageDirPath);
+    const files = await UnpackKbCommand.prepareUnpackedContent(outputDirPath, packageDirPath, assertActive);
+    const writes: ContentFileSetWrite[] = [];
+    const collisions: string[] = [];
+    for (const { source, target } of files) {
+      assertActive?.();
+      FileSystemHelper.assertNoDirtyDocuments(target);
+      const content = await fs.promises.readFile(source);
+      const expectedBytes = await readImportDestination(rootContentDirPath, target);
+      if (expectedBytes && !expectedBytes.equals(content)) {
+        collisions.push(path.relative(rootContentDirPath, target));
+      }
+      writes.push({ file: target, content, expectedBytes });
     }
-
-    // Пользовательские правила и директории, которые просто лежат в корне KB.
-    const objectsPackagePath = path.join(
-      outputDirPath,
-      ContentTreeProvider.ROOT_USERS_CONTENT_UNPACKED_DIRNAME
-    );
-    if (fs.existsSync(objectsPackagePath)) {
-      await fse.copy(objectsPackagePath, packageDirPath, { overwrite: true });
+    assertActive?.();
+    if (collisions.length) {
+      const approved = await confirmOverwrite?.(collisions);
+      assertActive?.();
+      if (!approved) return false;
     }
-
-    // Обновляем макросы
-    const macroPackagePath = path.join(outputDirPath, ContentTreeProvider.MACRO_DIRNAME);
-    if (fs.existsSync(macroPackagePath)) {
-      Log?.info('Unpacking macros from a package');
-      const macroDirPath = path.join(
-        path.dirname(packageDirPath),
-        ContentTreeProvider.MACRO_DIRNAME
-      );
-      await fse.copy(macroPackagePath, macroDirPath);
-    }
+    await publishContentFileSet({
+      root: rootContentDirPath,
+      writes,
+      assertCanReplace: () => {
+        assertActive?.();
+        for (const write of writes) FileSystemHelper.assertNoDirtyDocuments(write.file);
+      }
+    });
+    return true;
   }
 
   private readonly SUCCESS_SUBSTRING = 'Knowledge base unpacking completed successfully';

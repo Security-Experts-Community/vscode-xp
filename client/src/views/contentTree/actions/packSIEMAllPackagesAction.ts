@@ -1,140 +1,120 @@
 import * as fs from 'fs';
-import * as os from 'os';
+import { contentMutationMessage } from '../../../helpers/contentMutationMessages';
 import * as fse from 'fs-extra';
 import * as path from 'path';
 import * as vscode from 'vscode';
-
 import { DialogHelper } from '../../../helpers/dialogHelper';
 import { FileSystemHelper } from '../../../helpers/fileSystemHelper';
 import { KbHelper } from '../../../helpers/kbHelper';
 import { Configuration } from '../../../models/configuration';
-import { ExceptionHelper } from '../../../helpers/exceptionHelper';
-import { ContentTreeBaseItem } from '../../../models/content/contentTreeBaseItem';
-import { ContentTreeProvider } from '../contentTreeProvider';
-import { UserSettingsManager } from '../../../models/content/userSettingsManager';
+import { PackAction, hasPackageDescriptor, capturePackageDestination, publishPackedFile, throwIfPackingCanceled, withPackingProgress } from './packAction';
+import { isTransientContentArtifact } from '../../../helpers/transientContentArtifacts';
 
-export class PackSIEMAllPackagesAction {
-  constructor(private config: Configuration) {}
+export class PackSIEMAllPackagesAction implements PackAction {
+  constructor(private config: Configuration, private readonly selected?: string) {}
 
-  private async copyFiles(src: string, dst: string) {
-    return vscode.window.withProgress(
-      {
-        location: vscode.ProgressLocation.Notification,
-        cancellable: true
-      },
-      async (progress) => {
-        await fse.copy(src, dst);
-      }
-    );
+  private async source(root: string): Promise<string> {
+    const name = this.selected;
+    if (name === undefined) return root;
+    const invalid = () => new Error(contentMutationMessage(
+      'Укажите имя существующего пакета из каталога packages.',
+      'Specify the name of an existing package in the packages directory.'));
+    if (typeof name !== 'string' || !name || name !== name.trim() ||
+        name === '.' || name === '..' || /[\\/:]/.test(name) ||
+        isTransientContentArtifact(name)) throw invalid();
+    const entries = await fs.promises.readdir(root, { withFileTypes: true });
+    if (!entries.some(entry => entry.name === name && entry.isDirectory())) throw invalid();
+    const directory = path.join(root, name);
+    if (!await hasPackageDescriptor(directory))
+      throw new Error(this.config.getMessage('View.Dialogs.MissingPackageDescriptor', name));
+    return directory;
   }
 
-  public async run(packagePath: string, emitter: vscode.EventEmitter<string>): Promise<void> {
-    // Выбираем директорию для выгрузки пакета.
-    const packageName = path.basename(packagePath);
+  public async run(packagePath: string, emitter: vscode.EventEmitter<string>, taskToken?: vscode.CancellationToken): Promise<void> {
+    throwIfPackingCanceled(taskToken);
+    const rootName = path.basename(packagePath);
+    const source = await this.source(packagePath);
+    throwIfPackingCanceled(taskToken);
+    const packageName = this.selected ?? rootName;
     const fileInfos = await vscode.window.showSaveDialog({
-      title: `Сохранить пакет как...`,
-      saveLabel: 'Сохранить',
-      filters: { 'Knowledge base (*.kb)': ['kb'] },
+      title: this.config.getMessage('Tasks.SavePackage'),
+      saveLabel: this.config.getMessage('Save'),
+      filters: { [this.config.getMessage('View.Dialogs.KnowledgeBaseFiles')]: ['kb'] },
       defaultUri: vscode.Uri.file(packageName)
     });
+    throwIfPackingCanceled(taskToken);
+    if (!fileInfos) throw new vscode.CancellationError();
 
-    if (!fileInfos) {
-      DialogHelper.showError(this.config.getMessage('No path selected'));
-      return;
-    }
+    const target = path.resolve(fileInfos.fsPath);
+    const baseline = await capturePackageDestination(target);
+    const packager = this.config.getKbPackFullPath();
+    if (!this.config.shouldUseDockerToolRunner() && !fs.existsSync(packager))
+      throw new Error(this.config.getMessage('Tasks.ToolMissing', packager));
 
-    // Удаление существующего файла.
-    const unpackKbFilePath = fileInfos.fsPath;
-    if (fs.existsSync(unpackKbFilePath)) {
-      await fs.promises.unlink(unpackKbFilePath);
-    }
-
-    // Проверка наличия утилиты сборки kb-файлов.
-    const knowledgeBasePackagerCli = this.config.getKbPackFullPath();
-    if (!this.config.shouldUseDockerToolRunner() && !fs.existsSync(knowledgeBasePackagerCli)) {
-      DialogHelper.showError(
-        'Путь к утилите сборки пакетов экспертизы задан не верно. Измените его [в настройках расширения](command:workbench.action.openSettings?["xpConfig.kbtBaseDirectory"]) и повторите попытку'
-      );
-      return;
-    }
-
-    return vscode.window.withProgress(
-      {
-        location: vscode.ProgressLocation.Notification,
-        cancellable: false
-      },
-      async (progress) => {
-        // Выводим описание задачи.
-        progress.report({ message: `Сборка пакетов из директории '${packageName}'` });
-        const tmpSubDirectoryPath = this.config.getRandTmpSubDirectoryPath();
+    return withPackingProgress(this.config.getMessage('Tasks.Packing', packageName), taskToken,
+      async (progress, token) => {
+        const outputRoot = path.resolve(this.config.getOutputDirectoryPath());
+        await fs.promises.mkdir(outputRoot, { recursive: true });
+        throwIfPackingCanceled(token);
+        const scratch = await fs.promises.mkdtemp(path.join(outputRoot, 'packing-'));
         try {
-          // в objects положить пакет для сборки
-          const objectsPackageDirPath = path.join(tmpSubDirectoryPath, packageName);
-          await fs.promises.mkdir(objectsPackageDirPath, { recursive: true });
-
-          emitter.fire(
-            `\n\nXP:: Промежуточный статус: Копируем файлы во временную директорию ${objectsPackageDirPath}. Это может занимать длительное время!\n\n`
-          );
-          await this.copyFiles(packagePath, objectsPackageDirPath);
-          //await fse.copy(packagePath, objectsPackageDirPath);
-          emitter.fire(`\n\nXP:: Промежуточный статус: Файлы скопированы!\n\n`);
-
-          // Меняем новые строки \r\n -> \n
-          const contentfullPaths = FileSystemHelper.getRecursiveFilesSync(objectsPackageDirPath);
-          for (const contentfullPath of contentfullPaths) {
-            let content = await fs.promises.readFile(contentfullPath, 'utf-8');
-            content = KbHelper.convertWindowsEOFToLinux(content);
-            await fs.promises.writeFile(contentfullPath, content);
+          const sourceRoot = path.join(scratch, 'source');
+          const objects = path.join(sourceRoot, rootName);
+          const destination = this.selected === undefined ? objects : path.join(objects, this.selected);
+          progress.report({ message: this.config.getMessage('Tasks.Copying', packageName) });
+          throwIfPackingCanceled(token);
+          // Await all I/O before cleanup, including cancellation that arrived during a copy.
+          if (this.selected !== undefined) await this.source(packagePath);
+          throwIfPackingCanceled(token);
+          await fse.copy(source, destination, { filter: file => !isTransientContentArtifact(path.basename(file)) });
+          throwIfPackingCanceled(token);
+          const files = FileSystemHelper.getRecursiveFilesSync(objects);
+          // A successful CLI exit can still mean that one package was silently omitted.
+          const names = new Set(files.filter(file => /\.(?:xp|co|en|agr|tl|flt)$/i.test(file) ||
+            (path.basename(file) === 'metainfo.yaml' && path.basename(path.dirname(file)) === '_meta'))
+            .map(file => path.relative(objects, file).split(path.sep)[0]));
+          if (!names.size || (this.selected !== undefined && (names.size !== 1 || !names.has(this.selected))))
+            throw new Error(this.config.getMessage('Tasks.PackFailed', packageName));
+          for (const name of names) {
+            throwIfPackingCanceled(token);
+            if (!await hasPackageDescriptor(path.join(objects, name)))
+              throw new Error(this.config.getMessage('View.Dialogs.MissingPackageDescriptor', name));
           }
-
-          const contractsDirPath = path.join(tmpSubDirectoryPath, Configuration.CONTRACTS_DIR_NAME);
-          await fs.promises.mkdir(contractsDirPath, { recursive: true });
-
-          // Проверяем путь к контрактам и копируем их.
-          const taxonomyPath = path.join(contractsDirPath, 'taxonomy');
-          await fs.promises.mkdir(taxonomyPath, { recursive: true });
-          const сontractsDirectoryPath = this.config.getTaxonomyDirPath();
-          await fse.copy(сontractsDirectoryPath, taxonomyPath);
-
-          /** Типовая команда выглядит так:
-           *
-           * kbtools.exe pack -s "c:\src\path" -o "c:\dst\path\packages.kb
-           */
-          emitter.fire(
-            `\n\nXP:: Промежуточный статус: Запущена команда архивации файлов, это может занимать длительное время!\n\n`
-          );
-          emitter.fire(
-            `\n\nXP :: Run command: dotnet ${[
-              knowledgeBasePackagerCli,
-              'pack',
-              '-s',
-              tmpSubDirectoryPath,
-              '-o',
-              unpackKbFilePath
-            ].join(' ')}\n`
-          );
-          const result = await this.config
-            .getToolRunner()
-            .runTool(
-              'dotnet',
-              [knowledgeBasePackagerCli, 'pack', '-s', tmpSubDirectoryPath, '-o', unpackKbFilePath],
-              { encoding: 'utf-8' }
-            );
-          const output = result.output;
-          emitter.fire(output);
-          emitter.fire(`\n\nXP:: Промежуточный статус: Команда выполнена!\n\n`);
-          if (output.includes('Knowledge base package creation completed successfully')) {
-            DialogHelper.showInfo(`Пакет '${packageName}' успешно собран.`);
-            return;
+          for (const file of files) {
+            throwIfPackingCanceled(token);
+            const content = await fs.promises.readFile(file, 'utf-8');
+            throwIfPackingCanceled(token);
+            await fs.promises.writeFile(file, KbHelper.convertWindowsEOFToLinux(content));
           }
-          DialogHelper.showError(
-            `Ошибка сборки пакета '${packageName}'. [Смотри Output](command:xp.commonCommands.showOutputChannel)`
-          );
-        } catch (error) {
-          // TODO: Нужно все внутренние ошибки обрабатывть единообразно
-          DialogHelper.showError(`Внутренняя ошибка расширения.\n ${error.message}.`);
+          const taxonomy = path.join(sourceRoot, Configuration.CONTRACTS_DIR_NAME, 'taxonomy');
+          throwIfPackingCanceled(token);
+          await fse.copy(this.config.getTaxonomyDirPath(), taxonomy);
+          throwIfPackingCanceled(token);
+
+          const stagedResult = path.join(scratch, 'result.kb');
+          const args = [packager, 'pack', '-s', sourceRoot, '-o', stagedResult];
+          emitter.fire('XP:: dotnet ' + args.map(argument => JSON.stringify(argument)).join(' ') + '\r\n');
+          const result = await this.config.getToolRunner().runTool('dotnet', args, {
+            encoding: 'utf-8', cancellationToken: token
+          });
+          if (result.isInterrupted) throw new vscode.CancellationError();
+          throwIfPackingCanceled(token);
+          emitter.fire(result.output);
+          if (result.exitCode !== 0 ||
+            !result.output.includes('Knowledge base package creation completed successfully') ||
+            !fs.existsSync(stagedResult))
+            throw new Error(this.config.getMessage('Tasks.PackFailed', packageName));
+
+          // Do not unlink the previous package; replace it only after a valid result is ready.
+          await publishPackedFile(stagedResult, target, token, baseline);
+          if (!token.isCancellationRequested)
+            await DialogHelper.showInfo(this.config.getMessage('Tasks.PackSucceeded', packageName));
+        } finally {
+          // This exact random directory belongs to this invocation, never to the user.
+          const relative = path.relative(outputRoot, path.resolve(scratch));
+          if (relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative))
+            await fs.promises.rm(scratch, { recursive: true, force: true });
         }
-      }
-    );
+      });
   }
 }

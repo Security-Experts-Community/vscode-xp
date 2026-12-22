@@ -15,33 +15,34 @@ import { UserSettingsManager } from '../../../models/content/userSettingsManager
 import { ViewCommand } from '../../../models/command/command';
 import { Log } from '../../../extension';
 import { JsHelper } from '../../../helpers/jsHelper';
+import { capturePackageDestination, hasPackageDescriptor, publishPackedFile, throwIfPackingCanceled } from '../actions/packAction';
+import { isTransientContentArtifact } from '../../../helpers/transientContentArtifacts';
 
 export class PackKbCommand extends ViewCommand {
   constructor(
     private config: Configuration,
     private selectedPackage: ContentTreeBaseItem,
-    private unpackKbFilePath: string
+    private unpackKbFilePath: string,
+    private readonly options: {headless?: boolean; token?: vscode.CancellationToken} = {}
   ) {
     super();
   }
 
   public async execute(): Promise<void> {
     if (!this.config.isKbOpened()) {
+      if (this.options.headless) throw new Error('The knowledgebase is not open.');
       DialogHelper.showWarning(
         this.config.getMessage('View.ObjectTree.Message.NeedToOpenKnowledgeBase')
       );
       return;
     }
 
-    if (fs.existsSync(this.unpackKbFilePath)) {
-      await fs.promises.unlink(this.unpackKbFilePath);
-    }
-
     // Проверка наличия утилиты сборки kb-файлов.
     const knowledgeBasePackagerCli = this.config.getKbPackFullPath();
     if (!this.config.shouldUseDockerToolRunner() && !fs.existsSync(knowledgeBasePackagerCli)) {
+      if (this.options.headless) throw new Error('kbpack was not found: ' + knowledgeBasePackagerCli);
       DialogHelper.showError(
-        `Путь к утилите сборки kb-файла задан не верно. Проверьте корректность [пути к KBT](command:workbench.action.openSettings?["xpConfig.kbtBaseDirectory"]) или загрузите актуальную версию [отсюда](https://github.com/vxcontrol/xp-kbt/releases), распакуйте и задайте путь к директории [в настройках](command:workbench.action.openSettings?["xpConfig.kbtBaseDirectory"])`
+        this.config.getMessage('Error.UtilityPathIsIncorrect', knowledgeBasePackagerCli)
       );
       return;
     }
@@ -52,39 +53,43 @@ export class PackKbCommand extends ViewCommand {
       const packageContentPrefix = packageContentPrefixRegExp[1];
       const currentContentPrefix = this.config.getContentPrefix();
 
-      if (packageContentPrefix !== currentContentPrefix) {
+      if (packageContentPrefix !== currentContentPrefix && !this.options.headless) {
         DialogHelper.showWarning(
-          `Имя поставщика ${currentContentPrefix} не соответствует ObjectId пакета ${packageObjectId}, возможны проблемы при его установке в продукт. Смените имя поставщика или ObjectId пакета`
+          this.config.getMessage(
+            'View.Dialogs.ContentPrefixMismatch',
+            currentContentPrefix,
+            packageObjectId
+          )
         );
       }
-    } else {
-      DialogHelper.showWarning(`Не удалось выделить префикс контента из ObjectId пакета`);
+    } else if (!this.options.headless) {
+      DialogHelper.showWarning(this.config.getMessage('View.Dialogs.ContentPrefixMissing'));
     }
 
-    return vscode.window.withProgress(
-      {
-        location: vscode.ProgressLocation.Notification,
-        cancellable: false
-      },
-      async (progress) => {
+    return this.runTask(
+      async (progress, cancellationToken) => {
+        const outputRoot = path.resolve(this.config.getOutputDirectoryPath());
+        let scratchDirectoryPath: string | undefined;
         try {
+          throwIfPackingCanceled(cancellationToken);
+          const baseline = await capturePackageDestination(this.unpackKbFilePath);
           // Выводим описание задачи.
           const packageDirPath = this.selectedPackage.getDirectoryPath();
           const packageName = path.basename(packageDirPath);
-          progress.report({ message: `Сборка пакета '${packageName}'` });
+          progress.report({
+            message: this.config.getMessage('View.Dialogs.PackProgress', packageName)
+          });
 
           // Полезно, если путь к директории временных файлов (в домашней директории) будет сокращен тильдой.
           const username = os.userInfo().username;
           Log.info('Username:', username);
 
           // Исправляем системный путь с тильдой, утилита такого пути не понимает
-          let tmpPackageDirectoryPath = this.config.getRandTmpSubDirectoryPath();
-          tmpPackageDirectoryPath = FileSystemHelper.resolveTildeWindowsUserHomePath(
-            tmpPackageDirectoryPath,
-            username
-          );
-
-          await fs.promises.mkdir(tmpPackageDirectoryPath, { recursive: true });
+          await fs.promises.mkdir(outputRoot, { recursive: true });
+          scratchDirectoryPath = await fs.promises.mkdtemp(path.join(outputRoot, 'pack-'));
+          const tmpPackageDirectoryPath = path.join(scratchDirectoryPath, 'source');
+          const stagedOutputPath = path.join(scratchDirectoryPath, 'package.kb');
+          await fs.promises.mkdir(tmpPackageDirectoryPath);
 
           // в objects положить пакет для сборке
           const objectsPackageDirPath = path.join(
@@ -93,11 +98,22 @@ export class PackKbCommand extends ViewCommand {
             packageName
           );
           await fs.promises.mkdir(objectsPackageDirPath, { recursive: true });
-          await fse.copy(packageDirPath, objectsPackageDirPath);
+          // Transaction/recovery leftovers (old rule copies with their ObjectId) are not content.
+          await fse.copy(packageDirPath, objectsPackageDirPath, { filter: (source) => !isTransientContentArtifact(path.basename(source)) });
+          throwIfPackingCanceled(cancellationToken);
+
+          // Validate the actual staged snapshot, including UI runs and changes after preview.
+          if (!await hasPackageDescriptor(objectsPackageDirPath)) {
+            const message = this.config.getMessage('View.Dialogs.MissingPackageDescriptor', packageName);
+            if (this.options.headless) throw new Error(message);
+            DialogHelper.showWarning(message);
+            return;
+          }
 
           // Меняем новые строки \r\n -> \n
           const contentFullPaths = FileSystemHelper.getRecursiveFilesSync(objectsPackageDirPath);
           for (const contentFullPath of contentFullPaths) {
+            throwIfPackingCanceled(cancellationToken);
             let content = await fs.promises.readFile(contentFullPath, 'utf-8');
             content = KbHelper.convertWindowsEOFToLinux(content);
             await fs.promises.writeFile(contentFullPath, content);
@@ -125,40 +141,87 @@ export class PackKbCommand extends ViewCommand {
           const originString = JsHelper.formatJsonObject(originObject);
           const originsDstDirPath = path.join(originsDirPath, PackKbCommand.ORIGIN_FILENAME);
           await fs.promises.writeFile(originsDstDirPath, originString);
+          throwIfPackingCanceled(cancellationToken);
 
           // Типовая команда выглядит так:
           // dotnet kbpack.dll pack -s "c:\tmp\pack" -o "c:\tmp\pack\Esc.kb"
           Log.info('TmpPackageDirectoryPath: ', tmpPackageDirectoryPath);
-          const output = await this.config.getToolRunner().runTool(
-            'dotnet',
-            [
-              knowledgeBasePackagerCli,
-              'pack',
-              '-s',
-              tmpPackageDirectoryPath,
-              '-o',
-              this.unpackKbFilePath
-            ],
-            {
-              encoding: 'utf-8',
-              outputChannel: this.config.getOutputChannel()
-            }
-          );
+          const output = await this.config
+            .getToolRunner()
+            .runTool(
+              'dotnet',
+              [
+                knowledgeBasePackagerCli,
+                'pack',
+                '-s',
+                tmpPackageDirectoryPath,
+                '-o',
+                stagedOutputPath
+              ],
+              {
+                encoding: 'utf-8',
+                outputChannel: this.config.getOutputChannel(),
+                cancellationToken, cwd: scratchDirectoryPath,
+                env: {TEMP: scratchDirectoryPath, TMP: scratchDirectoryPath, TMPDIR: scratchDirectoryPath}
+              }
+            );
 
-          if (output.output.includes(this.successSubstring)) {
-            DialogHelper.showInfo(`Пакет '${packageName}' успешно собран`);
+          if (output.isInterrupted) throw new vscode.CancellationError();
+          throwIfPackingCanceled(cancellationToken);
+          if (
+            output.exitCode === 0 &&
+            output.output.includes(this.successSubstring) &&
+            fs.existsSync(stagedOutputPath)
+          ) {
+            await publishPackedFile(stagedOutputPath, this.unpackKbFilePath, cancellationToken, baseline);
+            if (!this.options.headless) DialogHelper.showInfo(
+              this.config.getMessage('View.Dialogs.PackSucceeded', packageName)
+            );
             return;
           }
 
-          DialogHelper.showError(
-            `Ошибка сборки пакета '${packageName}'. [Смотри Output](command:xp.commonCommands.showOutputChannel)`
-          );
+          if (this.options.headless) throw new Error(this.config.getMessage('View.Dialogs.PackFailed', packageName));
+          DialogHelper.showError(this.config.getMessage('View.Dialogs.PackFailed', packageName));
           this.config.getOutputChannel().show();
         } catch (error) {
-          ExceptionHelper.show(error, 'Внутренняя ошибка расширения');
+          if (this.options.headless) throw error;
+          if (
+            cancellationToken.isCancellationRequested ||
+            error instanceof vscode.CancellationError
+          ) {
+            DialogHelper.showInfo(this.config.getMessage('OperationWasAbortedByUser'));
+          } else {
+            ExceptionHelper.show(error, this.config.getMessage('UnexpectedError'));
+          }
+        } finally {
+          if (scratchDirectoryPath) {
+            const root = await fs.promises.realpath(outputRoot);
+            const target = await fs.promises.realpath(scratchDirectoryPath);
+            const relative = path.relative(root, target);
+            if (
+              relative &&
+              relative !== '..' &&
+              !relative.startsWith('..' + path.sep) &&
+              !path.isAbsolute(relative) &&
+              !(await fs.promises.lstat(scratchDirectoryPath)).isSymbolicLink()
+            ) {
+              await fs.promises.rm(scratchDirectoryPath, { recursive: true, force: true });
+            } else {
+              Log.warn(
+                `Refusing to clean an unexpected package scratch directory: ${scratchDirectoryPath}`
+              );
+            }
+          }
         }
       }
     );
+  }
+
+  private async runTask(task: (progress: vscode.Progress<{message?: string}>, token: vscode.CancellationToken) => Promise<void>): Promise<void> {
+    if (!this.options.headless) return vscode.window.withProgress({location: vscode.ProgressLocation.Notification, cancellable: true}, task);
+    const cancellation = this.options.token ? undefined : new vscode.CancellationTokenSource();
+    try {await task({report() {}}, this.options.token ?? cancellation!.token);}
+    finally {cancellation?.dispose();}
   }
 
   public static ORIGIN_FILENAME = 'origins.json';
