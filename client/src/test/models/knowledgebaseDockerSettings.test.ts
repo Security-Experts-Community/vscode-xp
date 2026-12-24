@@ -116,19 +116,40 @@ suite('Docker settings of the nested knowledge base', () => {
     assert.equal(profile.configuration(local), local);
   });
 
-  test('ignores malformed JSON, another KB, source output and a linked settings file', () => {
-    for (const text of ['{"xpConfig.docker.containerName":"bad",', JSON.stringify({
+  test('ignores malformed JSON', () => {
+    fs.writeFileSync(file, '{"xpConfig.docker.containerName":"bad",');
+    assert.equal(load().configuration(base), base);
+  });
+
+  test('ignores settings for another knowledge base', () => {
+    fs.writeFileSync(file, JSON.stringify({
       'xpConfig.docker.workspaceHostPath': parent, 'xpConfig.docker.containerName': 'wrong'
-    }), JSON.stringify({
+    }));
+    assert.equal(load().configuration(base), base);
+  });
+
+  test('ignores settings that put output in the source directory', () => {
+    fs.writeFileSync(file, JSON.stringify({
       'xpConfig.docker.containerName': 'bad', 'xpConfig.outputDirectoryPath': path.join(root, 'packages')
-    })]) {
-      fs.writeFileSync(file, text);
-      assert.equal(load().configuration(base), base);
-    }
+    }));
+    assert.equal(load().configuration(base), base);
+  });
+
+  test('reads a regular settings file and rejects it once it has a hard link', () => {
+    assert.equal(load().configuration(base).get('docker.containerName'), 'nested');
+    fs.linkSync(file, path.join(parent, 'other.json'));
+    assert.equal(load().configuration(base), base);
+  });
+
+  test('ignores a symbolic link to a settings file', function () {
     const outside = path.join(parent, 'other.json');
-    fs.writeFileSync(outside, '{"xpConfig.docker.containerName":"other"}');
-    fs.unlinkSync(file);
-    fs.symlinkSync(outside, file);
+    fs.renameSync(file, outside);
+    try {
+      fs.symlinkSync(outside, file, 'file');
+    } catch (error) {
+      if (process.platform === 'win32' && error.code === 'EPERM') return this.skip();
+      throw error;
+    }
     assert.equal(load().configuration(base), base);
   });
 

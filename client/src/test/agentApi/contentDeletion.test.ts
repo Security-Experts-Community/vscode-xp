@@ -2,6 +2,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import * as vscode from 'vscode';
 
 import { ContentAuthoringService, ContentMutationRequest } from '../../agentApi/contentAuthoringService';
 import { OperationCoordinator } from '../../agentApi/operationCoordinator';
@@ -62,7 +63,7 @@ suite('MCP content deletion', () => {
     await assert.rejects(apply(), { code: 'INVALID_ARGUMENT' });
     assert.deepStrictEqual(calls, []);
     assert.strictEqual((await apply(snapshot.etag)).result, 'deleted');
-    assert.deepStrictEqual(calls, [{ path: owner, options: { recursive: true, useTrash: true } }]);
+    assert.deepStrictEqual(calls, [{ path: vscode.Uri.file(owner).fsPath, options: { recursive: true, useTrash: true } }]);
   });
 
   test('rejects additions, same-size edits, removals and new empty directories', async () => {
