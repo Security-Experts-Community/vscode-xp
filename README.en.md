@@ -37,7 +37,7 @@ Details in the project repository.
 
 `xpConfig.kbtVersionsDirectory` points to a folder containing unpacked KBT versions. By default, the extension looks in `${xpGlobalStorage}/kbt`. Each version is in a subfolder such as `kbt.28.1`. In local mode, you can select a version from the status bar. The extension saves the selected KBT path and the paths to the language server and formatter it finds. To use a separately unpacked distribution, set `xpConfig.kbtBaseDirectory` to its folder.
 
-The `${xpGlobalStorage}/` prefix points to the XP folder in your VS Code profile (`User/globalStorage/securityexpertscommunity.xp`). Use it for KBT, the external language server, the formatter and the local output folder. After you move the profile, XP resolves these paths at the new location. XP replaces the old `${globalStorage}/` prefix with `${xpGlobalStorage}/` when migrating settings.
+The `${xpGlobalStorage}/` prefix points to the VSCode-XP folder in your VS Code profile (`User/globalStorage/securityexpertscommunity.xp`). Use it for KBT, the external language server, the formatter and the local output folder. After you move the profile, the extension resolves these paths at the new location. The extension replaces the old `${globalStorage}/` prefix with `${xpGlobalStorage}/` when migrating settings.
 
 To check the paths after selecting a KBT version or moving a profile, follow these steps.
 
@@ -76,7 +76,7 @@ If the automatic notification was dismissed or you want to rerun setup later, us
 - the container needs network access and root privileges;
 - the downloaded archive is not verified against a checksum yet.
 
-In local mode, XP data is stored in `${xpGlobalStorage}/output` by default. In Docker mode, the default is `tmp/xp-output` under the knowledge base root on the host. This corresponds to `<knowledge base path>/tmp/xp-output` in the container. To use a custom output folder in Docker mode, mount it in the container and set its host path in `xpConfig.outputDirectoryPath` and its container path in `xpConfig.docker.outputDirectoryPath`. The output channel shows mapped paths on the host.
+In local mode, VSCode-XP data is stored in `${xpGlobalStorage}/output` by default. In Docker mode, the default is `tmp/xp-output` under the knowledge base root on the host. This corresponds to `<knowledge base path>/tmp/xp-output` in the container. To use a custom output folder in Docker mode, mount it in the container and set its host path in `xpConfig.outputDirectoryPath` and its container path in `xpConfig.docker.outputDirectoryPath`. The output channel shows mapped paths on the host.
 
 When you open a trusted parent folder such as `Work`, the extension looks for Docker settings in `Work/knowledgebase/.vscode/settings.json`. If the settings pass validation and select Docker mode, values for `xpConfig.docker.*`, `xpConfig.toolExecutionMode` and `xpConfig.outputDirectoryPath` in this file take precedence for the selected knowledge base. Other settings come from VS Code. If set, `xpConfig.docker.workspaceHostPath` must point to the selected knowledge base.
 
@@ -137,36 +137,36 @@ Reload the VS Code window after changing the mode or server path. Builds and tes
 
 #### Taxonomy and translated suggestions
 
-XPLang in Docker reads the taxonomy and translations directly from KBT. The extension sends container paths to the server and keeps host paths in VS Code settings.
+When you open a project or select a KBT version, VSCode-XP passes paths for the taxonomy, translations and table list schema directly to XPLang. It does not write these paths to user or workspace settings.
 
-For XPLang on the host, the extension updates `xplang_ls.taxonomy_path` (the `taxonomy.json` file) and `xplang_ls.taxonomy_i18n_path` (the `i18n` translations folder). Local mode uses the selected KBT distribution. In Docker mode, the extension copies these files from the container to `lsp/taxonomy` on the host.
+XPLang in the container reads `taxonomy.json` and the `i18n` folder directly from KBT. XPLang on the host uses the selected local KBT installation. If KBT runs in Docker and XPLang runs on the host, the extension copies the taxonomy and translations to `lsp/taxonomy` on the host.
 
-When you open just `formula.xp`, the extension updates user settings. With a folder or workspace open, it also updates workspace settings. To check the result, trigger completion for the `action` field. If KBT provides a translation, the suggestion includes a description in your interface language.
+To check the result, trigger completion for the `action` field. If KBT provides a translation, the suggestion includes a description in your interface language.
 
 #### Table list schema
 
 `xplang_ls.schema_path` points to the table list schema on the host. The extension keeps a custom path if the file exists. The default is `lsp/schema.json` in the data folder for the current knowledge base. For XPLang in Docker, choose a file in the mounted knowledge base or output folder. The extension sends the corresponding container path to the server.
 
-If the `lsp` folder has no schema yet, XP looks in the previous output folder inside the knowledge base. XP imports a schema from a shared output folder only if the workspace settings already point to that schema. If no schema is available, XP creates a file containing an empty object `{}`. To populate it, run **VSCode-XP: Compile All Rules and Lists** from the Command Palette. A successful build updates the schema. A failed build or a cache cleanup leaves the last working schema intact.
+In a trusted workspace, the extension restores the generated schema if it is missing, empty or damaged. To update the schema, run **VSCode-XP: Compile All Rules and Lists** from the Command Palette. A failed build or a cache cleanup leaves the last working schema intact.
 
 ### Data storage and cache cleanup
 
-XP creates an `xp-<id>` folder for each knowledge base under `xpConfig.outputDirectoryPath`. The ID depends on the knowledge base path, so copies in different folders use separate files.
+VSCode-XP creates an `xp-<id>` folder for each knowledge base under `xpConfig.outputDirectoryPath`. The ID depends on the knowledge base path, so copies in different folders use separate files.
 
 | Folder | Contents and retention |
 | --- | --- |
 | `lsp` | The table list schema and the taxonomy copied from Docker persist across restarts |
-| `cache` | Graphs and table lists persist across restarts. With `xpConfig.integrationTests.buildCache` enabled, XP checks source files, the KBT version and cached files before reusing them |
-| `runs` | Working files, SIEMJ configurations and test reports. On startup, XP removes temporary files from ended sessions |
-| `results` | Normalization, correlation and localization outputs. On startup, XP removes results older than seven days from ended sessions |
+| `cache` | Graphs and table lists persist across restarts. With `xpConfig.integrationTests.buildCache` enabled, the extension checks source files, the KBT version and cached files before reusing them |
+| `runs` | Working files, SIEMJ configurations and test reports. On startup, the extension removes temporary files from ended sessions |
+| `results` | Normalization, correlation and localization outputs. On startup, the extension removes results older than seven days from ended sessions |
 
 To free up space for the current knowledge base, follow these steps.
 
-1. Copy any results you need for longer than seven days outside the XP data folder.
+1. Copy any results you need for longer than seven days outside the VSCode-XP data folder.
 2. In the Command Palette, run **VSCode-XP: Clear XP cache and temporary files**.
 3. Select the cache, temporary files or results. Confirm if you chose results. Manual cleanup removes results from ended sessions regardless of age.
 
-After you clear the cache, XP rebuilds the required graphs the next time you run tests. Files in the previous output layout remain on disk.
+After you clear the cache, the extension rebuilds the required graphs the next time you run tests. Files in the previous output layout remain on disk.
 
 ## Event processing
 
@@ -176,10 +176,10 @@ Use one window to check which events your [normalization formulas](https://githu
 2. Choose an event source.
    - On the **Text** tab, paste one event per line.
    - On the **Files** tab, select **Choose Files…** and choose text files with one event per line or EVTX logs.
-3. If any text events lack envelopes, select a MIME type such as `text/plain` under **Wrap Events**. XP preserves existing envelopes and converts EVTX logs automatically.
+3. If any text events lack envelopes, select a MIME type such as `text/plain` under **Wrap Events**. The extension preserves existing envelopes and converts EVTX logs automatically.
 4. Select **Normalize** or **Correlate**. If prompted during normalization, choose the content root with the formulas you want to test.
 
-After normalization, XP shows counts for normalized and unmatched events. You can open each group separately. After correlation, XP groups results by content root. If any rules matched, select **Open Correlated Events** to open the result file in a separate tab.
+After normalization, the extension shows counts for normalized and unmatched events. You can open each group separately. After correlation, the extension groups results by content root. If any rules matched, select **Open Correlated Events** to open the result file in a separate tab.
 
 ## Tests, results and content checks
 
