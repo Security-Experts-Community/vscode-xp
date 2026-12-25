@@ -110,6 +110,7 @@
     "View.ObjectTree.Progress.BuildAllWlds": "Compiling all WLD files",
 
     "View.ObjectTree.Progress.UnpackKbFile": "Importing the pack",
+    "View.ObjectTree.Message.InvalidPackageName": "Could not read the package name from {0}. Check the Name field.",
     "View.ObjectTree.Message.UnpackKbFile.CompletedSuccessfully": "The pack is imported",
     "View.ObjectTree.Message.UnpackKbFile.DefaultErrorAddingEnvelope": "Could not import the pack. You can refer to [output data](command:xp.commonCommands.showOutputChannel) and ask for advice in the [Telegram chat](https://t.me/s3curity_experts_community/75).",
 

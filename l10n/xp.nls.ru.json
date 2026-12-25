@@ -110,6 +110,7 @@
     "View.ObjectTree.Progress.BuildAllWlds": "Компиляция всех WLD-файлов",
 
     "View.ObjectTree.Progress.UnpackKbFile": "Импорт пакета",
+    "View.ObjectTree.Message.InvalidPackageName": "Не удалось прочитать название пакета из файла {0}. Проверьте поле Name.",
     "View.ObjectTree.Message.UnpackKbFile.CompletedSuccessfully": "Пакет импортирован",
     "View.ObjectTree.Message.UnpackKbFile.DefaultErrorAddingEnvelope": "Не удалось импортировать пакет. Вы можете посмотреть [выходные данные](command:xp.commonCommands.showOutputChannel) и задать вопрос [в Telegram-чате](https://t.me/s3curity_experts_community/75)",
 

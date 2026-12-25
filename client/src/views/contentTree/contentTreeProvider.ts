@@ -676,20 +676,41 @@ export class ContentTreeProvider implements vscode.TreeDataProvider<ContentTreeB
     }
   }
 
-  private watchKnowledgebase(context: vscode.ExtensionContext): void {
+  watchKnowledgebase(
+    context: Pick<vscode.ExtensionContext, 'subscriptions'>,
+    workspace: Pick<
+      typeof vscode.workspace,
+      'createFileSystemWatcher' | 'onDidSaveTextDocument'
+    > = vscode.workspace
+  ): void {
     if (!this.knowledgebaseDirectoryPath) {
       return;
     }
 
-    const watcher = vscode.workspace.createFileSystemWatcher(
+    const watcher = workspace.createFileSystemWatcher(
       new vscode.RelativePattern(vscode.Uri.file(this.knowledgebaseDirectoryPath), '**/*')
     );
     context.subscriptions.push(watcher);
 
-    // Изменение содержимого файлов только сбрасывает кеш, а появление и удаление файлов меняет структуру дерева.
+    // Изменение локализации пакета меняет подпись в дереве даже при сохранении файла на месте.
     watcher.onDidCreate((uri) => this.onKnowledgebaseChanged(uri, true));
     watcher.onDidDelete((uri) => this.onKnowledgebaseChanged(uri, true));
-    watcher.onDidChange((uri) => this.onKnowledgebaseChanged(uri, false));
+    watcher.onDidChange((uri) =>
+      this.onKnowledgebaseChanged(uri, ContentFolder.isPackageLocalizationFile(uri.fsPath))
+    );
+
+    // Для новых каталогов файловый наблюдатель может пропустить изменение локализации.
+    context.subscriptions.push(
+      workspace.onDidSaveTextDocument(({ uri }) => {
+        if (
+          uri.scheme === 'file' &&
+          ContentFolder.isPackageLocalizationFile(uri.fsPath) &&
+          FileSystemHelper.isSubPath(uri.fsPath, this.knowledgebaseDirectoryPath)
+        ) {
+          this.onKnowledgebaseChanged(uri, true);
+        }
+      })
+    );
   }
 
   private onKnowledgebaseChanged(uri: vscode.Uri, structureChanged: boolean): void {
@@ -710,7 +731,7 @@ export class ContentTreeProvider implements vscode.TreeDataProvider<ContentTreeB
       if (this.pendingStructureChange) {
         this.pendingStructureChange = false;
         this.refresh();
-        Log.debug('The object tree was updated after files were created or deleted');
+        Log?.debug('The object tree was updated after changes in the knowledge base');
       }
     }, ContentTreeProvider.CHANGES_DEBOUNCE_MS);
   }

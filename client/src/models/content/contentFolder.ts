@@ -4,7 +4,11 @@ import * as fs from 'fs';
 import * as fse from 'fs-extra';
 
 import { FileSystemHelper } from '../../helpers/fileSystemHelper';
+import { YamlHelper } from '../../helpers/yamlHelper';
+import { Log } from '../../extension';
+import { Configuration } from '../configuration';
 import { ContentTreeBaseItem } from './contentTreeBaseItem';
+import { Localization } from './localization';
 import { XpException } from '../xpException';
 import { MetaInfo } from '../metaInfo/metaInfo';
 
@@ -22,6 +26,8 @@ export enum ContentFolderType {
 }
 
 export class ContentFolder extends ContentTreeBaseItem {
+  private static readonly guid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
   public getObjectType(): string {
     throw new Error('Method not implemented.');
   }
@@ -84,7 +90,8 @@ export class ContentFolder extends ContentTreeBaseItem {
 
   public static async create(
     directoryPath: string,
-    newFolderType: ContentFolderType
+    newFolderType: ContentFolderType,
+    language = vscode.env.language
   ): Promise<ContentFolder> {
     if (!fs.existsSync(directoryPath)) {
       throw new XpException(`Директория '${directoryPath}' не существует.`);
@@ -108,11 +115,69 @@ export class ContentFolder extends ContentTreeBaseItem {
     if (fs.existsSync(packageMetaInfoPath)) {
       const metaInfo = await MetaInfo.fromFile(packageMetaInfoPath);
       contentFolder.setMetaInfo(metaInfo);
+
+      // У пакетов из старых версий SIEM системным именем может быть GUID.
+      // Локализация меняет только подпись. Путь и имя для сборки берём с диска.
+      if (newFolderType === ContentFolderType.PackageFolder && this.guid.test(name)) {
+        const label = await this.readPackageLabel(packageMetaInfoPath, language);
+        if (label) {
+          contentFolder.setLabel(label);
+          contentFolder.description = metaInfo.getObjectId();
+          contentFolder.tooltip = directoryPath;
+        }
+      }
     }
 
     // Задаем тип директории.
     contentFolder.contextValue = ContentFolderType[newFolderType];
     return contentFolder;
+  }
+
+  public static isPackageLocalizationFile(filePath: string): boolean {
+    const file = path.basename(filePath);
+    if (
+      file !== Localization.RU_LOCALIZATION_FILENAME &&
+      file !== Localization.EN_LOCALIZATION_FILENAME
+    ) {
+      return false;
+    }
+
+    const i18n = path.dirname(filePath);
+    const meta = path.dirname(i18n);
+    return (
+      path.basename(i18n) === Localization.LOCALIZATIONS_DIRNAME &&
+      path.basename(meta) === this.PACKAGE_METAINFO_DIRNAME &&
+      this.guid.test(path.basename(path.dirname(meta)))
+    );
+  }
+
+  private static async readPackageLabel(
+    metaPath: string,
+    language: string
+  ): Promise<string | undefined> {
+    const ru = Localization.RU_LOCALIZATION_FILENAME;
+    const en = Localization.EN_LOCALIZATION_FILENAME;
+    const files = /^ru(?:-|$)/i.test(language) ? [ru, en] : [en, ru];
+
+    for (const file of files) {
+      const filePath = path.join(metaPath, Localization.LOCALIZATIONS_DIRNAME, file);
+      try {
+        const value = YamlHelper.parse(await FileSystemHelper.readContentFile(filePath))?.Name;
+        const label = typeof value === 'string' ? value.trim() : '';
+        if (label && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(label) && !label.split(/[\\/]/).includes('..')) {
+          return label;
+        }
+      } catch (error) {
+        if (error.code === 'ENOENT') {
+          continue;
+        }
+      }
+      Log?.warn(
+        Configuration.get().getMessage('View.ObjectTree.Message.InvalidPackageName', filePath)
+      );
+    }
+
+    return undefined;
   }
 
   private oldName = undefined;

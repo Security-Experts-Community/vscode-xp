@@ -21,6 +21,8 @@ export class SortHelper {
       return lIsSystem ? -1 : 1;
     }
 
-    return l.getName().localeCompare(r.getName());
+    const left = typeof l.label === 'string' ? l.label : l.getName();
+    const right = typeof r.label === 'string' ? r.label : r.getName();
+    return left.localeCompare(right) || l.getName().localeCompare(r.getName());
   }
 }
