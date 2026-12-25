@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as crypto from 'crypto';
 import * as vscode from 'vscode';
 import { containsOutputPath, overlapsContent, resolveOutputPath } from '../../helpers/outputLocation';
+import { isWithinRepositoryPath as within } from '../../helpers/repositoryPaths';
 import type { Configuration } from '../configuration';
 import { OwnedRuntimeRegistry, OwnedRuntimeLease, OwnedRuntimeKind, pinOwnedRuntimePaths } from './ownedRuntime';
 
@@ -25,8 +26,7 @@ function refreshOpenDocumentPins(): void {
       documentReaders.add(WeakReference?new WeakReference(document):{deref:()=>document});
   }
 }
-const within = (root: string, file: string) => { const value = path.relative(path.resolve(root), path.resolve(file));
-  return !value || !path.isAbsolute(value) && value !== '..' && !value.startsWith('..'+path.sep); };
+
 function protectedPaths(config: Configuration): string[] {
   const paths: string[] = [];
   try { paths.push(...config.getContentRoots()); } catch { /* Headless facades may have no workspace. */ }

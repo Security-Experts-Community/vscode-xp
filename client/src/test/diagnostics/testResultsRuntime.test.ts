@@ -36,6 +36,22 @@ suite('Run rule tests с каталогом Docker в активной базе'
 
   teardown(() => fs.rmSync(directory, { recursive: true, force: true }));
 
+  test('Пути к базам, отличающиеся регистром, совпадают только в Windows', () => {
+    output = path.join(directory, 'shared-output');
+    const first = testResultsRuntime(config, kb, true).output;
+    const second = testResultsRuntime(config, path.join(directory, 'KB'), true).output;
+    assert.equal(first === second, process.platform === 'win32');
+  });
+
+  test('Диагностика не создаёт каталоги под ссылкой за пределами базы', () => {
+    const target = path.join(directory, 'target');
+    const link = path.join(directory, 'link');
+    fs.mkdirSync(target);
+    fs.symlinkSync(target, link, 'junction');
+    assert.throws(() => createDiagnosticConfiguration(config, kb, path.join(link, 'runs')));
+    assert.deepEqual(fs.readdirSync(target), []);
+  });
+
   test('Запуск и повтор используют один каталог, кэш и настройки Docker', async () => {
     for (output of [output, path.join(kb, 'build', 'custom-results')]) {
       const runtime = testResultsRuntime(config, kb, true);
@@ -57,7 +73,7 @@ suite('Run rule tests с каталогом Docker в активной базе'
   });
 
   test('Снимки, диагностика и другая база не получают доступ к выводу активной базы', () => {
-    assert.throws(() => diagnosticOutputDirectory(config, kb, 'diagnostics'));
+    assert.throws(() => diagnosticOutputDirectory(config, kb, 'diagnostics'), /Error\.DockerDiagnosticsOutput/);
     assert.throws(() => createDiagnosticConfiguration(config, kb, output));
     assert.throws(() => testResultsRuntime(config, kb));
     assert.throws(() => testResultsRuntime(config, path.join(directory, 'another'), true));

@@ -1,11 +1,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { Configuration } from '../models/configuration';
+import { isWithinRepositoryPath as contains } from './repositoryPaths';
 
-export function contains(parent: string, candidate: string): boolean {
-  const relative = path.relative(parent, candidate);
-  return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
-}
+export { contains };
 
 export function resolveOutputPath(candidate: string): string {
   let current = path.resolve(candidate);

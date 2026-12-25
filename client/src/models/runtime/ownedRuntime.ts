@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { resolveOutputPath } from '../../helpers/outputLocation';
+import { isWithinRepositoryPath as inside } from '../../helpers/repositoryPaths';
 
 export type OwnedRuntimeKind = 'sdk-config' | 'sdk-cache' | 'integration-results' | 'event-results' | 'template' | 'git-snapshot';
 export interface OwnedRuntimeLease { directory: string; isOwned(): boolean; release(remove?: boolean): Promise<void>; }
@@ -24,10 +25,6 @@ const activeRemovals = new Set<string>();
 const pins = new Map<string, Set<OwnerReference>>();
 const ownerPins = new WeakMap<object, Set<string>>();
 const canonical = (file: string) => process.platform === 'win32' ? path.resolve(file).toLowerCase() : path.resolve(file);
-const inside = (root: string, file: string) => {
-  const relative = path.relative(path.resolve(root), path.resolve(file));
-  return !relative || !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep);
-};
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code !== 'ESRCH'; } };
 
 function isRuntimePath(output: string, directory: string, kind?: OwnedRuntimeKind): boolean {

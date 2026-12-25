@@ -2,17 +2,22 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import * as crypto from 'crypto';
-import * as vscode from 'vscode';
+import type * as vscode from 'vscode';
 import { Configuration } from '../configuration';
 import { ToolRunner, ToolRunOptions } from '../../tools/toolRunner';
 import { isWithinRepositoryPath as isWithinDirectory } from '../../helpers/repositoryPaths';
 import { resolveOutputPath } from '../../helpers/outputLocation';
 import { workspaceDockerOutput } from '../runtime/configurationRuntime';
+import { canonicalSourcePath } from '../siemj/integrationBuildPlan';
 
 export { isWithinDirectory };
 
 // Read a composed facade's path without invoking another KB's guarded getter.
 const diagnosticGraphCaches = new WeakMap<Configuration,string>();
+
+function runtimePathKey(directory: string): string {
+  return crypto.createHash('sha256').update(canonicalSourcePath(directory)).digest('hex').slice(0, 16);
+}
 
 /** Automatic diagnostic output must work even when ordinary editor output defaults to KB/tmp. */
 export function diagnosticOutputDirectory(
@@ -26,17 +31,16 @@ export function diagnosticOutputDirectory(
     !isWithinDirectory(root, directory) && !isWithinDirectory(directory, root);
   let output = configured;
   if (!independent(output)) {
-    if (config.shouldUseDockerToolRunner?.()) throw new Error(vscode.env.language.startsWith('ru')
-      ? 'Для диагностики через Docker укажите каталог результатов вне KB в настройке XP «Output Directory Path», доступный в контейнере.'
-      : 'For Docker diagnostics, configure an output directory outside the KB in XP Output Directory Path and make it accessible in the container.');
+    if (config.shouldUseDockerToolRunner?.()) {
+      throw new Error(config.getMessage('Error.DockerDiagnosticsOutput'));
+    }
     let storage: string | undefined;
     // Headless facades and early activation may not have an ExtensionContext yet.
     try { storage = config.getContext?.()?.globalStorageUri?.fsPath; } catch { /* Use OS scratch. */ }
-    const canonical = (value: string) => process.platform === 'win32' ? value.toLowerCase() : value;
-    const hash = (value: string) => crypto.createHash('sha256').update(canonical(value)).digest('hex').slice(0, 16);
     const candidates = [storage, path.join(os.tmpdir(), 'eXtractionAndProcessing')]
       .filter((value): value is string => Boolean(value));
-    output = candidates.map(directory => path.join(path.resolve(directory), 'diagnostic-runtime', hash(root), hash(configured)))
+    const subdirectory = path.join('diagnostic-runtime', runtimePathKey(root), runtimePathKey(configured));
+    output = candidates.map(directory => path.resolve(directory, subdirectory))
       .find(independent);
     if (!output) throw new Error('Cannot select diagnostic output outside the repository.');
   }
@@ -52,22 +56,15 @@ export function ensureDiagnosticOutput(repositoryRoot: string, outputRoot: strin
   const root = path.resolve(repositoryRoot),
     output = path.resolve(outputRoot);
   const realRoot = fs.realpathSync(root);
-  let existing = output;
-  while (!fs.existsSync(existing)) {
-    const parent = path.dirname(existing);
-    if (parent === existing) throw new Error('Cannot resolve diagnostic output ancestor.');
-    existing = parent;
-  }
-  const realAncestor = fs.realpathSync(existing);
-  const destination = path.resolve(realAncestor, path.relative(existing, output));
+  const destination = resolveOutputPath(output);
   if (
-    path.resolve(realAncestor).toLowerCase() !== existing.toLowerCase() ||
+    path.relative(output, destination) ||
     isWithinDirectory(realRoot, destination) ||
     isWithinDirectory(destination, realRoot)
   )
     throw new Error('Diagnostics output traverses a link or aliases the repository.');
   fs.mkdirSync(output, { recursive: true });
-  if (path.resolve(fs.realpathSync(output)).toLowerCase() !== output.toLowerCase())
+  if (path.relative(output, fs.realpathSync(output)))
     throw new Error('Diagnostics output changed during creation.');
 }
 
@@ -103,8 +100,7 @@ export function createDiagnosticConfiguration(
 /** Saved editor tests operate on the open KB. Snapshot diagnostics still require independent output. */
 export function testResultsRuntime(base: Configuration, repositoryRoot: string, editor = false) {
   const root = path.resolve(repositoryRoot);
-  const key = crypto.createHash('sha256').update(root.toLowerCase()).digest('hex').slice(0, 16);
-  const segments = ['test-results', key, 'runs'];
+  const segments = ['test-results', runtimePathKey(root), 'runs'];
   const mounted = editor && workspaceDockerOutput(base, root);
   if (!mounted) {
     const output = diagnosticOutputDirectory(base, root, ...segments);

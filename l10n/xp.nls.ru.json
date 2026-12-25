@@ -61,6 +61,7 @@
     "Command.ResetKbtSettings.Confirm": "Сбросить",
 
     "Error.OutputDirectoryPathIsNotSet": "Не задан путь к папке для временных объектов. Укажите путь [в параметре](command:workbench.action.openSettings?['xpConfig.outputDirectoryPath'])",
+    "Error.DockerDiagnosticsOutput": "Для диагностики репозитория в Docker укажите в параметре xpConfig.outputDirectoryPath каталог вне базы знаний. Каталог должен быть доступен в контейнере.",
     "Error.UnsafeSdkRuntime": "Не удалось создать временную папку SDK. Укажите в xpConfig.outputDirectoryPath короткий путь без ссылок. В Docker можно использовать отдельную папку внутри открытой базы знаний вне каталогов с исходниками.",
     "Error.IncorrectOutputDirectoryPath": "Не удалось создать папку в {0}. Укажите корректный путь [в параметре](command:workbench.action.openSettings?['xpConfig.outputDirectoryPath'])",
 
