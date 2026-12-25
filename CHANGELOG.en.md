@@ -1,5 +1,142 @@
 # Change Log
 
+## 3.23.0 (Pre-Release)
+
+### Highlights
+
+- Search for a rule in **Object Tree** and see where correlation rules reference it. Potential matches are marked separately.
+- Compare two Git branches and run tests for affected rules without switching branches.
+- Use the new **Test results** view to investigate failures, rerun tests and update expected values.
+- The localization editor now flags translation errors when you save, before the SDK runs.
+- Connect an AI agent to VSCode-XP through the new local MCP server to work with rules and tests. The server is off by default.
+
+### Object Tree
+
+- The new **Search content** command in **Object Tree** finds rules by name, ID or path and folders by name. You can view the results as a tree or a list.
+- Use **Types** to limit the search to one or more object types. Right-click a type to show only results of that type.
+- The new **Relations** command shows which correlation rules reference the selected item in code or metadata. Filter by rule name and reference source, then jump to the line containing a reference. Matches that need manual review are marked separately.
+- The new **Content actions…** command opens a menu of actions for the selected item (Ctrl+Alt+A). With one rule selected, press Ctrl+Alt+T to run its tests or Ctrl+Alt+R to open **Test results**.
+- An error in `metainfo.yaml` could previously make a rule disappear from the tree. The rule now stays visible with an error icon. Choose the new **Show loading errors** command from the rule’s context menu, then select an error to open the file. If the line number is available, the cursor moves to that line.
+- For identical entries with the same `LocalizationId` in event metadata or translations, select **Preview repair** in the issue list. After you confirm, the extension removes the duplicates in the editor so you can review the changes before saving.
+- If VSCode-XP finds no knowledge base at the configured Docker host path or among the open folders, it looks for a qualifying nested `knowledgebase` folder. If none is found, it selects a direct child only if exactly one qualifies. If several qualify, open the desired folder directly. In a multi-root workspace, **Object Tree**, **Event Processing**, KBT and the MCP server use the same knowledge base.
+- When you copy or move items, the extension now checks that the source and destination folders belong to the knowledge base. Name conflicts or unsaved changes stop the operation. Before renaming a rule, the extension also checks open editors.
+- The extension now blocks filter creation if the destination folder is already in use. It also blocks deletion while an item has unsaved changes or is being saved.
+- On Windows, Git badges now update for rules whose paths contain uppercase letters.
+
+### Content checks and branch comparisons
+
+- The new **Content checks** command in **Object Tree** lets you check the entire repository, individual files, folders and packages, or just Git changes. Working tree checks include staged changes and untracked files.
+- You can now compare your working tree or another branch with the target branch. A branch comparison shows changes on the source branch since the branches diverged, without checking out either branch.
+- **Structure and syntax** checks metadata, localizations and test syntax without running the SDK. You can run unit and integration tests for selected rules or for rules that depend on them.
+- The extension flags duplicate `ObjectId` values, YAML errors, missing localization criteria and entries without a translation. To check localized events, select unit or integration tests for normalization or correlation rules.
+- The new report lets you filter results by item, status, severity and issue type, then open a file or a diff. The test view formats JSON for readability and copies the original text to the clipboard.
+- You can choose which tests to update with actual values in the report. Filter tests by content type and change type. Repeat the check if the files, dependencies or Git revisions have changed.
+- To save updates after comparing branches, check out the local source branch or, for a remote source, the local branch that tracks it. The active branch must point to the commit used in the comparison. After switching branches, preview the updates again. If the extension cannot identify a unique matching event for one test, you can still save independent updates to other tests.
+- You can now update input events in dependent tests after changing a rule. Run **Save SDK results before changes** before editing the rule. Then check affected tests and preview the replacements. The extension replaces only events it can match unambiguously and validate against the original `expect` conditions.
+- The new **Resolve metadata conflicts…** command helps you merge dependency lists in `metainfo.yaml` when merging branches. You can choose values for conflicting entries, preview the resulting YAML and stage the saved files in Git.
+
+### Editors and source files
+
+- Editors now indicate unsaved changes. Ctrl+S (Cmd+S on macOS) now saves the active form just like the save button.
+- New buttons in the metadata, localization, table list and test editors open source files beside the form. Enable `xpConfig.showSourceFileButtons` to show them. The buttons are hidden by default. Click again to close a file that has no unsaved changes.
+- The metadata editor now lets you change the previously read-only creation and update dates. You can also insert the author name from `xpConfig.author` and search the knowledge base when adding a dependency.
+- New buttons in **Links** let you copy a link or open an HTTP or HTTPS address in your browser before saving changes.
+- The input hint in **Event Processing** has better contrast. Selecting both a file and its parent folder now loads the file only once.
+- The unit test editor wraps long lines by default. You can turn off word wrap separately for the input, test conditions and actual result.
+- The unit test editor now displays scenarios even when every line is commented out. If a scenario cannot be parsed, you can inspect its contents and open the original `.sc` file.
+- The extension no longer overwrites a `.sc` file if you edit it elsewhere after opening a unit test.
+- Running an integration test from the editor no longer rewrites unchanged files. If you edit only the test conditions, the input events keep their indentation, JSON field order and line endings. Editing input events also preserves the original line endings, such as CRLF.
+
+### Event localization and filter names
+
+- Saving a localization now flags missing fields and invalid placeholders before you run tests. The extension compares the fields in the Russian and English texts, checks criteria and placeholder syntax, and verifies field names against the taxonomy when available.
+- The editor groups issues by entry and shows an issue common to both translations only once. Use **RU** and **EN** to jump to the text that needs attention.
+- For normalization and correlation rules, **Check Localization** is now **Save and check**. The extension first saves your changes and checks criteria and placeholders. If those checks pass, it runs the SDK to verify translations against test events.
+- Fixed how the localization editor saves filter names. Changing the Russian or English name now updates only the matching `Filter.Name` value in `metainfo.yaml`. Names in other languages, the filter description, extra fields and comments are preserved.
+- If `metainfo.yaml` changes on disk after you open the editor, the extension stops the save to preserve those edits. An unchanged filter name no longer triggers a file rewrite.
+
+### Table lists and test conditions
+
+- The `.sc` and `.tc` scenario editors now include forms for table lists. Use them to supply initial data and specify which rows must be present or absent after the test. You can also edit these conditions in the test code. The forms are unavailable in normalization unit tests.
+- The extension checks value types, required columns and whether `null` is allowed. Editing a table condition preserves other conditions and comments. The extension leaves numbers unchanged if saving them would cause a loss of precision.
+- The integration test editor for correlation rules now includes **Apply allowlist template**. After you confirm, the extension replaces the test code and keeps the original input events.
+- The table list editor now distinguishes empty strings from `null` in initial data. It accounts for data types when checking required values and duplicate primary keys.
+- You can now set the entry lifetime to the nearest second. The editor accepts nonnegative integers, including zero.
+- The editor now checks name lengths. Table list names can contain up to 64 characters and column names up to 32. Table list names can now include periods and start with an underscore.
+- The table list editor now lets you test regular expressions against a sample string. Check one cell, a column or the entire table. The SDK runs the check without changing the table data.
+
+### Test results and reruns
+
+- The new **Run current rule tests** command runs the selected rule’s saved tests directly from **Object Tree**.
+- The new **Test results** view shows the latest result for each saved test run in the current VS Code window. You can search for a rule, filter tests by status, open a test and inspect SDK output.
+- Rerun selected tests or all failed tests from the results view. Rerunning one integration test runs all integration tests for its rule.
+- A new **Open execution path** button is available in **Test results** and the integration test editor. If the report identifies the cause of a failure, it appears next to the button.
+- In **Execution path**, you can see how an event changed during normalization, enrichment and correlation without rerunning the test. You can search for rules and filters, show internal IDs and copy events.
+- The unit and integration test editors now show differences in a table with **Field**, **Expected** and **Actual** columns.
+- You can now update expected values in multiple tests from **Test results**. Select **Preview expectation updates** to compare expected and actual values. **Replace** saves the selected changes. **Replace and check** also reruns the tests.
+- If the test files, rule, dependencies or SDK have changed since the last run, rerun the test before updating its expected values.
+- For `.sc` and `.tc` scenarios, batch updates require a single `expect 1` condition and an unambiguous event match. Edit `expect not`, `expect any`, event counts and scenarios with multiple `expect` conditions manually. Normalization unit tests store the expected event in `norm_N.js`.
+- In Docker mode, you can now run rule tests, rerun them from **Test results** and restore results in the integration test editor even when the output directory is inside the knowledge base. The default is `tmp/xp-output` under the knowledge base root. You can specify another dedicated directory outside the source folders.
+- Fixed how the extension reads reports from Docker. **Test results** now shows actual events and integration test status even when the SDK returns a path inside the container. Error messages and SDK output show the paths on the host.
+- For repository diagnostics in Docker, set `xpConfig.outputDirectoryPath` to a directory outside the knowledge base that is accessible in the container. If the directory is inside the knowledge base, the error message now points to this setting.
+- On Linux, knowledge bases whose paths differ only in case now have separate test result directories.
+
+### Event comparison
+
+- The results view now shows why a test failed, distinguishing SDK errors, missing events and differences in field values. A passing test can still show a warning about fields in the actual event that the test does not check.
+- In a correlation integration test with a single `expect 1` condition, a missing aggregate hash field such as `object.hash` can produce a warning instead of an error. Exactly one event must match, its individual hashes must reproduce the expected string exactly, and there must be no other differences. The original SDK result remains available in the report.
+- If a test expects `_dropped: true` and the event is dropped, extra fields in that event no longer trigger warnings. The test still checks explicitly specified fields.
+- In integration tests, the `labels` field added during enrichment no longer triggers an extra-field warning. If `expect` explicitly checks `labels`, a mismatch still fails the test.
+- The top-level `_rule` field used by the SDK no longer affects event comparisons. Fields with the same name in nested objects are still checked.
+- Normalization unit tests now check the `status` field. When the formula returns a single event, the extension warns if the field is missing or has a value other than `success`, `failure` or `ongoing`.
+- If `event_src.fqdn` and `event_src.hostname` match after applying `appendix.xp`, the extension repeats normalization without `appendix.xp`. It suggests adding `event_src.fqdn` to the unit test only if the formula itself returned the same value. Tests that already check this field skip the extra run.
+
+### Builds, KBT and Docker
+
+- In a trusted workspace, VSCode-XP uses Docker settings from the nested knowledge base’s `.vscode/settings.json` if they pass validation and the effective execution mode is Docker. An explicit `docker` mode in this file can override `local` from the parent folder. The extension uses your VS Code settings for any missing values.
+- When Docker settings from the nested knowledge base are active, the setup wizard saves changes for that knowledge base to the same file. If there are unsaved edits or a duplicate key would override a new value, the wizard leaves the file unchanged and reports an error.
+- Fixed automatic KBT version selection when all installed versions have folder names with a suffix, such as `kbt.28.1-rc.2`. The version list now excludes regular files and inaccessible links.
+- **Reset KBT Path Settings** now waits for pending path updates to finish, clears the paths and reloads the VS Code window once.
+- When checking multiple sets of rules, the extension now reuses information about shared source files. On Windows, it also reuses checksums for unchanged SDK files.
+- The new `xpConfig.graphAppendixSource` setting selects the source of `appendix.xp` for local SIEM normalization builds in a trusted workspace. The default, `kbt`, uses the KBT file. The `workspace` option requires `contracts/xp_appendix/appendix.xp` in the knowledge base. The `auto` option uses that file if present and falls back to KBT if it is missing.
+- Normalization unit tests now use `appendix.xp` from KBT by default when available. To test the formula without that file, turn off `xpConfig.normalizationUnitAppendix`. This setting does not affect graph builds for integration tests or event preparation for localization checks.
+- Fixed path mapping in `.conf` files when running SIEMJ in Docker. The extension could change a path to a sibling folder with a similar name. Mounting `/data/kb` now leaves `/data/kb-old` unchanged.
+- Added automated tests for KBT version selection and path resets. Updated tests for creating rules from templates, renaming normalization rules, parsing SIEMJ output and handling paths on Windows and in Docker.
+
+### Language servers and rule validation
+
+- When XPLang starts in a trusted workspace, the extension now restores its generated table schema if it is missing, empty or damaged. A schema you specify manually takes precedence.
+- Fixed false reports of unknown tables and filters at XPLang startup. The extension rechecks affected open documents once indexing finishes.
+- When you open a project or select a KBT version, the extension passes the taxonomy, translation and table schema paths directly to XPLang. It no longer saves these paths in workspace or user settings or creates `.vscode/settings.json` for them.
+- Fixed an issue on Windows where a running XPLang process prevented reinstalling the same version of VSCode-XP from a VSIX file.
+- The built-in language server now ignores code examples in comments and strings. It highlights the actual error even if the same text occurs in a string earlier in the file. Diagnostics clear when you fix the error or close the file.
+- In the `on` and `emit` blocks of a correlation rule, the extension now highlights the exact output field missing a `$` prefix. In `filter`, it detects a single `=` in place of `==` even without surrounding spaces.
+- Checks for uppercase letters in strings compared with `lower()` now handle nested calls. For example, `lower(src.host) == "SERVER"` triggers a warning. A case-insensitive regular expression with the `(?i)` flag does not.
+- When a numeric field is concatenated with a string, the extension suggests converting the number with `string()`. Fixed false warnings for similarly named fields and values already converted to strings.
+- When comparing `$importance` and `$incident.severity`, the extension now tracks assignments in separate branches of a condition. This prevents false warnings when the value depends on which branch runs.
+- Rule name checks in `CheckWL` now handle whitespace and line breaks. When comparing the `CheckWL` key with `$alert.key`, the extension follows variable assignments and `copy_fields`. Ambiguous comparisons produce an informational message.
+- Fixed active argument highlighting in nested function calls. Commas in strings, lists and comments no longer shift the highlighted argument. Function calls inside comments no longer trigger hints.
+
+### Knowledge base packages
+
+- Before exporting a SIEM package to `.kb`, the extension now checks that `_meta/metainfo.yaml` exists and contains a YAML mapping. It builds the package in a temporary folder. If you cancel the build, the build fails or the destination changes during the build, the extension leaves the existing `.kb` file intact.
+- The extension now checks the paths of unpacked files during import. It stops if a path leads outside the destination folder, the package contains a symbolic link or multiple files map to the same destination. It asks for confirmation before replacing a file with different contents.
+- Importing a package no longer replaces its GUID folder name with the English package name. The folder keeps its GUID on disk. **Object Tree** displays the name in the interface language, falls back to the other language and shows the GUID if neither translation exists.
+- The **Pack SIEM Content** task in VS Code used to export every package even when you specified one in `.vscode/tasks.json`. To export just `packages/demo`, add `"package": "demo"` to the task with `"type": "XP"` and `"mode": "SIEM"`. Without `package`, the `.kb` file still includes all packages in the `packages` folder. Selecting one package requires a knowledge base with one content root.
+- If the specified package is missing, the extension reports an error before packing starts. Stopping the task in VS Code also stops the packager.
+
+### Local MCP server
+
+- Added a local MCP server with 52 tools. From an MCP client, you can search and edit content, review Git changes, run checks and builds, and import and export packages.
+- The server is off by default. To start it, enable `xpConfig.mcp.enabled` in a trusted workspace. The Extension Host must run Node.js 20 or later.
+- The server listens only on `127.0.0.1` and requires a token. Use **Show MCP Server Endpoint** to copy the endpoint and token. By default, the token changes each time the server starts.
+- By default, agents receive a short guide when they connect. If the client supports MCP resources, agents can also request detailed documentation. To disable both, set `"xpConfig.mcp.instructionsEnabled": false` and reconnect the client. All tools remain available.
+- Tests started with `xp_tests_run` use saved files. Their results appear in the MCP client and in **Test results**. The client also lets you track and cancel background jobs.
+- You can preview proposed updates to expected values in the MCP client and save just the changes you select. If the source files change or you have already applied the updates, generate a new preview.
+- When you reorder localizations through MCP, YAML comments and extra fields stay with the entries identified by their `LocalizationId`.
+- If settings change while the extension is preparing to copy or rename an item through MCP, it cancels the operation before writing any files. If the files have already been saved, the agent receives a warning that the changes took effect.
+- Before you delete an object, `xp_content_mutation_preview` lists every file in the folder and returns an `etag`. Pass it to `xp_content_mutation_apply` as `expectedEtag`. If the folder contents have changed, the extension cancels the deletion and asks you to preview it again.
+
 ## 3.22.0 (Release)
 
 ### Event processing
