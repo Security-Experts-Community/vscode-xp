@@ -19,7 +19,7 @@ interface CodeSectionProps {
 
 function CodeSection({ title, code, language, readOnly, setCode, tablePhase, testNumber, tableIssues }: CodeSectionProps) {
   const translations = useTranslations();
-  const [wordWrap, setWordWrap] = useState(false);
+  const [wordWrap, setWordWrap] = useState(true);
   const [mode, setMode] = useState<'text' | 'tables'>('text');
 
   return (
