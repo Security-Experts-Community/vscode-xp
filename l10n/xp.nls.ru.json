@@ -427,6 +427,7 @@
     "MacOS.ContainerSetup.SelectKnowledgeBaseFolder": "Выберите папку локальной базы знаний",
     "MacOS.ContainerSetup.KnowledgeBaseContainerPath": "Путь к базе знаний в контейнере",
     "MacOS.ContainerSetup.Configured": "Утилиты XP будут запускаться в контейнере «{0}»",
+    "MacOS.ContainerSetup.SaveNestedSettingsFailed": "Не удалось сохранить настройки Docker в базе знаний. Проверьте .vscode/settings.json на ошибки и несохранённые изменения и повторите настройку.",
     "MacOS.ContainerSetup.OnlyForLocalMacOS": "Для настройки контейнера откройте локальное окно VS Code на macOS",
     "MacOS.ContainerSetup.DockerIsNotAvailable": "Docker недоступен. Установите и запустите Docker Desktop",
     "MacOS.ContainerSetup.CreateNewContainer": "Создать контейнер для утилит XP",

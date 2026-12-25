@@ -427,6 +427,7 @@
     "MacOS.ContainerSetup.SelectKnowledgeBaseFolder": "Select the local knowledge base folder",
     "MacOS.ContainerSetup.KnowledgeBaseContainerPath": "Knowledge base path in the container",
     "MacOS.ContainerSetup.Configured": "XP tools will run in container '{0}'",
+    "MacOS.ContainerSetup.SaveNestedSettingsFailed": "Could not save Docker settings in the knowledge base. Check .vscode/settings.json for unsaved changes and errors, then try again.",
     "MacOS.ContainerSetup.OnlyForLocalMacOS": "Open a local VS Code window on macOS to configure the container",
     "MacOS.ContainerSetup.DockerIsNotAvailable": "Docker is not available. Install and start Docker Desktop",
     "MacOS.ContainerSetup.CreateNewContainer": "Create XP tools container",

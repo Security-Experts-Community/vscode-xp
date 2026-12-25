@@ -70,6 +70,11 @@ export function showActiveToolPaths(config: Configuration): void {
   picker.onDidHide(() => picker.dispose());
   picker.onDidTriggerItemButton(async ({ item }) => {
     picker.hide();
+    const file = config.getNestedDockerSettingsFile(item.setting);
+    if (file) {
+      await vscode.window.showTextDocument(vscode.Uri.file(file));
+      return;
+    }
     await VsCodeApiHelper.openSettings('@id:xpConfig.' + item.setting);
   });
   picker.onDidAccept(async () => {

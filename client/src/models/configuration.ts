@@ -13,6 +13,7 @@ import { Localization } from './content/localization';
 import { EDRPathHelper } from './locator/EDRPathLocator';
 import { OsType, PathLocator } from './locator/pathLocator';
 import { isOpenWorkspacePath, resolveWorkspaceKbRoot } from './locator/workspaceKnowledgebase';
+import { KnowledgebaseDockerSettings } from './locator/knowledgebaseDockerSettings';
 import { SIEMPathHelper } from './locator/SIEMPathLocator';
 import { FileDiagnostics } from './siemj/siemJOutputParser';
 import { LocalizationService } from '../l10n/localizationService';
@@ -66,6 +67,7 @@ export class Configuration {
   }
 
   private SIEMJVersion: string;
+  private nestedDocker?: KnowledgebaseDockerSettings;
   private lspTaxonomyPath?: string;
   private kbtPathSettingsSnapshot: string | undefined;
   private isPersistingKbtPaths = false;
@@ -1697,7 +1699,25 @@ export class Configuration {
   }
 
   public getWorkspaceConfiguration(): vscode.WorkspaceConfiguration {
-    return vscode.workspace.getConfiguration(this.CONFIGURATION_PREFIX);
+    const settings = vscode.workspace.getConfiguration(this.CONFIGURATION_PREFIX);
+    return this.nestedDocker?.configuration(settings) ?? settings;
+  }
+
+  public getNestedDockerSettingsFile(section: string): string | undefined {
+    return this.nestedDocker?.source(vscode.workspace.getConfiguration(this.CONFIGURATION_PREFIX), section);
+  }
+
+  public async saveDockerSettings(values: Record<string, string>, target: vscode.ConfigurationTarget): Promise<void> {
+    const settings = this.getWorkspaceConfiguration();
+    if (await this.nestedDocker?.save(settings, values, this.getMessage('MacOS.ContainerSetup.SaveNestedSettingsFailed'))) return;
+    for (const [key, value] of Object.entries(values)) await settings.update(key, value, target);
+    // The setup wizard can select a different KB. Do not mask the new workspace settings with the old profile.
+    const host = values['docker.workspaceHostPath'];
+    if (this.nestedDocker && host && path.relative(this.workspaceKbRoot, host)) {
+      this.nestedDocker = undefined;
+      this.SIEMJVersion = undefined;
+      this.invalidateContent();
+    }
   }
 
   public getKBTLSPConfiguration(): vscode.WorkspaceConfiguration {
@@ -1867,6 +1887,7 @@ export class Configuration {
 
   public async initializeOutputDirectorySetting(): Promise<void> {
     const section = Configuration.OUTPUT_DIRECTORY_SETTING;
+    if (this.getNestedDockerSettingsFile(section)) return;
     const configuration = this.getWorkspaceConfiguration();
     await this.migrateHostPathSetting(configuration, section, (value) =>
       this.mapLegacyLocalOutputDirectory(this.resolveHostPath(value))
@@ -2140,7 +2161,15 @@ export class Configuration {
     const mode = settings.get<ToolExecutionMode>('toolExecutionMode') ?? 'auto';
     const dockerHost = ToolRunnerFactory.resolveMode(mode) === 'docker'
       ? settings.get<string>('docker.workspaceHostPath') : undefined;
-    this._instance = new Configuration(context, await resolveWorkspaceKbRoot(folders, dockerHost));
+    const root = await resolveWorkspaceKbRoot(folders, dockerHost);
+    const config = new Configuration(context, root);
+    if (root && !folders.some(folder => !path.relative(folder, root))) {
+      config.nestedDocker = new KnowledgebaseDockerSettings(root, context.subscriptions, () => {
+        config.SIEMJVersion = undefined;
+        config.invalidateContent();
+      });
+    }
+    this._instance = config;
     return this._instance;
   }
 

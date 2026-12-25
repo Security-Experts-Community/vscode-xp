@@ -15,6 +15,7 @@
         "@modelcontextprotocol/sdk": "1.32.2",
         "@vscode/webview-ui-toolkit": "^1.2.2",
         "guid-typescript": "^1.0.9",
+        "jsonc-parser": "3.3.1",
         "lru-cache": "^6.0.0",
         "moment": "^2.29.4",
         "prettier": "^3.4.2",

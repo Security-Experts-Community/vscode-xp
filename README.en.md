@@ -78,6 +78,10 @@ If the automatic notification was dismissed or you want to rerun setup later, us
 
 In local mode, XP data is stored in `${xpGlobalStorage}/output` by default. In Docker mode, the default is `tmp/xp-output` under the knowledge base root on the host. This corresponds to `<knowledge base path>/tmp/xp-output` in the container. To use a custom output folder in Docker mode, mount it in the container and set its host path in `xpConfig.outputDirectoryPath` and its container path in `xpConfig.docker.outputDirectoryPath`. The output channel shows mapped paths on the host.
 
+When you open a trusted parent folder such as `Work`, the extension looks for Docker settings in `Work/knowledgebase/.vscode/settings.json`. If the settings pass validation and select Docker mode, values for `xpConfig.docker.*`, `xpConfig.toolExecutionMode` and `xpConfig.outputDirectoryPath` in this file take precedence for the selected knowledge base. Other settings come from VS Code. If set, `xpConfig.docker.workspaceHostPath` must point to the selected knowledge base.
+
+When the extension uses Docker settings from the knowledge base, the setup wizard saves changes to the same file. If the knowledge base has no Docker settings of its own, the extension uses the open workspace’s settings.
+
 Docker mode settings
 
 - `xpConfig.toolExecutionMode`: `auto`, `local`, or `docker`

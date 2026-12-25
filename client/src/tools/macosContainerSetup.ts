@@ -413,17 +413,17 @@ export class MacOSContainerSetup {
     }
 
     await fs.promises.mkdir(paths.hostOutput, { recursive: true });
-    const target = this.settingsTarget();
-    await xpConfig.update('docker.workspaceHostPath', paths.host, target);
-    await xpConfig.update('docker.workspaceContainerPath', paths.container, target);
-    await xpConfig.update('outputDirectoryPath', paths.hostOutput, target);
-    await xpConfig.update('docker.outputDirectoryPath', paths.containerOutput, target);
-    await xpConfig.update('docker.kbtBaseDirectory', kbtDirectory, target);
-    await xpConfig.update('docker.containerName', activeContainer, target);
-    await xpConfig.update('toolExecutionMode', 'docker', target);
-    if (source.kind === 'local' && !configuredSource) {
-      await xpConfig.update(this.LOCAL_KBT_SETTING, config.storeHostPath(source.directory), target);
-    }
+    await config.saveDockerSettings({
+      'docker.workspaceHostPath': paths.host,
+      'docker.workspaceContainerPath': paths.container,
+      outputDirectoryPath: paths.hostOutput,
+      'docker.outputDirectoryPath': paths.containerOutput,
+      'docker.kbtBaseDirectory': kbtDirectory,
+      'docker.containerName': activeContainer,
+      toolExecutionMode: 'docker',
+      ...(source.kind === 'local' && !configuredSource
+        ? { [this.LOCAL_KBT_SETTING]: config.storeHostPath(source.directory) } : {})
+    }, this.settingsTarget());
     await config
       .getContext()
       .workspaceState.update(
@@ -460,16 +460,14 @@ export class MacOSContainerSetup {
 
   private static async saveLocalContainer(config: Configuration, name: string): Promise<void> {
     const settings = config.getWorkspaceConfiguration();
+    const updates: Record<string, string> = {};
     if (settings.get('docker.kbtBaseDirectory') !== DEFAULT_CONTAINER_KBT_BASE_DIRECTORY) {
-      await settings.update(
-        'docker.kbtBaseDirectory',
-        DEFAULT_CONTAINER_KBT_BASE_DIRECTORY,
-        this.settingsTarget()
-      );
+      updates['docker.kbtBaseDirectory'] = DEFAULT_CONTAINER_KBT_BASE_DIRECTORY;
     }
     if (settings.get('docker.containerName') !== name) {
-      await settings.update('docker.containerName', name, this.settingsTarget());
+      updates['docker.containerName'] = name;
     }
+    if (Object.keys(updates).length) await config.saveDockerSettings(updates, this.settingsTarget());
     if (config.getContext().workspaceState.get(this.DEFERRED_KBT)) {
       await config.getContext().workspaceState.update(this.DEFERRED_KBT, undefined);
     }
