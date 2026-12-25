@@ -1,11 +1,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import * as crypto from 'crypto';
 import * as vscode from 'vscode';
 import { Configuration } from '../configuration';
 import { IndexedTestCase } from '../diagnostics/repositoryIndex';
 import { SdkTestReplay } from '../diagnostics/sdkTestReplay';
-import { createDiagnosticConfiguration, diagnosticOutputDirectory, isWithinDirectory } from '../diagnostics/diagnosticsConfiguration';
+import { isWithinDirectory, testResultsRuntime } from '../diagnostics/diagnosticsConfiguration';
 import { testResultId, TestResultsStore, TestResultSource, TestResultRecord } from './testResultsStore';
 import { RuntimeQueue } from '../siemj/runtimeQueue';
 
@@ -56,6 +55,7 @@ export async function runSavedTestResults(
   root: string,
   requested: IndexedTestCase[],
   options: { source?: TestResultSource; token?: vscode.CancellationToken;
+    editorRun?: boolean;
     exactTestSelection?: boolean;
     onProgress?: (message: string) => void } = {}
 ): Promise<TestResultRecord[]> {
@@ -70,10 +70,9 @@ export async function runSavedTestResults(
   }
   const selected = [...tests.values()];
   if (!selected.length) return [];
-  const output = diagnosticOutputDirectory(config, root, 'test-results',
-    crypto.createHash('sha256').update(path.resolve(root).toLowerCase()).digest('hex').slice(0, 16), 'runs');
-  return RuntimeQueue.run(output, async () => {
-    const scoped = createDiagnosticConfiguration(config, root, output, options.token);
+  const runtime = testResultsRuntime(config, root, options.editorRun);
+  return RuntimeQueue.run(runtime.output, async () => {
+    const scoped = runtime.create(options.token);
     // Construct the runner and resolve the tool directory in the same queue turn.
     // Individual tests must not start reading the next installation halfway through.
     if (config.getKbtBaseDirectory && !config.shouldUseDockerToolRunner?.()) {

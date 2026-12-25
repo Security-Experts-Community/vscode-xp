@@ -5,6 +5,10 @@ import * as path from 'path';
 import { IntegrationTest } from '../../models/tests/integrationTest';
 import { TestStatus } from '../../models/tests/testStatus';
 import { Correlation } from '../../models/content/correlation';
+import type { Configuration } from '../../models/configuration';
+import { SdkTestReplay } from '../../models/diagnostics/sdkTestReplay';
+import { SiemjExecutionResult } from '../../models/siemj/siemJOutputParser';
+import { bindIntegrationOutputs } from '../../models/tests/integrationOutputIdentity';
 
 suite('Integration result identity on transfer and reload', () => {
   function create(number: number, owner?: string): IntegrationTest {
@@ -38,6 +42,32 @@ suite('Integration result identity on transfer and reload', () => {
     IntegrationTest.updateTestStatus(previous, next);
     assert.strictEqual(next.getStatus(), TestStatus.Success);
     assert.strictEqual(next.getResultFiles(), previous.getResultFiles());
+  });
+
+  test('Docker replay reads the verified container file and rejects a replaced event', async () => {
+    const owner = path.resolve('Owner');
+    const rule = new Correlation('Owner', path.dirname(owner));
+    const test = successful(create(1, owner));
+    rule.getIntegrationTests().push(test);
+    const files = { actualEventsFilePath: '/mounted/reports/events.txt', detailedReportFilePath: '/mounted/reports/report.txt' };
+    test.setResultFiles(files);
+    let event = '{"id":"demo"}';
+    const config = {
+      shouldUseDockerToolRunner: () => true,
+      isDockerContainerPath: (file: string) => file.startsWith('/mounted/'),
+      readTextFile: async (file: string) => file === files.actualEventsFilePath ? event : 'report'
+    } as Configuration;
+    await bindIntegrationOutputs(config, [files]);
+    const replay = new SdkTestReplay(config);
+    const read = async () => (await replay['integrationResults']({
+      rulePath: test.getRuleFullPath(), testPath: test.getTestCodeFilePath(), expectationPath: test.getTestCodeFilePath(),
+      kind: 'integration', number: 1
+    }, rule, new SiemjExecutionResult())).get(1);
+    const passed = await read();
+    assert.strictEqual(passed.status, 'passed');
+    assert.deepStrictEqual(passed.actualEvents, [{ id: 'demo' }]);
+    event = '{"id":"changed"}';
+    assert.strictEqual((await read()).status, 'error');
   });
 
   test('reload matches sparse disk cases by number instead of inheriting the preceding deleted case', async () => {

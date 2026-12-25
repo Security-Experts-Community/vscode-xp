@@ -6,6 +6,8 @@ import * as vscode from 'vscode';
 import { Configuration } from '../configuration';
 import { ToolRunner, ToolRunOptions } from '../../tools/toolRunner';
 import { isWithinRepositoryPath as isWithinDirectory } from '../../helpers/repositoryPaths';
+import { resolveOutputPath } from '../../helpers/outputLocation';
+import { workspaceDockerOutput } from '../runtime/configurationRuntime';
 
 export { isWithinDirectory };
 
@@ -82,13 +84,7 @@ export function createDiagnosticConfiguration(
     throw new Error('Diagnostics output must be outside the repository.');
   }
   ensureDiagnosticOutput(root, output);
-  const scoped = Object.create(base) as Configuration;
-  const packages = path.join(root, 'packages');
-  if (!fs.existsSync(packages))
-    throw new Error('Select a knowledgebase root containing packages/.');
-  scoped.getContentRoots = () => [packages];
-  scoped.getKbFullPath = () => root;
-  scoped.getBaseOutputDirectoryPath = () => output;
+  const scoped = scopedConfiguration(base, root, () => output, token);
   // Discovery, replay and localization have separate mutable output directories,
   // but must not recompile identical immutable graphs in purpose-local caches.
   // Cache keys still include the complete source/tool environment fingerprint.
@@ -96,11 +92,53 @@ export function createDiagnosticConfiguration(
   if (!sharedGraphs) try { sharedGraphs = base.getBuildArtifactsCacheDirectoryPath?.(); } catch { /* Automatic safe fallback below. */ }
   if (!sharedGraphs || isWithinDirectory(root, sharedGraphs) || isWithinDirectory(sharedGraphs, root))
     sharedGraphs = diagnosticOutputDirectory(base, root, 'graph-cache-v1');
-  diagnosticGraphCaches.set(scoped,sharedGraphs);
+  diagnosticGraphCaches.set(scoped, sharedGraphs);
   scoped.getBuildArtifactsCacheDirectoryPath = () => {
     ensureDiagnosticOutput(root, sharedGraphs);
     return sharedGraphs;
   };
+  return scoped;
+}
+
+/** Saved editor tests operate on the open KB. Snapshot diagnostics still require independent output. */
+export function testResultsRuntime(base: Configuration, repositoryRoot: string, editor = false) {
+  const root = path.resolve(repositoryRoot);
+  const key = crypto.createHash('sha256').update(root.toLowerCase()).digest('hex').slice(0, 16);
+  const segments = ['test-results', key, 'runs'];
+  const mounted = editor && workspaceDockerOutput(base, root);
+  if (!mounted) {
+    const output = diagnosticOutputDirectory(base, root, ...segments);
+    return { output, create: (token?: vscode.CancellationToken) => createDiagnosticConfiguration(base, root, output, token) };
+  }
+
+  const output = path.join(mounted, ...segments);
+  const check = (directory: string) => {
+    if (workspaceDockerOutput(base, root) !== mounted || path.relative(directory, resolveOutputPath(directory)))
+      throw new Error(base.getMessage('Error.UnsafeSdkRuntime'));
+    return directory;
+  };
+  const create = (token?: vscode.CancellationToken) => {
+    // Revalidate after queueing, before mkdir and whenever the SDK uses this output.
+    fs.mkdirSync(check(output), { recursive: true });
+    check(output);
+    const scoped = scopedConfiguration(base, root, () => check(output), token);
+    scoped.getOutputRootDirectoryPath = scoped.getBaseOutputDirectoryPath;
+    scoped.getBuildArtifactsCacheDirectoryPath = () => check(path.join(output, 'graph-cache-v1'));
+    return scoped;
+  };
+  return { output, create };
+}
+
+function scopedConfiguration(
+  base: Configuration, root: string, readOutput: () => string, token?: vscode.CancellationToken
+): Configuration {
+  const scoped = Object.create(base) as Configuration;
+  const packages = path.join(root, 'packages');
+  if (!fs.existsSync(packages))
+    throw new Error('Select a knowledgebase root containing packages/.');
+  scoped.getContentRoots = () => [packages];
+  scoped.getKbFullPath = () => root;
+  scoped.getBaseOutputDirectoryPath = readOutput;
   scoped.getRootByPath = (file) => {
     if (!isWithinDirectory(packages, file))
       throw new Error('Rule lies outside the selected content root.');
@@ -119,6 +157,7 @@ export function createDiagnosticConfiguration(
       .map((entry) => entry.name);
   const tools = base.getToolRunner();
   const options = (provided: ToolRunOptions = {}): ToolRunOptions => {
+    const output = readOutput();
     const requestedTemp = provided.env?.TEMP;
     const temp = typeof requestedTemp === 'string' && isWithinDirectory(output, requestedTemp)
       ? requestedTemp

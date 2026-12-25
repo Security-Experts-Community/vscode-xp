@@ -8,7 +8,7 @@ import { IndexedTestCase } from '../diagnostics/repositoryIndex';
 import { ReplayCaseResult } from '../diagnostics/sdkTestReplay';
 import { diagnosticFileHash } from '../diagnostics/diagnosticFileHash';
 import { BuildArtifactsCache } from '../siemj/buildArtifactsCache';
-import { createDiagnosticConfiguration, diagnosticOutputDirectory, isWithinDirectory } from '../diagnostics/diagnosticsConfiguration';
+import { isWithinDirectory, testResultsRuntime } from '../diagnostics/diagnosticsConfiguration';
 import { summarizeTestResult, TestResultSummary } from './testResultPresentation';
 import { pinOwnedRuntimePaths } from '../runtime/ownedRuntime';
 import { runWithConcurrency } from '../../helpers/runWithConcurrency';
@@ -145,9 +145,7 @@ export class TestResultsStore implements vscode.Disposable {
   }
   private async sourceFingerprint(root: string, token?: vscode.CancellationToken): Promise<string> {
     // The scoped facade also avoids LSP/settings writes when a report targets another KB.
-    const output = diagnosticOutputDirectory(this.config, root, 'test-results',
-      crypto.createHash('sha256').update(canonical(root)).digest('hex').slice(0, 16));
-    const config = createDiagnosticConfiguration(this.config, root, output);
+    const config = testResultsRuntime(this.config, root, true).create(token);
     const packages = path.join(root, 'packages');
     return BuildArtifactsCache.sourceFingerprint(config, packages, [packages], token);
   }

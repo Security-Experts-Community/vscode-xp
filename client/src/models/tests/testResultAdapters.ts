@@ -296,7 +296,7 @@ export async function completedIntegrationTestResult(
     const file = files?.actualEventsFilePath || files?.detailedReportFilePath;
     if (file) {
       try {
-        const parsed = analyzableSdkEvents(parseSiemj2Events(await readIntegrationOutput(files, file)));
+        const parsed = analyzableSdkEvents(parseSiemj2Events(await readIntegrationOutput(files, file, config)));
         Object.assign(result, parsed);
         if (parsed.error) result.status = 'error';
       }

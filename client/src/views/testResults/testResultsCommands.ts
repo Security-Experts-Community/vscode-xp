@@ -20,6 +20,7 @@ import {summarizeIntegrationExecution} from '../../models/tests/integrationExecu
 import {unsavedTestDependency} from '../../models/tests/testInputGuard';
 import { createOutputPathFilter } from '../../helpers/outputPathFilter';
 import { isPossibleContentDirectoryDeletion } from '../contentTree/contentDirectoryDeletion';
+import { DockerToolRunner } from '../../tools/toolRunner';
 
 const resultRootKey=(root?:string)=>root?(process.platform==='win32'?path.resolve(root).toLowerCase():path.resolve(root)):undefined;
 const sameResultRoot=(left?:string,right?:string)=>resultRootKey(left)===resultRootKey(right);
@@ -376,7 +377,7 @@ export class TestResultsCommands implements vscode.Disposable {
   }
   private async execute(root: string, tests: IndexedTestCase[]): Promise<TestResultRecord[]> {
     return this.operation(async token => {
-      const results = await runSavedTestResults(this.config, root, tests, { token,
+      const results = await runSavedTestResults(this.config, root, tests, { token, editorRun: true,
         onProgress: message => { this.message = message; this.update(); } });
       this.message = `${token.isCancellationRequested ? this.text.cancelled : this.text.ready}: ${results.length}`;
       return results;
@@ -398,7 +399,7 @@ export class TestResultsCommands implements vscode.Disposable {
         if (token.isCancellationRequested) break;
         results.push(...await runSavedTestResults(this.config, root,
           records.filter(record => sameResultRoot(record.root,root)).map(record => record.test),
-          { token, onProgress: message => { this.message = message; this.update(); } }));
+          { token, editorRun: true, onProgress: message => { this.message = message; this.update(); } }));
       }
       this.message = `${token.isCancellationRequested ? this.text.cancelled : this.text.ready}: ${results.length}`;
       return results;
@@ -558,6 +559,9 @@ export class TestResultsCommands implements vscode.Disposable {
           integrationExecutionReason(presentation, this.detailTrace, vscode.env.language));
         this.executionPath.invalidate();
         presentation.reason = handle ? undefined : testResultNotes(presentation, vscode.env.language, record.test.kind);
+        // Keep the original SDK transcript for parsing and map paths only for display.
+        const tools = this.config.shouldUseDockerToolRunner() && this.config.getToolRunner();
+        const display = (text: string) => tools instanceof DockerToolRunner ? tools.getPathMapper().mapTextToHost(text) : text;
         void this.panel?.webview.postMessage({ type: 'details',
         id: record.id, kind: record.test.kind, forceOpen: !!message.forceOpen, presentation, accepted: record.accepted, aggregateWarning,
         canUpdate: !!record.binding && !record.accepted && !this.staleResults.has(record) && !isAggregateWarning(record.presentation) && (result.status === 'failed' || presentation.kind === 'warning'),
@@ -566,9 +570,9 @@ export class TestResultsCommands implements vscode.Disposable {
         actual: (result.actualEventJson?.length
           ? result.actualEventJson.map(prettyTestResultCode).join('\n\n')
           : JSON.stringify(result.actualEvents, null, 2)).slice(0, 1000000),
-        error: result.error ? formatTestResultMessage(result.error, vscode.env.language) : '',
+        error: result.error ? display(formatTestResultMessage(result.error, vscode.env.language)) : '',
         executionTrace: handle,
-        output: (result.output ?? '').slice(0, 100000) });
+        output: display((result.output ?? '').slice(0, 100000)) });
       }
     }
   }

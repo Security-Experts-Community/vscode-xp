@@ -705,7 +705,8 @@ export class SdkTestReplay {
       const file = integration.getResultFiles()?.actualEventsFilePath;
       if (file) {
         try {
-          recordActualEvents(result, extractJsonObjects(await readIntegrationOutput(integration.getResultFiles(), file)));
+          const events = await readIntegrationOutput(integration.getResultFiles(), file, this.config);
+          recordActualEvents(result, extractJsonObjects(events));
         } catch (error) {
           result.status = 'error';
           result.error = error instanceof Error ? error.message : String(error);
