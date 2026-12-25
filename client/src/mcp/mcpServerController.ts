@@ -11,11 +11,9 @@ import type { McpHttpTransportHandle, startMcpHttpTransport } from './transport/
 const minimumNodeMajor = 20;
 
 async function loadMcpRuntime() {
-  const runtime = await import('./mcpRuntime.js');
-  const [{ registerXpTools }, { registerXpResources }] = await Promise.all([
-    import('./toolDefinitions'), import('./resources')
-  ]);
-  return { ...runtime, registerXpTools, registerXpResources };
+  const { startMcpHttpTransport } = await import('./mcpRuntime.js');
+  const { createMcpSession } = await import('./session');
+  return { startMcpHttpTransport, createMcpSession };
 }
 
 export interface McpServerStatus {
@@ -59,7 +57,8 @@ export class McpServerController implements vscode.Disposable {
     subscriptions.push(command);
 
     this.settingsWatcher = vscode.workspace.onDidChangeConfiguration((event) => {
-      if (event.affectsConfiguration('xpConfig.mcp')) {
+      // Session instructions are negotiated on initialize. Keep the port, token and active jobs intact.
+      if (['enabled', 'port', 'token'].some(key => event.affectsConfiguration(`xpConfig.mcp.${key}`))) {
         this.applySettings();
       }
     });
@@ -194,12 +193,12 @@ export class McpServerController implements vscode.Disposable {
     const transport = await (this.openTransport ?? runtime.startMcpHttpTransport)({
       port: this.requestedPort(),
       authToken: auth.token,
-      createServer: () => {
-        const server = new runtime.McpServer({ name: 'vscode-xp', version });
-        runtime.registerXpTools(server, this.container);
-        runtime.registerXpResources(server, this.container);
-        return server;
-      },
+      createServer: () => runtime.createMcpSession({
+        version,
+        container: this.container,
+        extensionPath: this.config.getExtensionPath(),
+        instructionsEnabled: this.config.getWorkspaceConfiguration().get<boolean>('mcp.instructionsEnabled')
+      }),
       log: (message) => this.log?.info(message)
     });
     if (!this.shouldStart(revision)) {

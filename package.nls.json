@@ -126,6 +126,7 @@
 	"xp.configuration.mcp": "MCP",
 	"xp.mcp.showEndpoint": "Show MCP Server Endpoint",
 	"xp.xpConfig.mcp.enabledDescription": "Enable the local MCP server in a trusted workspace. The server is disabled by default. Authenticated agents can run tools and modify content.",
+	"xp.xpConfig.mcp.instructionsEnabledDescription": "Send agents a short guide when they connect to the MCP server and make detailed documentation available as MCP resources. Reconnect the client after changing this setting. All tools remain available when this setting is off.",
 	"xp.xpConfig.mcp.portDescription": "Local MCP port. Set to 0 to choose a free port for this window. Use **Show MCP Server Endpoint** to get the address.",
 	"xp.xpConfig.mcp.tokenDescription": "Optional bearer token of at least 16 characters. Keep it in VS Code user settings outside the knowledge base. Leave it empty to generate a random token on each server start. Use **Show MCP Server Endpoint** to copy the address and token."
 }

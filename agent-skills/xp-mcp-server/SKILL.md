@@ -5,7 +5,7 @@ description: Work with the MCP server embedded in VSCode-XP to inspect SIEM cont
 
 # VSCode-XP MCP server
 
-The optional MCP server in VSCode-XP runs inside the VS Code Extension Host and exposes 52 `xp_*` tools over loopback Streamable HTTP. It uses the extension's runners, result store and guarded writers.
+The optional MCP server in VSCode-XP runs inside the VS Code Extension Host and exposes 52 `xp_*` tools over loopback Streamable HTTP. It uses the extension's runners, result store and guarded writers. When reading this guide through MCP, resolve linked documents relative to `xp://docs/SKILL.md`.
 
 ## Connect and establish scope
 

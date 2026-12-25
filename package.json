@@ -1495,6 +1495,12 @@
             "restricted": true,
             "markdownDescription": "%xp.xpConfig.mcp.enabledDescription%"
           },
+          "xpConfig.mcp.instructionsEnabled": {
+            "scope": "window",
+            "type": "boolean",
+            "default": true,
+            "markdownDescription": "%xp.xpConfig.mcp.instructionsEnabledDescription%"
+          },
           "xpConfig.mcp.port": {
             "scope": "window",
             "type": "integer",

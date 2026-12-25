@@ -194,6 +194,10 @@ The MCP server is disabled by default. It requires Node.js 20 or later in the VS
 
 In the Command Palette, run **XP: Show MCP Server Endpoint**. The notification shows the endpoint. Use its copy button to copy the endpoint and token to the clipboard. Pass the token in the `Authorization: Bearer <token>` header. For a persistent token of at least 16 characters, set `xpConfig.mcp.token` in your VS Code user settings.
 
+By default, agents receive a short guide when they connect. No separate skill installation is required. If the client supports MCP resources, agents can request workflows (`xp://docs/SKILL.md`), the tool reference (`xp://docs/TOOLS.md`), an architecture overview (`xp://docs/ARCHITECTURE.md`) and troubleshooting tips (`xp://docs/TROUBLESHOOTING.md`).
+
+To disable the guide and documentation, set `"xpConfig.mcp.instructionsEnabled": false` and reconnect the client. The server address and token stay the same. All tools and the `xp://status` and `xp://jobs` resources remain available.
+
 Start with `xp_workspace_status` to identify the knowledge base and check capabilities and tool readiness. `xp_tests_run` runs saved tests and returns a job ID. Use `xp_jobs_status` and `xp_jobs_results` to read progress and results.
 
 Preview changes and confirm the selected edits before applying them. The extension rechecks the knowledge base and the inputs on which the plan depends. The bundled reference describes all 52 tools. [MCP tools](agent-skills/xp-mcp-server/TOOLS.md)

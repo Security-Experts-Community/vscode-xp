@@ -1,4 +1,4 @@
-# Архитектура XP MCP Server
+# Архитектура MCP-сервера VSCode-XP
 
 ## Слои и файлы
 
@@ -9,7 +9,8 @@ client/src/mcp/                          ТРАНСПОРТ (без доменн
   transport/httpAuth.ts    Loopback Streamable HTTP: проверки Host/Origin/token, лимит тела,
                            сессии (mcp-session-id → transport+McpServer), 401/400/403/404/405/413.
   toolDefinitions.ts       Регистрация инструментов (52): zod-схемы, annotations, withErrors и общий request coordinator.
-  resources.ts             Ресурсы xp://status и xp://jobs (polling без progressToken).
+  session.ts               Создание сессии, передача инструкций и регистрация инструментов.
+  resources.ts             Ресурсы xp://status и xp://jobs, справка xp://docs/.
 
 client/src/agentApi/                     ДОМЕННЫЕ СЕРВИСЫ (переиспользуют seams расширения)
   agentServiceContainer.ts Один контейнер на Extension Host: identity, readiness, resolver,
@@ -59,7 +60,8 @@ deactivate()
 ```
 
 Activation event - `onStartupFinished` (сервер поднимается при старте окна, а не при открытии `.co`).
-Смена `xpConfig.mcp.*` в рантайме подхватывается watcher'ом (сервер стартует/останавливается без reload).
+Изменения `xpConfig.mcp.enabled`, `xpConfig.mcp.port` и `xpConfig.mcp.token` применяются без перезагрузки окна.
+При создании сессии сервер читает `xpConfig.mcp.instructionsEnabled`. По умолчанию он добавляет поле `instructions` в ответ на `initialize` и регистрирует справочные ресурсы `xp://docs/`. Изменение этой настройки действует только на новые сессии и сохраняет порт и токен.
 
 ## Транспорт и сессии
 
