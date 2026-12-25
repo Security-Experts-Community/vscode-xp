@@ -466,7 +466,6 @@ export class IntegrationTestEditorViewProvider {
         try {
           IntegrationTestEditorViewProvider.SAVING_IN_PROGRESS = true;
           this.rule = await this.saveAllTests(message);
-          Log.info(`All tests of the rule are ${this.rule.getName()} saved`);
         } catch (error) {
           ExceptionHelper.show(
             error,
@@ -649,7 +648,6 @@ export class IntegrationTestEditorViewProvider {
         try {
           IntegrationTestEditorViewProvider.SAVING_IN_PROGRESS = true;
           rule = await this.saveAllTests(message);
-          Log.info(`All tests of the rule are ${this.rule.getName()} saved`);
         } catch (error) {
           ExceptionHelper.show(
             error,
@@ -717,13 +715,14 @@ export class IntegrationTestEditorViewProvider {
       rule: this.rule,
       tmpDirPath: this.testsTmpFilesPath,
       testNumber: activeTestNumber,
-      tests: message.tests
+      tests: message.tests,
+      skipUnchanged: message.command === 'RunIntegrationTestsCommand'
     });
 
-    const result = await command.execute();
-    // Если сохранение прошло успешно, тогда обновляем окно.
-    if (result) {
-      this.updateView(activeTestNumber);
+    const saved = await command.execute();
+    if (saved) {
+      Log.info(`Saved all tests for ${this.rule.getName()}`);
+      await this.updateView(activeTestNumber);
     }
     return this.rule;
   }

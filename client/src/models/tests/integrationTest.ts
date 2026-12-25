@@ -22,11 +22,14 @@ export class IntegrationTest {
     //
   }
 
+  public hasSameContent(other: IntegrationTest): boolean {
+    return (
+      this.getRawEvents() === other.getRawEvents() && this.getTestCode() === other.getTestCode()
+    );
+  }
+
   public static updateTestStatus(oldTest: IntegrationTest, newTest: IntegrationTest): void {
-    if (
-      oldTest.getRawEvents() === newTest.getRawEvents() &&
-      oldTest.getTestCode() === newTest.getTestCode()
-    ) {
+    if (newTest.hasSameContent(oldTest)) {
       newTest.setStatus(oldTest.getStatus());
     }
   }

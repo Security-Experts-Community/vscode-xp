@@ -9,6 +9,7 @@ import { IntegrationTest } from '../../../models/tests/integrationTest';
 export interface SaveAllCommandParams extends RuleCommandParams {
   testNumber: number;
   tests: any[];
+  skipUnchanged?: boolean;
 }
 
 export class SaveAllCommand extends Command {
@@ -26,12 +27,26 @@ export class SaveAllCommand extends Command {
       throw new XpException(`Не задан номер активного теста`);
     }
 
-    // В данном руле сохраняются в памяти нормализованные события.
     const rule = this.params.rule;
+    const oldTests = rule.getIntegrationTests();
     const newTests = await this.getNewTests();
 
+    if (
+      this.params.skipUnchanged &&
+      newTests.length === oldTests.length &&
+      newTests.every((test, index) => test.hasSameContent(oldTests[index]))
+    ) {
+      return false;
+    }
+
     rule.setIntegrationTests(newTests);
-    await rule.saveIntegrationTests();
+    try {
+      await rule.saveIntegrationTests();
+    } catch (error) {
+      // При повторном запуске несохранённые изменения нужно обнаружить снова.
+      rule.setIntegrationTests(oldTests);
+      throw error;
+    }
 
     DialogHelper.showInfo(
       config.getMessage('View.IntegrationTests.Message.TestsSavedSuccessfully')
@@ -112,7 +127,15 @@ export class SaveAllCommand extends Command {
         );
       }
 
-      if (oldTest && this.areTestCodesSemanticallyEqual(compressedCode, oldTest.getTestCode())) {
+      // Редактор сортирует поля JSON и меняет отступы. Сравниваем с тем,
+      // что показали пользователю, а для записи оставляем исходный текст.
+      if (
+        oldTest &&
+        this.areTestCodesSemanticallyEqual(
+          compressedCode,
+          TestHelper.formatTestCodeAndEvents(oldTest.getTestCode())
+        )
+      ) {
         compressedCode = oldTest.getTestCode();
       }
       newTest.setTestCode(compressedCode);
