@@ -7,32 +7,30 @@ import { getHostStorageToken } from '../../tools/hostStoragePaths';
 import { overlapsContent } from '../../helpers/outputLocation';
 import { isOpenWorkspacePath } from './workspaceKnowledgebase';
 
-// Only these window settings describe a Docker installation. Never import arbitrary
-// settings (e.g. MCP permissions, host executables or LSP options) from a child folder.
+// Nested settings must not override host executables or MCP permissions.
 const dockerKeys = [
   'containerName', 'workspaceHostPath', 'workspaceContainerPath', 'outputDirectoryPath',
   'kbtBaseDirectory', 'localKbtDirectory', 'composeFile', 'serviceName'
 ];
 const keys = ['toolExecutionMode', 'outputDirectoryPath', ...dockerKeys.map(key => 'docker.' + key)];
-type Values = Record<string, string>;
+type DockerSettings = Record<string, string> & { toolExecutionMode?: 'auto' | 'docker' };
 
-function parseSettings(text: string, root: string): Values | undefined {
+function parseSettings(text: string, root: string): DockerSettings | undefined {
   const errors: ParseError[] = [];
   const data = parse(text, errors, { allowTrailingComma: true });
   if (errors.length || !data || typeof data !== 'object' || Array.isArray(data)) return;
-  const values: Values = {};
+  const values: DockerSettings = {};
   for (const key of keys) {
     const name = 'xpConfig.' + key;
     if (!Object.prototype.hasOwnProperty.call(data, name)) continue;
     const value = data[name];
     if (typeof value !== 'string') return;
+    if (key === 'toolExecutionMode' && value !== 'docker' && value !== 'auto') return;
     values[key] = value;
   }
   if (!dockerKeys.some(key => values['docker.' + key] !== undefined)) return;
   const host = values['docker.workspaceHostPath'];
-  // A stale configuration from a different checkout cannot change the selected KB.
   if (host && (!path.isAbsolute(host) || path.relative(root, host))) return;
-  if (values.toolExecutionMode !== undefined && !['docker', 'auto'].includes(values.toolExecutionMode)) return;
   const output = values.outputDirectoryPath;
   if (output && !path.isAbsolute(output) && !getHostStorageToken(output)) return;
   if (output && path.isAbsolute(output) && (overlapsContent(output, root, false) || overlapsContent(output, root, true))) return;
@@ -41,7 +39,7 @@ function parseSettings(text: string, root: string): Values | undefined {
 
 /** VS Code does not load .vscode/settings.json for a nested, non-workspace folder. */
 export class KnowledgebaseDockerSettings {
-  private values?: Values;
+  private values?: DockerSettings;
   readonly file: string;
 
   constructor(private readonly root: string, subscriptions: vscode.Disposable[], private readonly changed: () => void,
@@ -70,7 +68,7 @@ export class KnowledgebaseDockerSettings {
       !folders.some(folder => !path.relative(folder, this.root));
   }
 
-  private read(expectedText?: string): Values | undefined {
+  private read(expectedText?: string): DockerSettings | undefined {
     if (!this.available()) return;
     try {
       if (!fs.lstatSync(path.dirname(this.file)).isDirectory()) return;
@@ -82,10 +80,10 @@ export class KnowledgebaseDockerSettings {
     } catch { return; }
   }
 
-  private active(base: vscode.WorkspaceConfiguration): Values | undefined {
+  private active(base: vscode.WorkspaceConfiguration): DockerSettings | undefined {
     if (!this.values || !this.available()) return;
     const mode = this.values.toolExecutionMode ?? base.get<ToolExecutionMode>('toolExecutionMode', 'auto');
-    return ToolRunnerFactory.resolveMode(mode as ToolExecutionMode) === 'docker' ? this.values : undefined;
+    return ToolRunnerFactory.resolveMode(mode) === 'docker' ? this.values : undefined;
   }
 
   public source(base: vscode.WorkspaceConfiguration, section: string): string | undefined {
@@ -115,8 +113,7 @@ export class KnowledgebaseDockerSettings {
     };
   }
 
-  /** One edit for an explicit Docker setup, retaining comments and all other settings. */
-  async save(base: vscode.WorkspaceConfiguration, updates: Values, message: string): Promise<boolean> {
+  async save(base: vscode.WorkspaceConfiguration, updates: Record<string, string>, message: string): Promise<boolean> {
     if (!this.active(base)) return false;
     const host = updates['docker.workspaceHostPath'];
     if (host && path.relative(this.root, host)) return false;
@@ -126,18 +123,22 @@ export class KnowledgebaseDockerSettings {
     const original = document.getText();
     if (document.isDirty || !this.read(original)) throw new Error(message);
     let text = original;
-    for (const [key, value] of Object.entries(updates)) {
+    const entries = Object.entries(updates);
+    for (const [key, value] of entries) {
       if (!keys.includes(key)) throw new Error(message);
       text = applyEdits(text, modify(text, ['xpConfig.' + key], value, {
         formattingOptions: { insertSpaces: true, tabSize: 4, eol: document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n' }
       }));
     }
-    if (text !== original) {
-      const edit = new vscode.WorkspaceEdit();
-      edit.replace(uri, new vscode.Range(document.positionAt(0), document.positionAt(original.length)), text);
-      if (!await this.workspace.applyEdit(edit) || !await document.save()) throw new Error(message);
-      this.refresh();
-    }
+    // With duplicate keys modify() edits the first occurrence, but parse() reads the last.
+    const result = parseSettings(text, this.root);
+    if (!result || entries.some(([key, value]) => result[key] !== value)) throw new Error(message);
+    if (text === original) return true;
+
+    const edit = new vscode.WorkspaceEdit();
+    edit.replace(uri, new vscode.Range(document.positionAt(0), document.positionAt(original.length)), text);
+    if (!await this.workspace.applyEdit(edit) || !await document.save()) throw new Error(message);
+    this.refresh();
     return true;
   }
 }

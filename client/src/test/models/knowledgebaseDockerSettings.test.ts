@@ -132,6 +132,19 @@ suite('Docker settings of the nested knowledge base', () => {
     assert.equal(load().configuration(base), base);
   });
 
+  test('does not save a Docker setting shadowed by a duplicate key', async () => {
+    const original = `{
+      "xpConfig.docker.containerName": "old",
+      "xpConfig.docker.containerName": "active"
+    }`;
+    fs.writeFileSync(file, original);
+    const profile = load();
+    assert.equal(profile.configuration(base).get('docker.containerName'), 'active');
+    await assert.rejects(profile.save(base, { 'docker.containerName': 'selected' }, 'duplicate'), /duplicate/);
+    assert.equal(fs.readFileSync(file, 'utf8'), original);
+    assert.equal(changes, 0);
+  });
+
   test('saves setup choices in the same JSONC file without overwriting unsaved edits', async () => {
     const profile = load();
     dirty = true;
