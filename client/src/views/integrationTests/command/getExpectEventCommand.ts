@@ -187,9 +187,9 @@ export class GetExpectedEventCommand {
 
   private staleReplacement(): XpException {
     return new XpException(tr('Входные данные или исходные файлы изменились во время получения ожидаемого события. ' +
-      'Устаревший результат не применён; повторите нормализацию или интеграционный тест.',
+      'Повторите нормализацию или интеграционный тест. Ожидание не изменено.',
       'Inputs or source files changed while the expected event was being obtained. ' +
-      'The stale result was not applied; repeat normalization or the integration test.'));
+      'Repeat normalization or the integration test. The expectation remains unchanged.'));
   }
 
   /**
@@ -203,8 +203,8 @@ export class GetExpectedEventCommand {
       normalizedEvents = this.params.test.getNormalizedEvents();
       if (!normalizedEvents) {
         throw new XpException(
-          tr('Для запуска быстрого теста нужно хотя бы одно нормализованное событие. Нормализуйте сырые события и повторите действие',
-            'The quick test needs at least one normalized event. Normalize the raw events and try again.')
+          tr('Нормализуйте сырые события перед запуском быстрого теста. Требуется хотя бы одно нормализованное событие.',
+            'Normalize the raw events before running the quick test. At least one normalized event is required.')
         );
       }
 
@@ -214,7 +214,7 @@ export class GetExpectedEventCommand {
 
       integrationTestSimplifiedContent = new TestScenario(integrationTestContent).replaceExpectedEvent('{}');
     } catch (error) {
-      DialogHelper.showError(tr('Не удалось сформировать условия получения ожидаемого события', 'Could not prepare the expected-event request'), error);
+      DialogHelper.showError(tr('Не удалось подготовить условия для получения ожидаемого события', 'Could not prepare the expected-event request'), error);
       return;
     }
 
@@ -257,8 +257,8 @@ export class GetExpectedEventCommand {
           if (resultTest.getStatus() !== TestStatus.Success &&
             !(resultTest.getStatus() === TestStatus.Failed && resultTest.getActualData())) {
             throw new XpException(
-              tr(`SDK не вернул пригодное фактическое событие для теста №${resultTest.getNumber()}. Проверьте ошибки выполнения и повторите.`,
-                `The SDK returned no usable actual event for test #${resultTest.getNumber()}. Check the execution errors and try again.`)
+              tr(`Не удалось обновить ожидание теста №${resultTest.getNumber()}. Проверьте вывод SDK и запустите тест снова.`,
+                `Could not update the expectation for test #${resultTest.getNumber()}. Check the SDK output and rerun the test.`)
             );
           }
 
@@ -268,7 +268,7 @@ export class GetExpectedEventCommand {
           try {
             const actualEvents = RegExpHelper.parseJsonsFromMultilineString(testOutput);
             if (actualEvents.length !== 1) {
-              throw new XpException(tr('Для автообновления требуется одно однозначное фактическое событие', 'Automatic update requires exactly one unambiguous actual event'));
+              throw new XpException(tr('Для автоматической замены требуется одно фактическое событие', 'Automatic replacement requires exactly one actual event'));
             }
             testOutput = actualEvents[0];
             // Let the common expectation generator reject exact unsafe numbers
@@ -279,8 +279,8 @@ export class GetExpectedEventCommand {
             testOutput = JsHelper.formatJsonObject(testObject);
           } catch (error) {
             throw new XpException(
-              tr('Полученные от теста данные не являются событием формата json. Возможно, интеграционный тест не проходит',
-                'The test output is not a JSON event. The integration test may be failing'),
+              tr('Проверьте вывод теста. Для замены требуется одно событие в формате JSON.',
+                'Check the test output. Replacing the expectation requires exactly one JSON event.'),
               error
             );
           }
@@ -311,8 +311,8 @@ export class GetExpectedEventCommand {
     const rule = this.params.rule;
     const ruleName = rule.getName();
     if (!this.params.test.hasCurrentActualResult(this.params.config.getContentRevision())) {
-      throw new XpException(tr('Для обновления ожидаемого события выполните интеграционный тест с текущими сырыми событиями и условиями. Несовпадение expect допустимо, ошибка выполнения SDK - нет.',
-        'To update the expected event, run the integration test with the current raw events and conditions. An expect mismatch is fine; an SDK execution error is not.'));
+      throw new XpException(tr('Для обновления ожидаемого события запустите интеграционный тест с текущими сырыми событиями и условиями. Можно использовать результат с несовпадением expect, если SDK завершил выполнение теста без ошибок.',
+        'To update the expected event, run the integration test with the current raw events and conditions. An expect mismatch is acceptable if the SDK completed the test without execution errors.'));
     }
 
     const ruleCode = await rule.getRuleCode();
@@ -321,14 +321,14 @@ export class GetExpectedEventCommand {
     if (!fs.existsSync(this.params.tmpDirPath)) {
       if (isSubrule) {
         throw new XpException(
-          tr(`Для правил, использующих вспомогательные правила (subrule), необходимо успешное прохождение интеграционных тестов. Повторите после того, как нужные тесты успешно пройдут`,
-            'Rules that use subrules need the integration tests to run successfully first. Try again after the required tests pass')
+          tr(`Для правил со вспомогательными правилами (subrule) требуется результат интеграционного теста. Запустите тест и убедитесь, что SDK сформировал фактическое событие.`,
+            'Rules with subrules require an integration test result. Run the test and check that the SDK returns an actual event.')
         );
       }
 
       throw new XpException(
-        tr(`Результаты интеграционного теста №${this.params.test.getNumber()} правила ${ruleName} не найдены. Получение ожидаемого события возможно только для успешно прошедших интеграционных тестов`,
-          `Results of integration test #${this.params.test.getNumber()} of rule ${ruleName} were not found. The expected event can be obtained only from integration tests that ran successfully`)
+        tr(`Результаты интеграционного теста №${this.params.test.getNumber()} правила ${ruleName} не найдены. Запустите тест снова и проверьте, что SDK сформировал фактическое событие.`,
+          `Results of integration test #${this.params.test.getNumber()} of rule ${ruleName} were not found. Rerun the test and check that the SDK returns an actual event.`)
       );
     }
 
@@ -336,13 +336,13 @@ export class GetExpectedEventCommand {
     if (!actualEventsFilePath) {
       if (isSubrule) {
         throw new XpException(
-          tr(`Для правил, использующих вспомогательные правила (subrule), необходимо успешное прохождение интеграционных тестов. Повторите после того, как нужные тесты успешно пройдут`,
-            'Rules that use subrules need the integration tests to run successfully first. Try again after the required tests pass')
+          tr(`Для правил со вспомогательными правилами (subrule) требуется результат интеграционного теста. Запустите тест и убедитесь, что SDK сформировал фактическое событие.`,
+            'Rules with subrules require an integration test result. Run the test and check that the SDK returns an actual event.')
         );
       }
       throw new XpException(
-        tr(`Результаты интеграционного теста №${this.params.test.getNumber()} правила ${ruleName} не найдены. Получение ожидаемого события возможно только для успешно прошедших интеграционных тестов`,
-          `Results of integration test #${this.params.test.getNumber()} of rule ${ruleName} were not found. The expected event can be obtained only from integration tests that ran successfully`)
+        tr(`Результаты интеграционного теста №${this.params.test.getNumber()} правила ${ruleName} не найдены. Запустите тест снова и проверьте, что SDK сформировал фактическое событие.`,
+          `Results of integration test #${this.params.test.getNumber()} of rule ${ruleName} were not found. Rerun the test and check that the SDK returns an actual event.`)
       );
     }
 
@@ -383,20 +383,20 @@ export class GetExpectedEventCommand {
     if (rule instanceof Enrichment) {
       const expected = JSON.parse(testCondition) as Record<string, unknown>;
       if (!eventAssertionFields(expected).length && actualEvents.length > 1)
-        throw new XpException(tr('Пустое условие не определяет одно событие обогащения. Уточните expect явно.',
-          'An empty condition does not identify one enrichment event. Specify expect explicitly.'));
+        throw new XpException(tr('Укажите в expect поля, по которым можно выбрать одно событие обогащения.',
+          'Specify fields in expect that identify a single enrichment event.'));
       expectedFilteredEvents = actualEvents.filter(event => matchesEnrichmentStage(JSON.parse(event), expected));
     }
     if(rule instanceof Aggregation)expectedFilteredEvents=actualEvents.filter(event=>JSON.parse(event).aggregation_name===ruleName);
 
     if (!expectedFilteredEvents) {
-      throw new XpException(tr(`Ожидаемые события для правила ${ruleName} не были получены`, `No expected events were obtained for rule ${ruleName}`));
+      throw new XpException(tr(`Не удалось получить события для правила ${ruleName}`, `Could not obtain events for rule ${ruleName}`));
     }
 
     if (expectedFilteredEvents.length === 0) {
       throw new XpException(
-        tr(`Не найдено результирующих событий после интеграционного теста правила ${ruleName}. Возможно, тест не прошёл или не подразумевает получение результирующего события`,
-          `No resulting events were found after the integration test of rule ${ruleName}. The test may have failed or may not expect a resulting event`)
+        tr(`Нет результирующих событий правила ${ruleName}. Проверьте вывод интеграционного теста и условие expect.`,
+          `No resulting events for rule ${ruleName}. Review the integration test output and the expect condition.`)
       );
     }
 
@@ -407,8 +407,8 @@ export class GetExpectedEventCommand {
     }
 
     throw new XpException(
-      tr(`Предполагается одно ожидаемое событие, но было получено ${expectedFilteredEvents.length}. Уточните условие теста в секции expect, чтобы однозначно определить проверяемое событие, и повторите`,
-        `One expected event was assumed, but ${expectedFilteredEvents.length} were received. Refine the expect condition to identify the tested event unambiguously and try again`)
+      tr(`Получено несколько подходящих событий (${expectedFilteredEvents.length}). Уточните условие expect, чтобы выбрать одно проверяемое событие, и повторите тест.`,
+        `Multiple matching events received (${expectedFilteredEvents.length}). Refine the expect condition to identify one tested event and rerun the test.`)
     );
   }
 

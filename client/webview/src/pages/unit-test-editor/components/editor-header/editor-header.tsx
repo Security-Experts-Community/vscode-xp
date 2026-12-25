@@ -75,7 +75,7 @@ function EditorHeader() {
             <Icon id="checklist" size={12} />
             {translations.Results}
           </Button>
-          <Button className={styles.sourceAction} variant="secondary" title={translations.OpenRuleCode}
+          <Button className={styles.sourceAction} variant="secondary" title={translations.SourceFileHint}
             onClick={() => postMessage({ command: 'UnitTestEditor.openRuleCode' })}>
             <Icon id="file" size={12} />
             {translations.OpenRuleCode}

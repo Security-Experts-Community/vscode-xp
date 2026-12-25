@@ -3,6 +3,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { createHash } from 'crypto';
 import { isWithinRepositoryPath as inside } from '../../helpers/repositoryPaths';
+import { contentCheckPathKey } from './contentCheckPathKey';
 
 export interface GitChange { path: string; status: string; previousPath?: string; }
 export interface GitChangeSnapshot {
@@ -80,7 +81,7 @@ async function revision({gitRoot,pathspec}:Awaited<ReturnType<typeof context>>):
 async function headFiles(gitRoot:string,revision:string|undefined):Promise<Set<string>>{
   if(revision===undefined)return new Set();
   const tree = await git(gitRoot, ['ls-tree', '-r', '-z', '--name-only', revision]);
-  return new Set(tree.stdout.split('\0').filter(Boolean).map(file => path.resolve(gitRoot, file).toLowerCase()));
+  return new Set(tree.stdout.split('\0').filter(Boolean).map(file => contentCheckPathKey(path.resolve(gitRoot, file))));
 }
 
 async function snapshot(root:string,includeHeadFiles:boolean):Promise<GitChangeSnapshot>{

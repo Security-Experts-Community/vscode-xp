@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -55,6 +56,8 @@ export interface ContentMutationRequest {
   operation: MutationOperation;
   /** New name for rename/copy. */
   newName?: string;
+  /** Required for delete apply. */
+  expectedEtag?: string;
 }
 
 export interface ContentMutationPreview {
@@ -64,25 +67,19 @@ export interface ContentMutationPreview {
   newName?: string;
   /** Files that would move or be trashed. */
   affected: { path: string; kind: 'file' | 'directory' }[];
+  /** Delete previews include every file and bind approval to the entire directory. */
+  total?: number;
+  etag?: string;
   objectId?: string;
 }
 
-/**
- * Content creation and mutation
- * (xp_content_create_preview / apply, xp_content_mutation_preview / apply).
- *
- * Creation reuses the shipped templates (never an arbitrary generated
- * template), the shared name validator and the guarded writers; the macro
- * profile has its own creation path. Mutations go through the staged
- * directory transaction (`mutateContentItem`): copy stays
- * correlation-only, NF rename updates its derived event ids, and delete uses the OS
- * trash instead of a forced recursive removal.
- */
+/** Create from bundled templates and use the same directory transactions as the editor. */
 export class ContentAuthoringService {
   constructor(
     private readonly config: Configuration,
     private readonly resolver: TargetResolver,
-    private readonly coordinator: OperationCoordinator
+    private readonly coordinator: OperationCoordinator,
+    private readonly fileSystem: Pick<vscode.FileSystem, 'delete'> = vscode.workspace.fs
   ) {}
 
   public async createPreview(request: ContentCreateRequest): Promise<ContentCreatePreview> {
@@ -138,21 +135,36 @@ export class ContentAuthoringService {
 
   public async mutationPreview(request: ContentMutationRequest): Promise<ContentMutationPreview> {
     this.coordinator.assertAcceptingRequests();
-    return await this.planMutation(request);
+    const plan = await this.planMutation(request);
+    if (request.operation !== 'delete') return plan;
+    return { ...plan, ...await deletionSnapshot(plan.rootId, plan.rootPath, plan.ownerAbsolutePath) };
   }
 
   public async mutationApply(request: ContentMutationRequest): Promise<{ rootId: string; result: string; retainedBackup?: string }> {
     this.coordinator.assertAcceptingRequests();
+    if (request.operation === 'delete' && !request.expectedEtag) {
+      throw new AgentError('INVALID_ARGUMENT', 'Delete requires expectedEtag from xp_content_mutation_preview.');
+    }
     const plan = await this.planMutation(request);
 
     if (request.operation === 'delete') {
       // OS trash, never a forced recursive delete.
       await withContentWriteLocks([plan.ownerAbsolutePath], async () => {
         this.coordinator.assertAcceptingRequests();
-        this.resolver.resolveExisting({path: plan.ownerAbsolutePath, rootId: plan.rootId});
+        const target = { path: plan.ownerAbsolutePath, rootId: plan.rootId };
+        const conflict = new AgentError('CONTENT_CONFLICT', 'The directory changed since the preview. Preview the deletion again.');
+        if (this.resolver.resolveExisting(target).absolutePath !== plan.ownerAbsolutePath) throw conflict;
+        const current = await deletionSnapshot(plan.rootId, plan.rootPath, plan.ownerAbsolutePath);
+        if (current.etag !== request.expectedEtag || this.resolver.resolveExisting(target).absolutePath !== plan.ownerAbsolutePath) throw conflict;
+        this.coordinator.assertAcceptingRequests();
         FileSystemHelper.assertNoDirtyDocuments(plan.ownerAbsolutePath, true);
         if (EditorDocumentSession.findBlockingContentEditor(plan.ownerAbsolutePath)) throw new AgentError('DIRTY_DOCUMENT', 'Save the open content form before deleting its content.');
-        await vscode.workspace.fs.delete(vscode.Uri.file(plan.ownerAbsolutePath), {recursive: true, useTrash: true});
+        const session = EditorDocumentSession.lockContentDirectory(plan.ownerAbsolutePath);
+        try {
+          await this.fileSystem.delete(vscode.Uri.file(plan.ownerAbsolutePath), {recursive: true, useTrash: true});
+        } finally {
+          session.dispose();
+        }
       });
       await ContentTreeProvider.refresh();
       return { rootId: plan.rootId, result: 'deleted' };
@@ -312,9 +324,10 @@ export class ContentAuthoringService {
       }
     }
 
-    const affected = FileSystemHelper.getRecursiveFilesSync(ownerDirectory)
-      .slice(0, OUTPUT_LIMITS.pageMax)
-      .map((file) => ({ path: toRelative(root.rootPath, file), kind: 'file' as const }));
+    const affected = request.operation === 'delete' ? [] :
+      FileSystemHelper.getRecursiveFilesSync(ownerDirectory)
+        .slice(0, OUTPUT_LIMITS.pageMax)
+        .map((file) => ({ path: toRelative(root.rootPath, file), kind: 'file' as const }));
 
     return {
       rootId: root.rootId,
@@ -379,6 +392,34 @@ export class ContentAuthoringService {
       return [];
     }
   }
+}
+
+/** Build the visible list and its etag in one traversal, including empty folders in the etag. */
+async function deletionSnapshot(rootId: string, rootPath: string, owner: string) {
+  const hash = crypto.createHash('sha256');
+  hash.update(JSON.stringify(['delete', rootId, rootPath, owner]));
+  const affected: ContentMutationPreview['affected'] = [];
+  const pending = [owner];
+  while (pending.length) {
+    const entry = pending.pop();
+    const stats = await fs.promises.lstat(entry);
+    const relative = toRelative(rootPath, entry);
+    if (!stats.isDirectory() && !stats.isFile()) {
+      throw new AgentError('INVALID_ARGUMENT', 'Cannot delete a directory containing links or special files.', { path: relative });
+    }
+    hash.update(JSON.stringify([relative, stats.isDirectory(), stats.dev, stats.ino, stats.ctimeMs, stats.mtimeMs]));
+    if (stats.isDirectory()) {
+      for (const name of (await fs.promises.readdir(entry)).sort().reverse()) {
+        pending.push(path.join(entry, name));
+      }
+    } else {
+      const content = crypto.createHash('sha256');
+      for await (const chunk of fs.createReadStream(entry)) content.update(chunk);
+      hash.update(content.digest());
+      affected.push({ path: relative, kind: 'file' });
+    }
+  }
+  return { affected, total: affected.length, etag: 'sha256:' + hash.digest('hex') };
 }
 
 function samePath(left: string, right: string): boolean {

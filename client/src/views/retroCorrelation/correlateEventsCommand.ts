@@ -37,13 +37,12 @@ export function filterRetroResults(events: string, maximum: number): string {
 }
 
 export class CorrelateEventsCommand extends WebViewCommand {
-  constructor(message: WebViewMessage) {
+  constructor(message: WebViewMessage, private readonly tmpDirPath: string) {
     super(CorrelateEventsCommand.name, message);
   }
 
   public async execute(controller: BaseWebViewController, viewToken?: vscode.CancellationToken): Promise<void> {
-    const params = this.message.params as any;
-    const tmpDirPath = params.tmpDirPath;
+    const { tmpDirPath } = this;
     const config = Configuration.get();
 
     if (!fs.existsSync(tmpDirPath)) {

@@ -5,6 +5,9 @@ import { ChangedContentItem, selectedContentItems } from './changedContent';
 import { inventoryContentPreviewOwners } from './changedContentPreview';
 import { isWithinDirectory } from './diagnosticsConfiguration';
 import { inventoryRepository } from './repositoryIndex';
+import { contentCheckPathKey } from './contentCheckPathKey';
+
+export { contentCheckPathKey } from './contentCheckPathKey';
 
 export interface ContentCheckPath {
   path: string;
@@ -16,9 +19,6 @@ export interface ManualContentScope {
   members: ReadonlySet<string>;
   fingerprint: string;
 }
-
-export const contentCheckPathKey = (file: string): string =>
-  process.platform === 'win32' ? path.resolve(file).toLowerCase() : path.resolve(file);
 
 function belowAnyDirectory(file:string,directories:ReadonlySet<string>):boolean{
   for(let folder=path.dirname(file);;folder=path.dirname(folder)){

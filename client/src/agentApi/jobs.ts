@@ -4,7 +4,7 @@ import { Guid } from 'guid-typescript';
 
 import { AgentError, isCancellationError, OUTPUT_LIMITS, XpErrorCode } from './contracts';
 
-/** Job lifecycle states, independent of test verdicts. */
+/** Job state is independent of test verdicts. */
 export type AgentJobState =
   | 'queued'
   | 'preparing'
@@ -48,13 +48,7 @@ export interface AgentJobHandle {
   isCancellationRequested(): boolean;
 }
 
-/**
- * Background job registry shared by UI and MCP runs.
- *
- * Jobs own a cancellation token, report phase/counts/timings and keep their
- * latest structured result. The registry is process-local: after a window
- * reload job ids are meaningless, which is why every id is opaque.
- */
+/** Jobs and their result IDs are local to the current Extension Host session. */
 export class AgentJobRegistry implements vscode.Disposable {
   private readonly jobs = new Map<string, AgentJob>();
   private readonly active = new Set<AgentJob>();

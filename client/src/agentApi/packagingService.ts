@@ -56,19 +56,7 @@ interface StagedImportPlan {
   dispose(): Promise<void>;
 }
 
-/**
- * .kb export/import (xp_package_export_preview / run /
- * xp_package_import_preview / apply).
- *
- * Export reuses `PackKbCommand` verbatim (staging pack-*, contracts/origin,
- * dotnet kbpack, atomic destination publication) with an explicit
- * destination instead of a save dialog. Import shares the UI's unpack
- * staging pipeline: unpack to an exclusive scratch directory, validate the
- * tree (no symlinks, contained paths), fix tables, normalize EOL, then a
- * preview of created/replaced files with collisions - apply publishes the
- * verified set through `publishContentFileSet` with CAS; overwrite is an
- * explicit per-file approval, never an automatic "Yes".
- */
+/** Import stages and validates the package before requesting approval for each replacement. */
 export class PackagingService {
   constructor(
     private readonly config: Configuration,

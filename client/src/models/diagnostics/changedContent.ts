@@ -4,6 +4,7 @@ import { GitChange } from './gitChanges';
 import { RepositoryInventory, IndexedRuleKind } from './repositoryIndex';
 import { isWithinDirectory } from './diagnosticsConfiguration';
 import { isProductionRepositoryPath } from '../../helpers/repositoryPaths';
+import { contentCheckPathKey as canonical } from './contentCheckPathKey';
 
 export interface ChangedContentItem {
   id: string;
@@ -17,19 +18,12 @@ export interface ChangedContentItem {
   paths: string[];
   previousPath?: string;
 }
-const gitKey = (value:string)=>path.resolve(value).toLowerCase();
-const selectedPathKey = (value:string)=>process.platform==='win32'?gitKey(value):path.resolve(value);
 const kinds: Record<string, ChangedContentItem['kind']> = {
   '.xp': 'normalization', '.co': 'correlation', '.en': 'enrichment', '.agr': 'aggregation', '.flt': 'filter', '.tl': 'table'
 };
 
 /** Aggregate source/tests/i18n changes into their deepest actual content owner. */
 export function changedContentItems(inventory: RepositoryInventory, changes: GitChange[], headFiles: ReadonlySet<string>): ChangedContentItem[] {
-  return groupContentItems(inventory,changes,headFiles,gitKey);
-}
-
-function groupContentItems(inventory:RepositoryInventory,changes:GitChange[],headFiles:ReadonlySet<string>,
-  canonical:(file:string)=>string):ChangedContentItem[]{
   const sources = [...inventory.rules.map(rule => ({path: rule.path, kind: rule.kind as ChangedContentItem['kind']})),
     ...inventory.files.filter(file => /\.tl$/i.test(file.path) && isProductionRepositoryPath(inventory.root,file.path))
       .map(file => ({path: file.path, kind: 'table' as const}))];
@@ -84,6 +78,6 @@ function groupContentItems(inventory:RepositoryInventory,changes:GitChange[],hea
 }
 
 export function selectedContentItems(inventory: RepositoryInventory, paths: string[]): ChangedContentItem[] {
-  const items = groupContentItems(inventory,paths.map(source=>({path:source,status:' M'})),new Set(paths.map(selectedPathKey)),selectedPathKey);
+  const items = changedContentItems(inventory,paths.map(source=>({path:source,status:' M'})),new Set(paths.map(canonical)));
   return items.map(item => ({...item,status:'selected',relatedEligible:item.exists}));
 }

@@ -14,10 +14,18 @@ export interface AgentWriteState {
 
 export const agentWriteContext = new AsyncLocalStorage<AgentWriteState>();
 
-/** Called by content writers before they publish; a no-op outside agent requests. */
-export function noteAgentWrite(): void {
+export function assertAgentWriteCurrent(): void {
   const state = agentWriteContext.getStore();
-  if (!state) return;
-  if (!state.wrote) state.assertCurrent();
-  state.wrote = true;
+  if (state && !state.wrote) state.assertCurrent();
+}
+
+export function markAgentWriteApplied(): void {
+  const state = agentWriteContext.getStore();
+  if (state) state.wrote = true;
+}
+
+/** For writers that commit to the operation before starting the write. */
+export function noteAgentWrite(): void {
+  assertAgentWriteCurrent();
+  markAgentWriteApplied();
 }

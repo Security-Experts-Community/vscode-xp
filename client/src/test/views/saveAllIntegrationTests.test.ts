@@ -92,11 +92,11 @@ suite('Сохранение перед запуском интеграционн
     assert.equal(rule.getIntegrationTests()[0].getStatus(), TestStatus.Unknown);
   });
 
-  test('Изменение сырого события не переформатирует условие', async () => {
+  test('Изменение сырого события сохраняет CRLF и не переформатирует условие', async () => {
     const test = editorValues();
     test.rawEvents = test.rawEvents.replace('a  b', 'a b');
     await save(test);
-    assert.equal(fs.readFileSync(rawPath, 'utf8'), test.rawEvents.replace(/\n/g, os.EOL));
+    assert.equal(fs.readFileSync(rawPath, 'utf8'), originalRaw.replace('a  b', 'a b'));
     assertUnchanged(codePath, originalCode);
   });
 

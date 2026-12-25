@@ -76,7 +76,7 @@
         }
       };
       all.type='button';toolbar.append(all);
-      reveal=value=>{full=value;all.textContent=ru?(full?'Компактный просмотр':'Показать все изменения'):(full?'Compact view':'Show all changes');all.setAttribute('aria-pressed',String(full));section.classList.toggle('expectation-unlimited',full);drawFields();if(limitNote)limitNote.hidden=full;if(rawBuilt)drawRaw();};
+      reveal=value=>{full=value;all.textContent=ru?(full?'Свернуть изменения':'Показать все изменения'):(full?'Collapse changes':'Show all changes');all.setAttribute('aria-pressed',String(full));section.classList.toggle('expectation-unlimited',full);drawFields();if(limitNote)limitNote.hidden=full;if(rawBuilt)drawRaw();};
       all.addEventListener('click',()=>reveal(!full));
       if (change.fieldChanges?.length) {
         const scroll = node('div', 'expectation-fields');
@@ -102,7 +102,7 @@
   }
   /** Shared by folder/rule results, MR, uncommitted and affected-test panels. */
   function collection(entries,options={}){
-    const ru=document.documentElement.lang==='ru',words=ru?{view:'Вид',list:'Список',tree:'Дерево',open:'Раскрыть всё',close:'Свернуть всё',kind:'Тип контента',all:'Все',normalization:'Нормализации',correlation:'Корреляции',enrichment:'Обогащения',aggregation:'Агрегации',other:'Другие',operation:'Изменения в тесте',add:'Добавление полей',remove:'Удаление полей',modify:'Изменение значений',note:'Фильтры отбирают тесты. Все показанные изменения выбранной карточки применяются вместе.'}:
+    const ru=document.documentElement.lang==='ru',words=ru?{view:'Вид',list:'Список',tree:'Дерево',open:'Развернуть все',close:'Свернуть все',kind:'Тип контента',all:'Все',normalization:'Нормализации',correlation:'Корреляции',enrichment:'Обогащения',aggregation:'Агрегации',other:'Другие',operation:'Изменения в тесте',add:'Добавление полей',remove:'Удаление полей',modify:'Изменение значений',note:'Фильтры отбирают тесты. Все показанные изменения выбранной карточки применяются вместе.'}:
       {view:'View',list:'List',tree:'Tree',open:'Open all',close:'Close all',kind:'Content type',all:'All',normalization:'Normalizations',correlation:'Correlations',enrichment:'Enrichments',aggregation:'Aggregations',other:'Other',operation:'Changes in test',add:'Add fields',remove:'Remove fields',modify:'Change values',note:'Filters select tests. All displayed changes in a selected card are applied together.'};
     const root=node('div','expectation-collection'),toolbar=node('div','expectation-tools'),body=node('div','expectation-items'),count=node('span','muted expectation-count');
     const select=(caption,values,value)=>{const label=node('label','expectation-filter'),input=node('select');label.append(node('span','',caption),input);for(const key of values){const option=node('option','',words[key]||words.all);option.value=key;input.append(option);}input.value=values.includes(value)?value:values[0];toolbar.append(label);return input;};

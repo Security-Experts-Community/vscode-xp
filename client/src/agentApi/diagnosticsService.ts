@@ -40,18 +40,7 @@ export interface MetadataMergeFilePlan {
   after?: ReturnType<typeof boundedText>;
 }
 
-/**
- * Legacy repository diagnostics, SDK baselines, downstream input migration
- * and git metadata conflict resolution
- * (xp_diagnostics_scan / xp_baseline_capture / xp_input_migration_preview /
- * apply / xp_metadata_merge_preview / apply).
- *
- * The scan is the legacy `RepositoryDiagnostics` with explicit defaults -
- * a wider inventory than the targeted changes_check, never a replacement
- * for it. Baseline/migration is the producer→consumer scenario-input
- * migration, not a Git merge. Metadata merge only resolves metainfo
- * conflict markers; saving and staging stay separate operations.
- */
+/** Repository scans include more content than targeted change checks. Saving merged metadata and staging it are separate operations. */
 export class DiagnosticsService {
   private readonly savedMetadata = new Map<string, { rootId: string; generation: number; etag: string }>();
 
@@ -289,7 +278,7 @@ export class DiagnosticsService {
     } finally { registered.release(); }
   }
 
-  /** Stages only the saved merged files in Git. */
+  /** Git staging of exactly the saved merged files; never the whole working tree. */
   public async metadataMergeStage(request: { planId?: string; rootId?: string; files: string[] }): Promise<{ staged: string[]; failed: { file: string; message: string }[] }> {
     this.coordinator.assertAcceptingRequests();
     const root = this.resolver.resolveRoot(request.rootId);

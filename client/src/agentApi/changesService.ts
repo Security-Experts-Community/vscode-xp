@@ -9,6 +9,7 @@ import { Configuration } from '../models/configuration';
 import { changedContentItems, ChangedContentItem } from '../models/diagnostics/changedContent';
 import { attachContentChangeReview, buildContentChangeFileDiff, ContentChangeReader, ContentChangeReview } from '../models/diagnostics/contentChangeReview';
 import { runContentChangeTests, ContentChangeRunResult } from '../models/diagnostics/contentChangeTestRun';
+import { contentCheckPathKey } from '../models/diagnostics/contentCheckPathKey';
 import { readGitChangeSnapshot, readGitHeadSource, GitChange, GitChangeSnapshot } from '../models/diagnostics/gitChanges';
 import { readGitLocalComparison, savedIdentity } from '../models/diagnostics/gitLocalComparison';
 import { readGitBranchComparison, readGitBranchTree, readGitComparisonSource, readGitComparisonSources, materializeGitBranchSource,
@@ -25,7 +26,6 @@ import { AgentError, OUTPUT_LIMITS } from './contracts';
 import { AgentJobHandle, AgentJobRegistry, AgentJobSnapshot } from './jobs';
 import { OperationCoordinator } from './operationCoordinator';
 import { TargetResolver, TargetRequest } from './targetResolver';
-import { WorkspaceIdentity } from './workspaceIdentity';
 
 export type ChangesScope = 'uncommitted' | 'local-mr' | 'branch';
 
@@ -115,17 +115,7 @@ export interface RelationsFindResult {
   completed: boolean;
 }
 
-/**
- * Changed-content discovery, semantic diff, own/using checks and relations
- * (xp_changes_discover / xp_changes_diff /
- * xp_changes_check / xp_relations_find).
- *
- * Reuses the production seams: git snapshots with fingerprints, the
- * changed-content owner aggregation, semantic review (format-only and
- * relations-only diffs are ignored reasons, not "no changes"), the
- * owner-scoped inventory and `runContentChangeTests` with its membership
- * admission. Opening a list or a diff never runs the SDK.
- */
+/** Discovery and diff read Git snapshots. Only an explicit check may run the SDK. */
 export class ChangesService implements vscode.Disposable {
   private readonly relationsReader: AgentRelationsIndex;
 
@@ -139,7 +129,6 @@ export class ChangesService implements vscode.Disposable {
 
   constructor(
     private readonly config: Configuration,
-    private readonly identity: WorkspaceIdentity,
     private readonly resolver: TargetResolver,
     private readonly jobs: AgentJobRegistry,
     private readonly coordinator: OperationCoordinator
@@ -296,8 +285,8 @@ export class ChangesService implements vscode.Disposable {
       const wanted = new Set(request.ids);
       items = items.filter((item) => wanted.has(item.id));
     } else if (request.paths && request.paths.length > 0) {
-      const wanted = new Set(request.paths.map((relative) => path.resolve(rootPath, relative).toLowerCase()));
-      items = items.filter((item) => wanted.has(path.resolve(item.sourcePath).toLowerCase()));
+      const wanted = new Set(request.paths.map((relative) => contentCheckPathKey(path.resolve(rootPath, relative))));
+      items = items.filter((item) => wanted.has(contentCheckPathKey(item.sourcePath)));
     } else {
       items = items.filter((item) => item.meaningful && item.exists);
     }
@@ -346,11 +335,11 @@ export class ChangesService implements vscode.Disposable {
     const { rootPath, rootId, scope, discovery, collected, executionRoot, executionConfig, items, request, testKinds, startedAt } = context;
     const original = (file: string) => path.join(rootPath, path.relative(executionRoot, file));
     // "using" compares with the previous source: HEAD for uncommitted, the merge base for MR scopes.
-    const previous = collected.branch && request.mode === 'using' ? await readGitComparisonSources(rootPath, collected.branch,
+    const previous = testKinds.length && collected.branch && request.mode === 'using' ? await readGitComparisonSources(rootPath, collected.branch,
       items.map((item) => original(item.previousPath || item.sourcePath)), 'base', handle.token) : undefined;
     const readPreviousSource = previous ? async (current: string, previousPath?: string) => {
-      const wanted = path.resolve(original(previousPath || current)).toLowerCase();
-      const entry = [...previous.entries()].find(([file]) => path.resolve(file).toLowerCase() === wanted);
+      const wanted = contentCheckPathKey(original(previousPath || current));
+      const entry = [...previous.entries()].find(([file]) => contentCheckPathKey(file) === wanted);
       const value = entry?.[1];
       if (value instanceof Error) throw value;
       return value;
@@ -362,7 +351,9 @@ export class ChangesService implements vscode.Disposable {
       testKinds
     });
     handle.addTiming('inventory', Date.now() - startedAt);
-    handle.update({ progress: { phase: 'tests', total: inventory.tests.length, completed: 0, unit: 'test' } });
+    if (testKinds.length) {
+      handle.update({ progress: { phase: 'tests', total: inventory.tests.length, completed: 0, unit: 'test' } });
+    }
 
     const run: ContentChangeRunResult = await runContentChangeTests(
       executionConfig,
@@ -380,7 +371,7 @@ export class ChangesService implements vscode.Disposable {
             ...(progress.total !== undefined ? { total: progress.total } : {})
           }
         }),
-      { checkStructure: request.structure, ...(testKinds.length ? { testKinds } : {}), ...(readPreviousSource ? { readPreviousSource } : {}) },
+      { checkStructure: request.structure, testKinds, readPreviousSource },
       collected.branch ? undefined : collected.headRevision
     );
     handle.addTiming('replay', Date.now() - startedAt);

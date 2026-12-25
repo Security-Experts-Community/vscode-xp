@@ -19,9 +19,9 @@
   const byId = id => document.getElementById(id), send = (type, extra = {}) => vscode.postMessage({ type, ...extra });
   const label = (id, value) => { byId(id).textContent = value; };
   const describeAction = (control, ...parts) => {
-    const description = parts.filter(Boolean).join(' ');
-    control.title = description;
-    control.setAttribute('aria-description', description);
+    const hints = parts.filter(Boolean);
+    control.title = hints.join('\n');
+    control.setAttribute('aria-description', hints.join('. '));
   };
   const save = () => vscode.setState({ root: byId('root').value, status: byId('status').value,
     search: byId('search').value, selected: [...selected],selectionContext,unlimitedLists,previewPreferences });
@@ -33,12 +33,14 @@
     'update-group': text.updateGroup, 'test-title': text.test, 'status-title': text.status,
     'source-title': text.source, 'close-details': text.close, 'actual-title': text.snapshot,
     'expected-title': text.expected, 'output-title': text.output, 'details-help': text.detailsHelp,clear:text.clear,'scope-caption':text.scoped,'show-all':text.showAll })) label(id, value);
-  document.documentElement.lang = text.title === 'Test results' ? 'en' : 'ru';
   label('results-unlimited-label',document.documentElement.lang==='ru'?'Показывать списки целиком':'Show full lists');
   byId('results-unlimited').checked=unlimitedLists;
   const updateLayout=()=>document.body.classList.toggle('unlimited-lists',unlimitedLists);
   byId('results-unlimited').addEventListener('change',()=>{unlimitedLists=byId('results-unlimited').checked;updateLayout();save();});updateLayout();
   byId('root').setAttribute('aria-label', text.allRoots); byId('status').setAttribute('aria-label', text.status);
+  byId('previous').setAttribute('aria-label', text.previous);
+  byId('next').setAttribute('aria-label', text.next);
+  byId('prepare').title = text.prepareHint;
   byId('search').placeholder = text.search; byId('search').setAttribute('aria-label', text.search);
   byId('select-visible').setAttribute('aria-label', text.selectVisible);
   label('select-visible-label', text.selectVisible);
@@ -135,7 +137,7 @@
       status.title = record.error || (!record.canUpdate && record.status === 'failed' ? text.browseOnly : '');
       const source = resultCell(rows, 'source-title', 'result-source'); source.textContent = text[record.source] || record.source;
       source.title = record.updatedAt;
-      const details = resultCell(rows, 'actions-title', 'result-open'); details.append(readButton(text.details, () => showDetails(record), 'link'));
+      const details = resultCell(rows, 'actions-title', 'result-open'); details.append(readButton(text.showDetails, () => showDetails(record), 'link'));
       if (['differences','warning'].includes(kind) && record.canUpdate && !record.accepted) {
         const actions = document.createElement('div'); actions.className = 'result-actions';
         const preview = button(text.previewOne, () => { updates.clear(); send('preview', { ids: [record.id] }); }, 'link'); preview.disabled = state.busy;
@@ -170,8 +172,7 @@
     byId('show-all').disabled=state.busy;
     for (const id of ['run', 'retry', 'retry-selected', 'prepare']) byId(id).disabled = state.busy;
     byId('retry-selected').disabled ||= !selected.size; byId('prepare').disabled ||= !selectedResultIds().length;
-    byId('prepare').title=document.documentElement.lang==='ru'?'Предпросмотр ожидаемых/фактических полей. Файлы не изменяются.':'Preview expected/actual field replacements. No files are changed.';
-    previewReady.hidden=!state.preview?.changes?.length;previewReady.textContent=document.documentElement.lang==='ru'?`Замены готовы: ${state.preview?.changes?.length||0} ↓`:`Replacements ready: ${state.preview?.changes?.length||0} ↓`;
+    previewReady.hidden=!state.preview?.changes?.length;previewReady.textContent=document.documentElement.lang==='ru'?`Перейти к заменам: ${state.preview?.changes?.length||0} ↓`:`Go to replacements: ${state.preview?.changes?.length||0} ↓`;
     byId('retry').disabled ||= !state.total;
     const pendingRetry = state.records.some(record => record.accepted || record.status === 'pending');
     byId('retry').textContent = pendingRetry ? text.rerunPending : text.rerun;

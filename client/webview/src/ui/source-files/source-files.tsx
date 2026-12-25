@@ -5,10 +5,6 @@ import styles from './source-files.module.scss';
 
 type SourceFile = { id: string; label: string; filename: string };
 
-/**
- * Small "open the source file" buttons (metainfo.yaml, rule, table): a click opens the file in an
- * editor beside the form, the next click closes it. The list comes from the host (existing files).
- */
 export default function SourceFiles({ className }: { className?: string }) {
   const translations = useTranslations();
   const postMessage = usePostMessage();

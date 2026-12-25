@@ -4,7 +4,6 @@ import * as os from 'os';
 import * as path from 'path';
 import { TargetResolver } from '../../agentApi/targetResolver';
 import type { WorkspaceIdentity } from '../../agentApi/workspaceIdentity';
-import type { Configuration } from '../../models/configuration';
 
 suite('Agent saved target boundaries', () => {
   let root: string;
@@ -19,7 +18,7 @@ suite('Agent saved target boundaries', () => {
         return { rootPath: root, rootId: 'fixture', workspacePath: root };
       }
     } as WorkspaceIdentity;
-    resolver = new TargetResolver({} as Configuration, identity);
+    resolver = new TargetResolver(identity);
   });
   teardown(() => { fs.rmSync(root, { recursive: true, force: true }); });
 

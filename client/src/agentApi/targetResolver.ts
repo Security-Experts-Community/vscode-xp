@@ -1,7 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { Configuration } from '../models/configuration';
 import { FileSystemHelper } from '../helpers/fileSystemHelper';
 import { isWithinAgentRoot } from '../helpers/repositoryPaths';
 import { AgentError } from './contracts';
@@ -35,10 +34,7 @@ export interface ResolvedTarget {
  * checks that validate ancestors instead of creating them.
  */
 export class TargetResolver {
-  constructor(
-    private readonly config: Configuration,
-    private readonly identity: WorkspaceIdentity
-  ) {}
+  constructor(private readonly identity: WorkspaceIdentity) {}
 
   public resolveRoot(expectedRootId?: string): ResolvedRoot {
     return this.identity.resolveRoot(expectedRootId);
@@ -60,7 +56,7 @@ export class TargetResolver {
 
   /**
    * Resolves a target that may not exist yet, validating that its nearest
-   * existing ancestor is inside the root.
+   * existing ancestor is inside the root (creation-style checks).
    */
   public resolveForCreation(target: TargetRequest): ResolvedTarget {
     return this.resolveLexical(target);

@@ -42,16 +42,7 @@ export interface FormatPreviewRequest {
   language?: 'xp' | 'en' | 'co' | 'agr' | 'flt';
 }
 
-/**
- * Language-facing operations
- * (xp_language_diagnostics / status, xp_format_preview).
- *
- * Diagnostics represent the current VS Code Problems collection for the path.
- * Include the current editor state and any truncation. An empty list during
- * indexing cannot establish the validity of saved content. The format
- * preview runs the real formatter over an in-memory document facade; the
- * source file on disk is never saved by it.
- */
+/** An empty Problems list during indexing does not establish that the saved file is valid. */
 export class LanguageService {
   constructor(
     private readonly config: Configuration,

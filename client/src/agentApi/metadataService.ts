@@ -2,7 +2,6 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {EditorDocumentSession} from '../views/editorDocumentSession';
 
-import { Configuration } from '../models/configuration';
 import { MetaInfo } from '../models/metaInfo/metaInfo';
 import { MetaInfoEditorDocument, metadataProfile } from '../views/metaInfo/metaInfoEditorDocument';
 import { DateHelper } from '../helpers/dateHelper';
@@ -56,20 +55,9 @@ const bounded = (text: string): Bounded => ({
   limit: OUTPUT_LIMITS.fileChars
 });
 
-/**
- * Metadata authoring (xp_metadata_describe / read /
- * previewPatch / apply).
- *
- * The profile is the owner's, not a shared form: only the fields
- * `metadataProfile(kind)` allows are editable, unknown YAML fields and
- * comments survive every save (`patchPreservingComments`), and `Updated`
- * only changes where the original context provides it. The apply path is
- * the guarded `MetaInfoEditorDocument.save` (write lock + CAS) with an
- * extra etag fence so an externally changed file is CONTENT_CONFLICT.
- */
+/** The owner profile determines which fields can be changed through the metadata editor. */
 export class MetadataService {
   constructor(
-    private readonly config: Configuration,
     private readonly resolver: TargetResolver,
     private readonly coordinator: OperationCoordinator
   ) {}

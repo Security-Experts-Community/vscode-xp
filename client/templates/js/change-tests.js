@@ -5,36 +5,36 @@
   const russian = language ? String(language).startsWith('ru') : /[А-Яа-яЁё]/.test(suppliedText.title || '');
   const labels = russian ? {
     reload: 'Обновить список',
-    own: 'Изменённый контент', using: 'Тесты с изменёнными правилами',
+    own: 'Измененный контент', using: 'Тесты с измененными правилами',
     run: 'Начать проверку', cancel: 'Отменить', target: 'Цель', checks: 'Проверки',
-    checkStructure: 'Структура и синтаксис', checkUnit: 'Модульные', checkIntegration: 'Интеграционные',
-    checkStructureHelp: 'Метаданные, локализации и синтаксис сохранённых тестов без их запуска.',
-    checkUnitHelp: 'Модульные тесты нормализаций и корреляций через SDK.',
-    localizationNeedsTests: 'Выберите модульные или интеграционные тесты.', localizations: 'Локализации', sources: 'Контент для проверки', selectAll: 'Выбрать всё', selected: 'Выбрано',
-    noSources: 'Изменённый контент не найден.', noEligibleSources: 'Нет изменённого контента для проверки зависимых тестов.',
+    checkStructure: 'Структура и синтаксис', checkUnit: 'Модульные тесты', checkIntegration: 'Интеграционные тесты',
+    checkStructureHelp: 'Проверить метаданные, локализации и синтаксис тестов без запуска',
+    checkUnitHelp: 'Запустить модульные тесты нормализаций и корреляций через SDK',
+    localizationNeedsTests: 'Выберите модульные или интеграционные тесты', localizations: 'Локализации', sources: 'Контент для проверки', selectAll: 'Выбрать все', selected: 'Выбрано',
+    noSources: 'Измененный контент не найден.', noEligibleSources: 'Нет измененного контента для проверки зависимых тестов.',
     noResults: 'Нет результатов тестов.', noMatchingResults: 'Нет результатов по этому фильтру.',
-    search: 'Найти правило или тест', status: 'Результат', all: 'Все результаты', failedOnly: 'Только упавшие',
-    passed: 'Пройден', failed: 'Не пройден', error: 'Ошибка', cancelled: 'Отменён', skipped: 'Пропущен', pending: 'Ожидание',
+    search: 'Найти правило или тест', status: 'Результат', all: 'Все результаты', failedOnly: 'Только непройденные тесты',
+    passed: 'Пройден', failed: 'Не пройден', error: 'Ошибка', cancelled: 'Отменен', skipped: 'Пропущен', pending: 'Ожидание',
     differences:'Отличаются поля',fieldWarning:'Предупреждение','no-event':'Нет ожидаемого события',assertion:'Не выполнено условие теста',
-    sdkDetails:'Подробности SDK',rawResult:'Сырой результат SDK',missingField:'Нет поля',
-    retry: 'Повторить упавшие', preview: 'Посмотреть замены', clear: 'Очистить результаты', rule: 'Правило', test: 'Тест', details: 'Подробности',
-    retryPending: 'Повторить тесты', retryPendingHelp: 'Повторить упавшие тесты и тесты с сохранёнными, но ещё не проверенными ожиданиями.',
-    selectFailed: 'Выбрать видимые тесты с отличиями или новыми полями', checked: 'Проверено', matched: 'Подходящих', unknown: 'Не определено',
+    sdkDetails:'Показать данные SDK',rawResult:'Показать исходный результат SDK',missingField:'Нет поля',
+    retry: 'Повторить непройденные тесты', preview: 'Показать замены', clear: 'Очистить результаты', rule: 'Правило', test: 'Тест', details: 'Подробности', showDetails: 'Показать подробности', showLocalizations: 'Показать локализации',
+    retryPending: 'Повторить тесты', retryPendingHelp: 'Повторить непройденные тесты и тесты с обновленными ожиданиями',
+    selectFailed: 'Выбрать показанные объекты тесты с отличиями или новыми полями', checked: 'Проверено', matched: 'Подходящих', unknown: 'Не определено',
     previewTitle: 'Замена ожиданий', apply: 'Заменить', applyAndCheck: 'Заменить и проверить',
-    applyHelp: 'Сохранить выбранные ожидания на диск без запуска SDK.', applyAndCheckHelp: 'Сохранить выбранные ожидания и повторно запустить тесты через SDK.',
-    accepted: 'Обновлён - нужна проверка', selectChanges: 'Выбрать все замены', openDiff: 'Открыть diff',
+    applyHelp: 'Сохранить выбранные ожидания без запуска тестов', applyAndCheckHelp: 'Сохранить выбранные ожидания и повторить тесты через SDK',
+    accepted: 'Обновлен, требуется проверка', selectChanges: 'Выбрать все замены', openDiff: 'Открыть сравнение',
     before:'Ожидалось',after:'Получено',field:'Поле',rawDiff:'Полный патч',
     rejected: 'Без автоматической замены', noChanges: 'Нет доступных замен.', fields: 'Поля', ready: 'Готово к проверке',
-    disabledRelated: 'Для этого элемента нет доступных зависимых тестов. Новый и удалённый контент не включается.',
+    disabledRelated: 'Для этого объекта нет доступных зависимых тестов',
     normalization: 'Нормализации', correlation: 'Корреляции', enrichment: 'Обогащения', aggregation: 'Агрегации',
-    filter: 'Макросы', table: 'Табличные списки', other: 'Другой контент', modified: 'Изменён', added: 'Добавлен', deleted: 'Удалён', renamed: 'Переименован',
+    filter: 'Макросы', table: 'Табличные списки', other: 'Другой контент', modified: 'Изменен', added: 'Добавлен', deleted: 'Удален', renamed: 'Переименован',
     load: 'Загрузка', discovery: 'Поиск тестов', build: 'Сборка', testing: 'Проверка', preparing: 'Подготовка замен', applying: 'Применение',
-    truncatedDiff: 'Показана часть diff. Полный diff доступен в редакторе.', previous: 'Предыдущая страница', next: 'Следующая страница',
-    modular: 'Модульный', localization: 'Локализация', failedSelected: 'Выбрано упавших', sourceCount: 'контента',
-    'correlation-unit': 'Модульный снимок', snapshotHelp: 'Модульный тест использует сохранённые нормализованные входы. Новую нормализацию проверяет интеграционный тест.',
+    truncatedDiff: 'Показана часть изменений. Все изменения доступны в редакторе.', previous: 'Предыдущая страница', next: 'Следующая страница',
+    modular: 'Модульный', localization: 'Локализация', failedSelected: 'Выбрано непройденных тестов', sourceCount: 'контента',
+    'correlation-unit': 'Модульный снимок', snapshotHelp: 'Модульный тест использует сохраненные нормализованные входы. Новую нормализацию проверяет интеграционный тест.',
     inputs: 'Входные события', provenance: 'События корреляции', tests: 'Тесты', done: 'Завершено',
     contentChecked: 'Проверено элементов', findings: 'Замечаний', warning: 'Предупреждение', info: 'Информация',
-    structureIncomplete: 'Структурная проверка завершена не полностью.', noSavedTests: 'Нет сохранённых тестов выбранного типа.',
+    structureIncomplete: 'Структурная проверка завершена не полностью.', noSavedTests: 'Нет сохраненных тестов выбранного типа.',
     file: 'Файл', findingMessage: 'Замечание', cancelling: 'Отмена…',
     normalizationTest: 'Нормализация', integrationTest: 'Интеграционный', structure: 'Структура', previewPhase: 'Подготовка замен', applyPhase: 'Применение',
     localizationCriteria: 'Критерии локализации', localizationEvents: 'События', localizationEvent: 'Событие',
@@ -44,24 +44,24 @@
     own: 'Changed content', using: 'Tests using changed rules',
     run: 'Start check', cancel: 'Cancel', target: 'Target', checks: 'Checks',
     checkStructure: 'Structure and syntax', checkUnit: 'Unit tests', checkIntegration: 'Integration tests',
-    checkStructureHelp: 'Metadata, localizations and saved test syntax without running tests.',
-    checkUnitHelp: 'Normalization and correlation unit tests through the SDK.',
-    localizationNeedsTests: 'Select unit or integration tests.', localizations: 'Localizations', sources: 'Content to check', selectAll: 'Select all', selected: 'Selected',
+    checkStructureHelp: 'Check metadata, localizations and test syntax without running tests',
+    checkUnitHelp: 'Run normalization and correlation unit tests through the SDK',
+    localizationNeedsTests: 'Select unit or integration tests', localizations: 'Localizations', sources: 'Content to check', selectAll: 'Select all', selected: 'Selected',
     noSources: 'No changed content found.', noEligibleSources: 'No modified content is available for checking dependent tests.',
     noResults: 'No test results.', noMatchingResults: 'No results match this filter.',
     search: 'Find a rule or test', status: 'Result', all: 'All results', failedOnly: 'Failed only',
     passed: 'Passed', failed: 'Failed', error: 'Error', cancelled: 'Cancelled', skipped: 'Skipped', pending: 'Pending',
     differences:'Field differences',fieldWarning:'Warning','no-event':'Expected event missing',assertion:'Test assertion failed',
-    sdkDetails:'SDK details',rawResult:'Raw SDK result',missingField:'Missing',
-    retry: 'Rerun failed', preview: 'Preview replacements', clear: 'Clear results', rule: 'Rule', test: 'Test', details: 'Details',
-    retryPending: 'Rerun tests', retryPendingHelp: 'Rerun failed tests and tests with saved expectations that have not been verified yet.',
+    sdkDetails:'Show SDK details',rawResult:'Show original SDK result',missingField:'Missing',
+    retry: 'Rerun failed tests', preview: 'Preview expectation updates', clear: 'Clear results', rule: 'Rule', test: 'Test', details: 'Details', showDetails: 'Show details', showLocalizations: 'Show localizations',
+    retryPending: 'Rerun tests', retryPendingHelp: 'Rerun failed tests and tests with updated expectations',
     selectFailed: 'Select visible tests with differences or new fields', checked: 'Checked', matched: 'Matched', unknown: 'Unknown',
     previewTitle: 'Replace expectations', apply: 'Replace', applyAndCheck: 'Replace and check',
-    applyHelp: 'Save selected expectations to disk without running the SDK.', applyAndCheckHelp: 'Save selected expectations and rerun the tests through the SDK.',
+    applyHelp: 'Save selected expectations without running tests', applyAndCheckHelp: 'Save selected expectations and rerun tests through the SDK',
     accepted: 'Updated - verification required', selectChanges: 'Select all replacements', openDiff: 'Open diff',
     before:'Expected',after:'Actual',field:'Field',rawDiff:'Full patch',
     rejected: 'Not replaced automatically', noChanges: 'No replacements available.', fields: 'Fields', ready: 'Ready to check',
-    disabledRelated: 'No dependent tests are available for this item. Added and deleted content is excluded.',
+    disabledRelated: 'No dependent tests are available for this item',
     normalization: 'Normalizations', correlation: 'Correlations', enrichment: 'Enrichments', aggregation: 'Aggregations',
     filter: 'Macros', table: 'Table lists', other: 'Other content', modified: 'Modified', added: 'Added', deleted: 'Deleted', renamed: 'Renamed',
     load: 'Loading', discovery: 'Finding tests', build: 'Building', testing: 'Testing', preparing: 'Preparing replacements', applying: 'Applying',
@@ -77,17 +77,17 @@
     localizationIssues: 'With localization issues', sdkPassed: 'SDK passed'
   };
   const reviewLabels = russian ? {
-    sourceBranch:'Исходная ветка',targetBranch:'Целевая ветка',useCurrent:'Текущая ветка',loadComparison:'Загрузить сравнение',sourceMode:'Сравнивать',localSource:'Локальное состояние (сохранённые файлы)',localRef:'локальная',remoteRef:'удалённая',tagRef:'тег',ambiguousRef:'Уточните ветку: выберите вариант из списка или введите полное имя ссылки.',
-    comparisonPending:'Выберите источник и целевую ветку, затем загрузите сравнение.',comparisonChanged:'Источник или ветка изменены. Загрузите сравнение перед проверкой.',findContent:'Найти контент или файл',allStatuses:'Все изменения',allCategories:'Все компоненты',noCategories:'Компоненты не выбраны',categoryFilter:'Компоненты',categoryHint:'ЛКМ - включить или выключить; ПКМ - оставить только этот компонент.',sourceCategory:'Исходный код',metadataCategory:'Метаданные',testsCategory:'Тесты',localizationCategory:'Локализации',tableConfigCategory:'Конфигурация таблиц',otherCategory:'Прочие файлы',
-    selectVisible:'Выбрать видимые',hiddenSelected:'Выбрано вне фильтра (не запускаются)',noMatchingContent:'Нет контента по выбранным фильтрам.',missingComponents:'Отсутствуют обязательные компоненты',noFileDetails:'Список изменённых файлов недоступен.',nonMeaningful:'Нефункциональное изменение',
-    loadingChange:'Загрузка изменений файла…',loadChange:'Нажмите на имя файла, чтобы загрузить изменения.',openCodeDiff:'Открыть diff в VS Code',showFileDiff:'Показать diff',openFile:'Открыть файл',openAll:'Раскрыть все',closeAll:'Свернуть все',openAllHelp:'Раскрыть изменённые файлы только у видимого контента.',closeAllHelp:'Свернуть изменённые файлы только у видимого контента.',noChangedLines:'Нет различий в строках.',oldLine:'Было',newLine:'Стало',lineContent:'Строки изменений',
+    sourceBranch:'Исходная ветка',targetBranch:'Целевая ветка',useCurrent:'Выбрать текущую ветку',loadComparison:'Сравнить',sourceMode:'Сравнивать',localSource:'Локальное состояние (сохраненные файлы)',localRef:'локальная',remoteRef:'удаленная',tagRef:'тег',ambiguousRef:'Выберите ветку из списка или укажите полное имя ссылки',
+    comparisonPending:'Выберите источник и целевую ветку, затем загрузите сравнение.',comparisonChanged:'Источник или ветка изменены. Загрузите сравнение перед проверкой.',findContent:'Найти контент или файл',allStatuses:'Все изменения',allCategories:'Все компоненты',noCategories:'Компоненты не выбраны',categoryFilter:'Компоненты',categoryHint:'Левая клавиша мыши меняет выбор, правая оставляет один компонент',sourceCategory:'Исходный код',metadataCategory:'Метаданные',testsCategory:'Тесты',localizationCategory:'Локализации',tableConfigCategory:'Конфигурация таблиц',otherCategory:'Прочие файлы',
+    selectVisible:'Выбрать показанные объекты',hiddenSelected:'Выбрано вне фильтра (не запускаются)',noMatchingContent:'Нет контента по выбранным фильтрам.',missingComponents:'Отсутствуют обязательные компоненты',noFileDetails:'Список измененных файлов недоступен.',nonMeaningful:'Нефункциональное изменение',
+    loadingChange:'Загрузка изменений файла…',loadChange:'Нажмите имя файла, чтобы загрузить изменения.',openCodeDiff:'Открыть сравнение в VS Code',showFileDiff:'Показать изменения',openFile:'Открыть файл',openAll:'Развернуть все',closeAll:'Свернуть все',openAllHelp:'Показать измененные файлы для объектов из текущего списка',closeAllHelp:'Скрыть измененные файлы для объектов из текущего списка',noChangedLines:'Нет различий в строках.',oldLine:'Было',newLine:'Стало',lineContent:'Строки изменений',
     dependencyNote:'Подбор тестов по статическим зависимостям.',
     ignoredChanges:'Показаны только значимые изменения; пропущено изменений форматирования или одних связей'
   } : {
-    sourceBranch:'Source branch',targetBranch:'Target branch',useCurrent:'Current branch',loadComparison:'Load comparison',sourceMode:'Compare',localSource:'Local state (saved files)',localRef:'local',remoteRef:'remote',tagRef:'tag',ambiguousRef:'Choose a qualified branch from the list or enter its full ref name.',
-    comparisonPending:'Choose a source and target branch, then load the comparison.',comparisonChanged:'Source or branch changed. Load the comparison before checking.',findContent:'Find content or a file',allStatuses:'All changes',allCategories:'All components',noCategories:'No components selected',categoryFilter:'Components',categoryHint:'Left-click to toggle; right-click to keep only this component.',sourceCategory:'Source code',metadataCategory:'Metadata',testsCategory:'Tests',localizationCategory:'Localizations',tableConfigCategory:'Table configuration',otherCategory:'Other files',
-    selectVisible:'Select visible',hiddenSelected:'Selected outside this filter (not run)',noMatchingContent:'No content matches these filters.',missingComponents:'Missing required components',noFileDetails:'Changed-file details are unavailable.',nonMeaningful:'Non-functional change',
-    loadingChange:'Loading file changes…',loadChange:'Choose the file name to load its changes.',openCodeDiff:'Open diff in VS Code',showFileDiff:'Show diff',openFile:'Open file',openAll:'Open all',closeAll:'Close all',openAllHelp:'Expand changed files for visible content only.',closeAllHelp:'Collapse changed files for visible content only.',noChangedLines:'No changed lines.',oldLine:'Before',newLine:'After',lineContent:'Changed lines',
+    sourceBranch:'Source branch',targetBranch:'Target branch',useCurrent:'Use current branch',loadComparison:'Compare',sourceMode:'Compare',localSource:'Local state (saved files)',localRef:'local',remoteRef:'remote',tagRef:'tag',ambiguousRef:'Choose a branch from the list or enter its full ref name',
+    comparisonPending:'Choose a source and target branch, then load the comparison.',comparisonChanged:'Source or branch changed. Load the comparison before checking.',findContent:'Find content or a file',allStatuses:'All changes',allCategories:'All components',noCategories:'No components selected',categoryFilter:'Components',categoryHint:'Left-click to toggle, right-click to select only this component',sourceCategory:'Source code',metadataCategory:'Metadata',testsCategory:'Tests',localizationCategory:'Localizations',tableConfigCategory:'Table configuration',otherCategory:'Other files',
+    selectVisible:'Select visible items',hiddenSelected:'Selected outside this filter (not run)',noMatchingContent:'No content matches these filters.',missingComponents:'Missing required components',noFileDetails:'Changed-file details are unavailable.',nonMeaningful:'Non-functional change',
+    loadingChange:'Loading file changes…',loadChange:'Choose the file name to load its changes.',openCodeDiff:'Open diff in VS Code',showFileDiff:'Show diff',openFile:'Open file',openAll:'Expand all',closeAll:'Collapse all',openAllHelp:'Expand changed files for visible items',closeAllHelp:'Collapse changed files for visible items',noChangedLines:'No changed lines.',oldLine:'Before',newLine:'After',lineContent:'Changed lines',
     dependencyNote:'Tests selected by static dependencies.',
     ignoredChanges:'Only meaningful changes; ignored formatting or relation-only changes'
   };
@@ -95,26 +95,26 @@
   const shared = russian ? {
     title:'Проверка контента', scope:'Область', repository:'Весь репозиторий', uncommitted:'Незакоммиченные правки',
     mr:'Сравнение с веткой', affected:'Выбрать вручную', paths:'Пути, по одному на строку', add:'Добавить',
-    files:'Выбрать файлы', folders:'Выбрать папки или пакеты', remove:'Убрать', advanced:'Дополнительные действия',
+    files:'Выбрать файлы', folders:'Выбрать папки или пакеты', remove:'Убрать путь', advanced:'Дополнительные действия',
     baseline:'Сохранить исходные результаты', migration:'Проверить перенос тестовых данных', apply:'Применить перенос',
-    previousResults:'Открыть результаты SDK', export:'Открыть отчёт', repeat:'Повторить проверку', findings:'Замечания',
-    findingTypes:'Типы замечаний', allTypes:'Все типы', reset:'Сбросить фильтры', allLevels:'Все уровни',
+    previousResults:'Открыть результаты SDK', export:'Открыть отчет', repeat:'Повторить проверку', findings:'Замечания',
+    findingTypes:'Типы замечаний', allTypes:'Выбрать все типы', reset:'Сбросить фильтры', allLevels:'Все уровни',
     problemLevels:'Ошибки и предупреждения', passedCount:'Пройдено', failedCount:'Не пройдено', warningCount:'Предупреждений',
     findingSearch:'Найти файл или замечание', resultSearch:'Поиск по результатам',
-    migrateReady:'Перенос проверен', migrateFailed:'Проверка переноса не пройдена', moreEvents:'Остальные события см. в отчёте.',
-    localizationOmitted:'Текст сокращён. Полный текст см. в отчёте.', results:'Результаты', copyPath:'Скопировать путь',
-    unavailableResults:'Подробности отдельных тестов см. в отчёте. Недоступно строк',
+    migrateReady:'Перенос проверен', migrateFailed:'Проверка переноса не пройдена', moreEvents:'Остальные события см. в отчете.',
+    localizationOmitted:'Текст сокращен. Полный текст см. в отчете.', results:'Результаты', copyPath:'Копировать путь',
+    unavailableResults:'Подробности отдельных тестов см. в отчете. Недоступно строк',
     selectedContent:'Выбранный контент', relatedTests:'Связанные тесты', selectGroup:'Выбрать группу',
     levels:{error:'Ошибка',warning:'Предупреждение',info:'Информация'}, severity:'Уровень', status:'Статус теста',
-    branchLocal:'Текущая ветка и рабочие файлы', branchPinned:'Снимки двух веток', fetchRefs:'Обновить ветки',
+    branchLocal:'Текущая ветка и рабочие файлы', branchPinned:'Снимки двух веток', fetchRefs:'Получить изменения из Git',
     reloadRefs:'Обновить список веток', localization:'Локализации'
   } : {
     title:'Content checks', scope:'Scope', repository:'Whole repository', uncommitted:'Uncommitted changes',
     mr:'Compare with a branch', affected:'Choose manually', paths:'Paths, one per line', add:'Add',
-    files:'Choose files', folders:'Choose folders or packages', remove:'Remove', advanced:'Advanced actions',
+    files:'Choose files', folders:'Choose folders or packages', remove:'Remove path', advanced:'Advanced actions',
     baseline:'Save baseline results', migration:'Validate test input migration', apply:'Apply migration',
     previousResults:'Open SDK results', export:'Open report', repeat:'Run check again', findings:'Findings',
-    findingTypes:'Finding types', allTypes:'All types', reset:'Reset filters', allLevels:'All levels',
+    findingTypes:'Finding types', allTypes:'Select all types', reset:'Reset filters', allLevels:'All levels',
     problemLevels:'Errors and warnings', passedCount:'Passed', failedCount:'Failed', warningCount:'Warnings',
     findingSearch:'Find a file or finding', resultSearch:'Search results',
     migrateReady:'Migration verified', migrateFailed:'Migration validation failed', moreEvents:'See the report for the remaining events.',
@@ -122,24 +122,24 @@
     unavailableResults:'See the report for test details. Rows unavailable',
     selectedContent:'Selected content', relatedTests:'Related tests', selectGroup:'Select group',
     levels:{error:'Error',warning:'Warning',info:'Information'}, severity:'Severity', status:'Test status',
-    branchLocal:'Current branch and working files', branchPinned:'Snapshots of two branches', fetchRefs:'Fetch branches',
+    branchLocal:'Current branch and working files', branchPinned:'Snapshots of two branches', fetchRefs:'Fetch from remote',
     reloadRefs:'Refresh branch list', localization:'Localizations'
   };
   const checksText=russian?{
-    taxonomyUnavailable:'Проверка полей локализации по таксономии недоступна.', localizationUnavailable:'Локализация недоступна для выбранного контента.', unavailable:'Недоступно', skipped:'Пропущено',
-    changedInputs:'Входные файлы изменились', staleResults:'Результаты устарели', unsaved:'Есть несохранённые файлы',
-    changedRefs:'Состояние Git изменилось.', changedSdk:'Настройки SDK изменились.', newerResults:'Есть более новые результаты тестов.',
-    openFullTest:'Открыть полный тест', openTestPreview:'Открыть полный тест с заменами',
+    taxonomyUnavailable:'Проверка полей локализации по таксономии недоступна.', localizationUnavailable:'Для выбранного контента проверка локализации недоступна', unavailable:'Недоступно', skipped:'Пропущено',
+    changedInputs:'Входные файлы изменились', staleResults:'Результаты устарели', unsaved:'Есть несохраненные файлы',
+    changedRefs:'Состояние Git изменилось.', changedSdk:'Параметры SDK изменились.', newerResults:'Есть более новые результаты тестов.',
+    openFullTest:'Открыть текст теста', openTestPreview:'Открыть тест с заменами',
     unitTests:'Модульные тесты', integrationTests:'Интеграционные тесты', sourceChoice:'Включить',
-    changes:'Изменённые файлы', closeFullTest:'Закрыть', copyFullTest:'Копировать исходник', fullTestCopied:'Исходник скопирован.', fullTestCopyFailed:'Не удалось скопировать исходник.',
+    changes:'Измененные файлы', closeFullTest:'Закрыть', copyFullTest:'Копировать исходный текст', fullTestCopied:'Исходный текст скопирован', fullTestCopyFailed:'Не удалось скопировать исходный текст',
     unknownField:'Неизвестное поле', noValues:'Нет значения', staleReplacement:'Повторите проверку, чтобы заменить ожидания.'
   }:{
-    taxonomyUnavailable:'Taxonomy checks for localization fields are unavailable.', localizationUnavailable:'Localization is unavailable for the selected content.', unavailable:'Unavailable', skipped:'Skipped',
+    taxonomyUnavailable:'Taxonomy checks for localization fields are unavailable.', localizationUnavailable:'Localization is unavailable for the selected content', unavailable:'Unavailable', skipped:'Skipped',
     changedInputs:'Input files have changed', staleResults:'Results are out of date', unsaved:'There are unsaved files',
     changedRefs:'Git state has changed.', changedSdk:'SDK settings have changed.', newerResults:'Newer test results are available.',
     openFullTest:'Open full test', openTestPreview:'Open full test with replacements',
     unitTests:'Unit tests', integrationTests:'Integration tests', sourceChoice:'Include',
-    changes:'Changed files', closeFullTest:'Close', copyFullTest:'Copy source', fullTestCopied:'Source copied.', fullTestCopyFailed:'Could not copy the source.',
+    changes:'Changed files', closeFullTest:'Close', copyFullTest:'Copy source text', fullTestCopied:'Source text copied', fullTestCopyFailed:'Could not copy the source text',
     unknownField:'Unknown field', noValues:'No value', staleReplacement:'Run the check again to replace expectations.'
   };
   const viewLabels=russian?{view:'Вид',list:'Список',tree:'Дерево',added:'Добавлено',modified:'Изменено',renamed:'Переименовано',deleted:'Удалено'}:
@@ -302,7 +302,7 @@
     run: text.run, cancel: text.cancel, 'target-title': text.target, 'checks-title': text.checks,
     'check-structure-label': text.checkStructure, 'check-unit-label': text.checkUnit, 'check-integration-label': text.checkIntegration,
     'localizations-label': shared.localization,
-    'sources-title': text.sources, 'select-sources-label': text.selectVisible, 'expand-sources':text.openAll,'collapse-sources':text.closeAll,'results-title': text.results,
+    'sources-title': text.sources, 'select-sources-label': text.selectVisible, 'expand-sources':text.openAll,'collapse-sources':text.closeAll,'results-title': shared.results,
     'source-title':shared.scope,'scope-paths-label':shared.paths,
     'scope-add-paths':shared.add,'scope-pick-files':shared.files,'scope-pick-folders':shared.folders,
     'advanced-title':shared.advanced,'repository-capture':shared.baseline,'repository-preview':shared.migration,
@@ -438,7 +438,7 @@
     const details=state.changeDetails,matching=!!file&&!!details&&!fileRequestPending&&details.itemId===item.id&&details.fileId===file.id&&
       (activeFile.requestId===undefined||details.requestId===activeFile.requestId);
     const loading=!matching&&fileRequestPending;
-    const sourceNote=details?.source==='saved'?(russian?'База сравнения → сохранённый файл на момент открытия. Для запуска и замен обновите список после правок.':'Comparison baseline → saved file at open. Refresh the list after edits before checks or replacements.'):
+    const sourceNote=details?.source==='saved'?(russian?'База сравнения → сохраненный файл на момент открытия. Для запуска и замен обновите список после правок.':'Comparison baseline → saved file at open. Refresh the list after edits before checks or replacements.'):
       details?.source==='commit'?(russian?'Снимки коммитов загруженного сравнения.':'Pinned commits of the loaded comparison.'):'';
     const note=matching?[sourceNote,details.error|| (details.truncated?text.truncatedDiff:'')].filter(Boolean).join(' '):
       loading?text.loadingChange:state.changeDisplay?.error|| (state.progress?.phase==='cancelled'?text.cancelled:text.loadChange);
@@ -739,7 +739,7 @@
         const note=document.createElement('div');note.textContent=text;details.append(note);
       }
       const actions=document.createElement('div');actions.className='result-detail-actions';
-      actions.append(button(record.sdkStatus&&record.sdkStatus!==record.status?text.sdkDetails:text.details,()=>send('details',{id:record.id}),'link'));
+      actions.append(button(record.sdkStatus&&record.sdkStatus!==record.status?text.sdkDetails:text.showDetails,()=>send('details',{id:record.id}),'link'));
       actions.append(button(checksText.openFullTest,()=>openFullTest(record.id),'link'));
       if(record.aggregateWarning)actions.append(button(text.rawResult,()=>send('raw-result',{id:record.id}),'link'));
       details.append(actions);
@@ -750,7 +750,7 @@
         incomplete.append(reason);details.append(incomplete);
       }
       if(record.localizationCount){
-        actions.append(button(text.localizations+' ('+record.localizationCount+')',()=>{
+        actions.append(button(text.showLocalizations+' ('+record.localizationCount+')',()=>{
           byId('search').value=record.testPath;byId('severity').value='';
           selectedFindingCodes=undefined;findingPage=0;renderFindingTypes();renderStructure();
           const findings=byId('structure');findings.tabIndex=-1;findings.focus({preventScroll:true});
@@ -1065,7 +1065,7 @@
     for(const side of ['source','target']) byId(`branch-${side}-current`).disabled=busy||!comparison?.currentBranch||(side==='source'&&local);
     for(const side of ['source','target'])byId(`branch-${side}`).title=byId(`branch-${side}`).value.trim()&&branchValue(side)===undefined?text.ambiguousRef:'';
     byId('branch-load').disabled=busy||(!local&&!branchValue('source'))||!branchValue('target');
-    const help=comparison&&!local?(russian?'Проверка снимка без переключения ветки.':'Checks a snapshot without switching branches.'):'';
+    const help=comparison&&!local?(russian?'Проверка снимка без переключения ветки':'Check a snapshot without switching branches'):'';
     byId('update-help').hidden=!help;label('update-help',help);
     byId('change-open-diff').disabled=!activeFile;
     const checks = selectedChecks(), tests = checks.includes('unit') || checks.includes('integration');
@@ -1074,7 +1074,7 @@
     const supportsLocalization=sourceSupportsLocalization();
     const availableLocalization=tests&&supportsLocalization;
     const allChecks=checks.length===checkNames.length&&(!supportsLocalization||localizationPreference);
-    byId('toggle-checks').textContent=allChecks?(russian?'Снять всё':'Deselect all'):text.selectAll;
+    byId('toggle-checks').textContent=allChecks?(russian?'Отменить выбор':'Deselect all'):text.selectAll;
     byId('localizations').checked = availableLocalization&&localizationPreference;
     byId('localizations').disabled = busy||!availableLocalization;
     byId('localizations-option').title = !supportsLocalization?checksText.localizationUnavailable:tests?text.localizations:text.localizationNeedsTests;
@@ -1089,7 +1089,7 @@
     byId('prepare').hidden = !filtered().some(replaceable);
     const ready=state.preview?.applyBlocked||state.applyBlocked?0:state.preview?.changes?.filter(change=>!change.stale).length||0;
     previewReady.hidden=!state.preview;
-    previewReady.textContent=ready?(russian?'Замены готовы: ':'Replacements ready: ')+ready+' ↓':text.preview+' ↓';
+    previewReady.textContent=ready?(russian?'Перейти к заменам: ':'Go to replacements: ')+ready+' ↓':text.preview+' ↓';
     byId('retry').hidden = wholeRepository()?!state.repository:!records().some(retryable);
     byId('retry').disabled = busy || (wholeRepository()?!state.repository:!records().some(retryable));
     const pendingRetry = records().some(record => record.accepted || record.status === 'pending');

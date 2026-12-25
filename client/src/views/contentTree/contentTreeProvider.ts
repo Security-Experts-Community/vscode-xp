@@ -650,7 +650,7 @@ export class ContentTreeProvider implements vscode.TreeDataProvider<ContentTreeB
       const warnings=hashWarnings+results.filter(record=>record.result.status==='passed'&&(record.presentation?.statusIssue||record.presentation?.kind==='warning')).length;
       const ru=vscode.env.language.startsWith('ru');
       this.itemStatuses.set(key,{status:failed?ContentItemStatus.Unverified:passed+hashWarnings===results.length?(warnings?ContentItemStatus.VerifiedWithWarnings:ContentItemStatus.Verified):ContentItemStatus.Default,
-        tooltip:(ru?`Прошли ${passed} из ${results.length}, ошибок ${failed}`:`Passed ${passed} of ${results.length}, failures ${failed}`)+
+        tooltip:(ru?`Пройдено тестов: ${passed} из ${results.length}, ошибок: ${failed}`:`Tests passed: ${passed} of ${results.length}, failures: ${failed}`)+
           (warnings?(ru?`, предупреждений ${warnings}`:`, warnings ${warnings}`):'')});
       this.notifyItemStatus(key);
     }
@@ -736,7 +736,7 @@ export class ContentTreeProvider implements vscode.TreeDataProvider<ContentTreeB
         const summary = matches.length > 200
           ? (vscode.env.language.startsWith('ru') ? `Показано 200 из ${matches.length}. Уточните поиск.` : `Showing 200 of ${matches.length}. Refine the search.`)
           : (vscode.env.language.startsWith('ru') ? `Найдено: ${matches.length}` : `Found: ${matches.length}`);
-        this.explorer?.setStatus(summary + (pinned ? (vscode.env.language.startsWith('ru')?' · Открытое правило - вне фильтра':' · Open rule is outside the filter') : '') +
+        this.explorer?.setStatus(summary + (pinned ? (vscode.env.language.startsWith('ru')?' · Открытое правило вне фильтра':' · Open rule is outside the filter') : '') +
           (!inventory.completed ? (vscode.env.language.startsWith('ru')?' · Индекс неполный':' · Incomplete index') : '') +
           (inventory.warnings.length ? (vscode.env.language.startsWith('ru')?` · Предупреждений: ${inventory.warnings.length}`:` · Warnings: ${inventory.warnings.length}`):''));
         return {tree:new ContentSearchTree(this.knowledgebaseDirectoryPath, visible, filter.layout ?? 'tree', pinned ? active : undefined,
@@ -1183,13 +1183,13 @@ export class ContentTreeProvider implements vscode.TreeDataProvider<ContentTreeB
     const report = ContentTreeProvider.loadReports.get(item) ?? await inspectContentLoad(item.getDirectoryPath(),item.getFileName() ?? 'metainfo.yaml');
     const russian = vscode.env.language.startsWith('ru');
     const open = russian ? 'Открыть файл' : 'Open file';
-    const repair = russian ? 'Предпросмотр исправления' : 'Preview repair';
+    const repair = russian ? 'Показать исправление' : 'Preview repair';
     const choices: (vscode.QuickPickItem & {file?:string;line?:number;repair?:boolean})[] = report.issues.map(issue=>({
       label:`$(error) ${ContentTreeProvider.loadIssueLabel(issue.code)}`,description:path.basename(issue.path),detail:issue.message,file:issue.path,line:issue.line
     }));
     if (!choices.length && item.getFilePath()) choices.push({label:open,file:item.getFilePath()});
-    if (report.repairPlan) choices.unshift({label:`$(wrench) ${repair}`,detail:russian ? 'Только одинаковые дубли записей, без подбора ID и условий.' : 'Only identical duplicate entries; no guessed IDs or criteria.',repair:true});
-    const selected = await vscode.window.showQuickPick(choices,{title:item.getName(),placeHolder:russian ? 'Выберите проблему, чтобы открыть файл' : 'Choose an issue to open its source'});
+    if (report.repairPlan) choices.unshift({label:`$(wrench) ${repair}`,detail:russian ? 'Посмотреть, какие повторы будут удалены' : 'See which duplicate entries will be removed',repair:true});
+    const selected = await vscode.window.showQuickPick(choices,{title:item.getName(),placeHolder:russian ? 'Выберите замечание или исправление' : 'Choose an issue or repair'});
     if (!selected) return;
     if (!selected.repair) {
       if (selected.file) await vscode.window.showTextDocument(vscode.Uri.file(selected.file),{selection:new vscode.Range(Math.max(0,(selected.line??1)-1),0,Math.max(0,(selected.line??1)-1),0)});
@@ -1209,8 +1209,8 @@ export class ContentTreeProvider implements vscode.TreeDataProvider<ContentTreeB
       await vscode.commands.executeCommand('vscode.diff',vscode.Uri.file(change.path),uri,
         `${repair}: ${path.basename(change.path)}`,{preview:true});
     }
-    const apply = russian ? 'Применить' : 'Apply';
-    const answer = await vscode.window.showInformationMessage(russian ? 'Удалить только полностью одинаковые дубли из предпросмотра?' : 'Remove only the identical duplicate entries shown in the preview?',apply,russian?'Отмена':'Cancel');
+    const apply = russian ? 'Удалить повторы' : 'Remove duplicates';
+    const answer = await vscode.window.showInformationMessage(russian ? 'Удалить повторы, показанные в окне предварительного просмотра?' : 'Remove the identical duplicate entries shown in the preview?',apply,russian?'Отмена':'Cancel');
     if (answer !== apply) return;
     validation = await validateContentRepairPlan(plan,dirty());
     if (!validation.valid) { await vscode.window.showWarningMessage(validation.reason); return; }
@@ -1231,13 +1231,23 @@ export class ContentTreeProvider implements vscode.TreeDataProvider<ContentTreeB
   }
 
   private static loadIssueLabel(code: string): string {
-    if(!vscode.env.language.startsWith('ru')) return code;
-    return ({'load-error':'Ошибка загрузки','file-unreadable':'Не удалось прочитать файл','unsafe-path':'Неподдерживаемый путь',
-      'yaml-invalid':'Ошибка YAML','document-shape':'Неверная структура YAML','event-descriptions-shape':'EventDescriptions должен быть списком',
-      'entry-shape':'Неверная запись EventDescriptions','missing-localization-id':'Не задан LocalizationId','missing-criteria':'Не задан Criteria',
-      'missing-event-description':'Не задан EventDescription','duplicate-localization-id':'Одинаковые дубли LocalizationId',
-      'conflicting-localization-id':'Различающиеся дубли LocalizationId','localization-id-mismatch':'ID отсутствует в метаданных',
-      'missing-localization':'Для ID нет текста RU/EN'})[code] ?? code;
+    const labels: Record<string, [string, string]> = {
+      'load-error': ['Ошибка загрузки', 'Load error'],
+      'file-unreadable': ['Не удалось прочитать файл', 'Could not read the file'],
+      'unsafe-path': ['Неподдерживаемый путь', 'Unsupported path'],
+      'yaml-invalid': ['Ошибка YAML', 'YAML error'],
+      'document-shape': ['Некорректная структура YAML', 'Invalid YAML structure'],
+      'event-descriptions-shape': ['EventDescriptions должен быть массивом', 'EventDescriptions must be an array'],
+      'entry-shape': ['Некорректная запись EventDescriptions', 'Invalid EventDescriptions entry'],
+      'missing-localization-id': ['Не задан LocalizationId', 'Missing LocalizationId'],
+      'missing-criteria': ['Не задан Criteria', 'Missing Criteria'],
+      'missing-event-description': ['Не задан EventDescription', 'Missing EventDescription'],
+      'duplicate-localization-id': ['Одинаковые записи с LocalizationId', 'Identical LocalizationId entries'],
+      'conflicting-localization-id': ['Различающиеся записи с одним LocalizationId', 'Conflicting entries with the same LocalizationId'],
+      'localization-id-mismatch': ['ID отсутствует в метаданных', 'ID is missing from metadata'],
+      'missing-localization': ['Для ID нет текста RU или EN', 'RU or EN text is missing for the ID']
+    };
+    return labels[code]?.[vscode.env.language.startsWith('ru') ? 0 : 1] ?? code;
   }
 
   public static setSelectedItem(selectedItem: RuleBaseItem | Table | Macros): void {

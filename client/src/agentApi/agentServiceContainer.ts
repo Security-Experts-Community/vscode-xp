@@ -22,15 +22,7 @@ import { DiagnosticsService } from './diagnosticsService';
 import { LanguageService } from './languageService';
 import { ArtifactsService, EnvironmentService } from './environmentService';
 
-/**
- * Shared agent service container with one Configuration, one job
- * registry, one coordinator - the same stores, queues and guarded writers the
- * UI uses, so a UI run and an MCP run never become two engines.
- *
- * The container is intentionally transport-agnostic: the MCP controller owns
- * start/stop of the transport, while readiness, identity and services live
- * here and are disposed exactly once.
- */
+/** Services share one workspace, job registry and write coordinator across MCP sessions. */
 export class AgentServiceContainer implements vscode.Disposable {
   public readonly identity: WorkspaceIdentity;
   public readonly readiness: ReadinessTracker;
@@ -56,29 +48,28 @@ export class AgentServiceContainer implements vscode.Disposable {
   private readonly disposables: vscode.Disposable[] = [];
   private shutdownPromise?: Promise<void>;
 
-  constructor(private readonly config: Configuration, private readonly log?: Logger) {
-    this.identity = new WorkspaceIdentity(config);
-    this.readiness = new ReadinessTracker(config, this.identity, AgentServiceContainer.lspStateReader());
-    this.resolver = new TargetResolver(config, this.identity);
+  constructor(config: Configuration, private readonly log?: Logger) {
+    this.identity = new WorkspaceIdentity();
+    this.readiness = new ReadinessTracker(config, this.identity, () => lspState);
+    this.resolver = new TargetResolver(this.identity);
     this.jobs = new AgentJobRegistry();
     this.coordinator = new OperationCoordinator();
     this.plans = new PlanRegistry(this.coordinator);
     this.content = new ContentService(config, this.identity, this.resolver, this.coordinator, this.readiness);
-    this.localization = new LocalizationService(config, this.resolver, this.coordinator);
+    this.localization = new LocalizationService(this.resolver, this.coordinator);
     this.tests = new TestsService(config, this.resolver, this.jobs, this.coordinator);
-    this.changes = new ChangesService(config, this.identity, this.resolver, this.jobs, this.coordinator);
+    this.changes = new ChangesService(config, this.resolver, this.jobs, this.coordinator);
     this.expectations = new ExpectationsService(config, this.resolver, this.plans, this.coordinator);
-    this.metadata = new MetadataService(config, this.resolver, this.coordinator);
+    this.metadata = new MetadataService(this.resolver, this.coordinator);
     this.tables = new TableService(config, this.resolver, this.jobs, this.coordinator);
     this.authoring = new ContentAuthoringService(config, this.resolver, this.coordinator);
     this.build = new BuildService(config, this.resolver, this.jobs, this.coordinator);
     this.packaging = new PackagingService(config, this.resolver, this.jobs, this.plans, this.coordinator);
     this.diagnostics = new DiagnosticsService(config, this.resolver, this.jobs, this.plans, this.coordinator);
     this.language = new LanguageService(config, this.resolver, this.readiness, this.coordinator);
-    this.environment = new EnvironmentService(config, this.resolver, this.coordinator);
-    this.artifacts = new ArtifactsService(config, this.resolver, this.coordinator);
+    this.environment = new EnvironmentService(config, this.coordinator);
+    this.artifacts = new ArtifactsService(config, this.coordinator);
 
-    // Reconfiguration fences running jobs/plans.
     this.coordinator.onInvalidated((reason) => {
       this.changes.invalidateRelations();
       this.jobs.markAllStale(reason);
@@ -89,11 +80,7 @@ export class AgentServiceContainer implements vscode.Disposable {
     this.disposables.push(config.onDidChangeContentType(() => this.coordinator.invalidate('content-type-changed')));
   }
 
-  /**
-   * During shutdown, reject new requests, cancel jobs,
-   * wait for their drain (SDK processes and writers settle inside the
-   * seams), then dispose the services.
-   */
+  /** Stop accepting work before waiting for jobs and writers to finish. */
   public shutdown(timeoutMs = 10000): Promise<void> {
     return this.shutdownPromise ??= this.shutdownCore(timeoutMs);
   }
@@ -128,19 +115,10 @@ export class AgentServiceContainer implements vscode.Disposable {
     this.jobs.dispose();
     this.coordinator.dispose();
   }
-
-  /** The LSP client state is owned by extension.ts; injected, not duplicated. */
-  private static lspStateReader(): () => ReadinessState {
-    return () => globalLspState.state ?? 'unknown';
-  }
 }
 
-/**
- * Minimal LSP state bridge set by extension.ts after the client starts.
- * Kept module-local: the container must not reach into extension internals.
- */
-const globalLspState: { state?: ReadinessState } = {};
+let lspState: ReadinessState = 'unknown';
 
 export function reportAgentLspState(state: ReadinessState): void {
-  globalLspState.state = state;
+  lspState = state;
 }

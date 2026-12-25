@@ -148,15 +148,7 @@ const TEMPLATE_TYPE_CODES: Record<string, OwnerTypeCode> = {
   aggregation: 'AR'
 };
 
-/**
- * Read-only content operations shared by the MCP tools
- * (xp_workspace_status / xp_content_search / xp_content_list /
- * xp_content_read / xp_content_templates / xp_tests_list / xp_tests_read).
- *
- * Nothing here writes to the KB, runs the SDK or opens editors. Listing and
- * search reuse the explorer backend so MCP results and the Object Tree see
- * the same inventory; a target is re-resolved on every call.
- */
+/** Read through the explorer inventory and resolve each target against the current workspace. */
 export class ContentService implements vscode.Disposable {
   private readonly backends = new Map<string, ExplorerBackend>();
 

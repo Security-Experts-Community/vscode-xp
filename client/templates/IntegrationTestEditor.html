@@ -81,7 +81,7 @@
 				<div class="file-actions">
 					<input id="show_test_results" type="button" value="{{Locale.Results}}" onclick="vscode.postMessage({command: 'showResults'})">
 					<input id="replace_all_expectations" type="button" value="{{Locale.ReplaceAll}}" title="{{Locale.ReplaceAllHint}}" onclick="vscode.postMessage({command: 'replaceAllExpectations'})">
-					<input id="open_rule_code" data-source-files type="button" value="{{Locale.OpenRuleCode}}" title="{{Locale.OpenRuleCode}}" onclick="vscode.postMessage({command: 'openRuleCode'})">
+					<input id="open_rule_code" data-source-files type="button" value="{{Locale.OpenRuleCode}}" title="{{Locale.SourceFileHint}}" onclick="vscode.postMessage({command: 'openRuleCode'})">
 					<input id="save_all_tests" class="save" type="button" value="{{Locale.SaveAll}}" data-editor-save>
 					<span data-editor-unsaved class="unsaved-state" hidden role="status" aria-live="polite">{{Locale.Unsaved}}</span>
 				</div>

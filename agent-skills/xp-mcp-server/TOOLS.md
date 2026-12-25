@@ -105,8 +105,10 @@ Regex - **настоящий XP-движок** (не JS RegExp), таймаут 
 |---|---|---|---|
 | `xp_content_create_preview` | `parentDirectory`, `type` package\|normalization\|correlation\|enrichment\|aggregation\|macro\|folder, `name`, `template?`, `rootId?` | `created[{path,kind}], objectId?, parentDirectory` | Draft |
 | `xp_content_create_apply` | то же | `created, objectId?` | KB-write |
-| `xp_content_mutation_preview` | `path`, `operation` rename\|copy\|delete, `newName?`, `rootId?` | `affected[{path,kind}], ownerDirectory, newName?` | Draft |
-| `xp_content_mutation_apply` | то же | `result: renamed\|copied\|deleted, retainedBackup?` | KB-write / Trash |
+| `xp_content_mutation_preview` | `path`, `operation` rename\|copy\|delete, `newName?`, `rootId?` | `affected[{path,kind}], ownerDirectory, newName?`, для delete также `total, etag` | Draft |
+| `xp_content_mutation_apply` | те же аргументы, для delete обязателен `expectedEtag` | `result: renamed\|copied\|deleted, retainedBackup?` | KB-write / Trash |
+
+Перед удалением покажи пользователю весь список `affected` и число файлов `total`. После подтверждения передай `etag` из этого предпросмотра в `expectedEtag`. При `CONTENT_CONFLICT` заново запроси предпросмотр и подтверждение.
 
 Ограничения: copy - только CR; NF rename меняет производные event ID и связанные expected/локализации; delete - **корзина ОС** (рекурсивное перемещение каталога в корзину, не безвозвратное удаление);
 корни контента мутировать нельзя; шаблоны - только из `content_templates` (см. `xp_content_templates`).

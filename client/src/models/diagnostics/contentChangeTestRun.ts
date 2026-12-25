@@ -23,6 +23,7 @@ import { OperationCanceledException } from '../operationCanceledException';
 import { hasEquivalentNormalizationDependencies } from '../../helpers/normalizationDependencyEquivalence';
 import { runWithConcurrency } from '../../helpers/runWithConcurrency';
 import { TaxonomyHelper } from '../../helpers/taxonomyHelper';
+import { contentCheckPathKey as key } from './contentCheckPathKey';
 
 export interface ChangeRunProgress { phase: string; message: string; completed?: number; total?: number; }
 export interface ContentChangeRunResult {
@@ -44,7 +45,6 @@ export interface ChangeTestRunOptions {checkStructure?:boolean;testKinds?:Indexe
   /** Immutable MR merge-base reader; avoids reading HEAD of an unrelated checkout. */
   readPreviousSource?:(currentPath:string,previousPath?:string)=>Promise<string|undefined>;
 }
-const key = (file: string) => path.resolve(file).toLowerCase();
 
 /** Content checks stay separate from SDK test results and never require event localization for non-event content. */
 export async function inspectOwnChangedContent(inventory: RepositoryInventory, items: ChangedContentItem[],

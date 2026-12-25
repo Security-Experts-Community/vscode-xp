@@ -30,8 +30,8 @@ async function toggle(key: string, file: string): Promise<ToggleResult> {
     const uri = (dirty?.input as vscode.TabInputText | undefined)?.uri ?? dirtyDocument.uri;
     await vscode.window.showTextDocument(uri, { viewColumn: dirty?.group.viewColumn, preview: false });
     vscode.window.setStatusBarMessage(russian()
-      ? 'XP: несохранённые изменения в ' + path.basename(file)
-      : 'XP: unsaved changes in ' + path.basename(file), 4000);
+      ? 'VSCode-XP: несохраненные изменения в ' + path.basename(file)
+      : 'VSCode-XP: unsaved changes in ' + path.basename(file), 4000);
     return 'revealed';
   }
   if (tabs.length) {
@@ -90,7 +90,7 @@ export async function handleSourceFileMessage(message: { command?: string; paylo
   if (!file) return true;
   if (!fs.existsSync(file)) {
     void vscode.window.showInformationMessage(russian()
-      ? `Файл ещё не создан: ${path.basename(file)}. Сохраните форму.` : `The file does not exist yet: ${path.basename(file)}. Save the form first.`);
+      ? `Файл еще не создан: ${path.basename(file)}. Сохраните форму.` : `The file does not exist yet: ${path.basename(file)}. Save the form first.`);
     return true;
   }
   await toggleSourceFile(file);
@@ -98,5 +98,5 @@ export async function handleSourceFileMessage(message: { command?: string; paylo
 }
 
 export function sourceFileHint(): string {
-  return russian() ? 'Открыть рядом. Нажмите снова, чтобы закрыть.' : 'Open beside the editor. Click again to close.';
+  return russian() ? 'Открыть рядом. Повторное нажатие закроет сохраненный файл' : 'Open beside the editor. Click again to close the saved file';
 }

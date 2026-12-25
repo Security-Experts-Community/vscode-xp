@@ -61,7 +61,7 @@ import { analyzableSdkEvents } from '../../models/tests/sdkTestResult';
 import { prettyTestResultCode } from '../../models/tests/testResultPresentation';
 import { ResultDifferencesClipboard } from './resultDifferencesClipboard';
 import { publishContentFileSet } from '../../helpers/contentFileSetTransaction';
-import { toggleRuleCode, showSourceFileButtons } from '../../helpers/ruleCodeToggle';
+import { toggleRuleCode, showSourceFileButtons, sourceFileHint } from '../../helpers/ruleCodeToggle';
 import { showWebviewLoading } from '../webviewLoading';
 
 /** Both the bundled table editor and the legacy template's CSS/scripts are local resources. */
@@ -290,11 +290,12 @@ export class IntegrationTestEditorViewProvider {
         Test: this.config.getMessage('View.IntegrationTests.Test'),
         SaveAll: this.config.getMessage('View.IntegrationTests.SaveAll'),
         Unsaved: this.config.getMessage('View.EditorSync.Unsaved'),
+        SourceFileHint: sourceFileHint(),
         OpenRuleCode: this.config.getMessage('View.Tests.OpenRuleCode'),
         RuleCode: this.config.getMessage('View.Tests.RuleCode'),
         RunAllTests: this.config.getMessage('View.IntegrationTests.RunAllTests'),
         StartingRun: this.config.getMessage('View.IntegrationTests.StartingRun'),
-        Results: vscode.env.language.startsWith('ru') ? 'Результаты' : 'Results',
+        Results: this.config.getMessage('View.Tests.OpenResults'),
         RawEvents: this.config.getMessage('View.IntegrationTests.RawEvents'),
         WordWrap: this.config.getMessage('View.IntegrationTests.WordWrap'),
         WrapRawEvents: this.config.getMessage('View.IntegrationTests.WrapRawEventsInAnEnvelope'),

@@ -24,7 +24,7 @@ export function replaceSelfNameStrings(text: string, identity: ContentIdentity):
 }
 
 export function readDeclaredContentName(text: string, kind: ContentIdentity['kind']): string | undefined {
-  if (kind === 'TL') return (yaml.load(text) as any)?.name;
+  if (kind === 'TL') return (yaml.load(text) as { name?: string })?.name;
   if (kind === 'NF') {
     const masked = maskXpSource(text);
     const assignments = [...masked.matchAll(/^\s*id\s*=(?!=)/gm)];

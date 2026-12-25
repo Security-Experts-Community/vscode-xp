@@ -31,7 +31,7 @@ import { captureUnitTestResult, completedUnitTestResult, completedUnitTestResult
 import { TestResultsStore } from '../../models/tests/testResultsStore';
 import { EditorConflictException } from '../../models/xpException';
 import {unitTestFeedback, UnitTestFeedback} from '../../models/tests/unitTestFeedback';
-import { toggleRuleCode, showSourceFileButtons } from '../../helpers/ruleCodeToggle';
+import { toggleRuleCode, showSourceFileButtons, sourceFileHint } from '../../helpers/ruleCodeToggle';
 import { showWebviewLoading } from '../webviewLoading';
 
 interface UnitTestDraft {
@@ -195,18 +195,19 @@ export class UnitTestContentEditorViewProvider extends WebViewProviderBase {
         Save: getTranslation('Save'),
         SaveAll: getTranslation('SaveAll'),
         Unsaved: getTranslation('View.EditorSync.Unsaved'),
+        SourceFileHint: sourceFileHint(),
         OpenRuleCode: getTranslation('View.Tests.OpenRuleCode'),
         OpenScenarioSource: getTranslation('View.UnitTests.OpenScenarioSource'),
         UnrecognizedScenario: getTranslation('View.UnitTests.UnrecognizedScenario'),
         RuleCode: getTranslation('View.Tests.RuleCode'),
-        Results: vscode.env.language.startsWith('ru') ? 'Результаты' : 'Results',
+        Results: getTranslation('View.Tests.OpenResults'),
         ResultLanguage: vscode.env.language,
         AllTests: getTranslation('View.UnitTests.AllTests'),
         UpdateExpected: getTranslation('View.UnitTests.UpdateExpected'),
         UpdateAllExpected: getTranslation('View.UnitTests.UpdateAllExpected'),
         UnassertedFields: vscode.env.language.startsWith('ru')
-          ? 'Warning: поля результата отсутствуют в expected. Добавьте их через Replace: '
-          : 'Warning: result fields are absent from expected. Add them with Replace: ',
+          ? `В expected отсутствуют поля результата. Чтобы добавить их, нажмите «${getTranslation('View.UnitTests.UpdateExpected')}»: `
+          : `Result fields are missing from expected. To add them, click ${getTranslation('View.UnitTests.UpdateExpected')}: `,
         Run: getTranslation('Run'),
         RunAll: getTranslation('RunAll'),
         WordWrap: getTranslation('View.UnitTests.WordWrap'),
@@ -218,14 +219,14 @@ export class UnitTestContentEditorViewProvider extends WebViewProviderBase {
           'View.UnitTests.ReplaceExpectedEventWithActual'
         ),
         ReplaceAllExpectedEventsWithActual: vscode.env.language.startsWith('ru')
-          ? 'Заменить все ожидания фактическими' : 'Replace all expected events with actual',
+          ? 'Обновить ожидания по фактическим результатам всех тестов' : 'Update expectations from all test results',
         RunTest: getTranslation('View.UnitTests.RunTest'),
         AddTest: getTranslation('View.UnitTests.AddTest'),
         DeleteTest: getTranslation('View.UnitTests.DeleteTest'),
         TestPassed: getTranslation('View.UnitTests.TestPassed'),
         TestPassedWithWarnings: vscode.env.language.startsWith('ru')
-          ? 'Тест пройден с предупреждением: новые поля или нет status'
-          : 'Test passed with a warning: new fields or no status',
+          ? 'Тест пройден с предупреждениями'
+          : 'Test passed with warnings',
         TestFailed: getTranslation('View.UnitTests.TestFailed'),
         ...Object.fromEntries(['ResultDiagnostics','FieldDifferences','ExpectedValue','ActualValue','Field','SdkOutput',
           'ShowAllChanges','NoActualResult','CopyFeedback','Copied','CopyFailed','NewFields','RunError','FailureContext'].map(key=>[key,getTranslation('View.UnitTests.'+key)]))

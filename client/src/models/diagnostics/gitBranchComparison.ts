@@ -22,7 +22,7 @@ export interface BranchComparisonSnapshot {
   headFiles: Set<string>;
   fingerprint: string;
 }
-export interface GitBranchRef {name: string; fullName: string; commit: string; kind: 'local'|'remote'; remote?: string;}
+export interface GitBranchRef {name: string; fullName: string; commit: string; kind: 'local'|'remote'; remote?: string; upstream?: string;}
 export interface GitBranchRefs {currentBranch?: string; headCommit?: string; refs: GitBranchRef[]; remotes: string[];}
 export interface GitBranchTreeEntry {path: string; gitPath: string; oid: string; mode: '100644'|'100755';}
 export interface GitBranchMaterializationProgress {completedFiles: number; totalFiles: number; bytes: number; path: string;}
@@ -161,7 +161,7 @@ export async function readGitBranchComparison(root: string, sourceRef: string, t
 export async function listGitBranchRefs(root: string): Promise<GitBranchRefs> {
   const {gitRoot} = await context(root);
   const [listing, current, head, remotes] = await Promise.all([
-    git(gitRoot, ['for-each-ref', '--sort=refname', '--format=%(refname)%00%(objectname)%00%(symref)%00', 'refs/heads/', 'refs/remotes/']),
+    git(gitRoot, ['for-each-ref', '--sort=refname', '--format=%(refname)%00%(objectname)%00%(symref)%00%(upstream)%00', 'refs/heads/', 'refs/remotes/']),
     git(gitRoot, ['symbolic-ref', '--quiet', 'HEAD']).then(value => {
       const name = value.stdout.trim(), prefix = 'refs/heads/';
       return name.startsWith(prefix) ? name.slice(prefix.length) : undefined;
@@ -169,13 +169,24 @@ export async function listGitBranchRefs(root: string): Promise<GitBranchRefs> {
     resolveCommit(gitRoot, 'HEAD').catch(() => undefined), git(gitRoot, ['remote'])
   ]);
   const refs = listing.stdout.split('\n').filter(Boolean).flatMap(line => {
-    const [fullName, commit, symbolic] = line.split('\0');
+    const [fullName, commit, symbolic, upstream] = line.split('\0');
     if (symbolic || !oidPattern.test(commit)) return [];
     const kind = fullName.startsWith('refs/heads/') ? 'local' as const : 'remote' as const;
     const name = fullName.slice(kind === 'local' ? 'refs/heads/'.length : 'refs/remotes/'.length);
-    return [{name, fullName, commit, kind, ...(kind === 'remote' ? {remote: name.split('/')[0]} : {})}];
+    return [{name, fullName, commit, kind, ...(kind === 'remote' ? {remote: name.split('/')[0]} : {}),
+      ...(upstream ? {upstream} : {})}];
   });
   return {currentBranch: current, headCommit: head, refs, remotes: remotes.stdout.split(/\r?\n/).filter(Boolean)};
+}
+
+/** Only a checked-out local source or a local branch tracking the exact remote source can receive edits. */
+export function writableSourceBranch(listing: GitBranchRefs, snapshot: Pick<BranchComparisonSnapshot, 'sourceRef'|'sourceCommit'>): string | undefined {
+  if (!listing.currentBranch || listing.headCommit !== snapshot.sourceCommit) return;
+  const current = listing.refs.find(ref => ref.fullName === 'refs/heads/' + listing.currentBranch);
+  const source = listing.refs.find(ref => ref.fullName === snapshot.sourceRef);
+  if (current?.commit !== snapshot.sourceCommit || source?.commit !== snapshot.sourceCommit) return;
+  if (current.fullName === source.fullName || source.kind === 'remote' && current.upstream === source.fullName)
+    return current.fullName;
 }
 /** Explicit user action only. Update remote-tracking heads, not checkout, local heads, tags or submodules. */
 export async function fetchGitBranchRefs(root: string, remote?: string): Promise<GitBranchRefs> {

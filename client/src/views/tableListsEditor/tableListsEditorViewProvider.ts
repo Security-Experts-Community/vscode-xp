@@ -173,6 +173,7 @@ export class TableListsEditorViewProvider extends WebViewProviderBase {
       ...Object.fromEntries(['RegexCheckTab', 'RegexNoMatch', 'RegexMatch', 'RegexNoPatterns',
         'RegexChecking', 'RegexChanged', 'RegexHint', 'RegexHelp', 'RegexRecord', 'RegexSelectRecord',
         'RegexNoRecords', 'RegexPattern', 'RegexSample', 'RegexCheckOne', 'RegexCheckColumn',
+        'RegexOpenCell', 'RegexOpenColumn', 'SetNull', 'SetEmpty',
         'RegexCheckAll', 'RegexOpenAll', 'RegexOpenAllHint', 'DeleteColumn', 'MoveColumn', 'DeleteRow', 'NullToggleHelp'].map(key => [key, getTranslation(`View.TableList.${key}`)])),
       DataType: getTranslation('View.TableList.DataType'),
       PrimaryKey: getTranslation('View.TableList.PrimaryKey'),
@@ -235,7 +236,7 @@ export class TableListsEditorViewProvider extends WebViewProviderBase {
       // The form queues documentIsReady until it receives a binding. A new
       // table has no disk revision yet. Its first write is create-only.
       if (message.command === 'EditorSync.ready' && this._parentItem && !this._table) {
-        const { document } = message as TableListMessage & { document?: string };
+        const { document } = message;
         if (typeof document !== 'string' || !document) return false;
         this.draftDocument = document;
         await this.postMessage({ command: 'EditorSync.bound', document, revision: -1 });
@@ -287,9 +288,8 @@ export class TableListsEditorViewProvider extends WebViewProviderBase {
         if (this.session) {
           saved = await this.session.write(message, () => command.execute(this));
         } else {
-          const wire = message as TableListMessage & { editorDocument?: string; editorRevision?: number };
           if (this.creatingTable || previous || !this._parentItem || !this.draftDocument ||
-              wire.editorDocument !== this.draftDocument || wire.editorRevision !== -1) return false;
+              message.editorDocument !== this.draftDocument || message.editorRevision !== -1) return false;
           this.creatingTable = true;
           try {
             saved = await command.execute(this);
@@ -302,7 +302,7 @@ export class TableListsEditorViewProvider extends WebViewProviderBase {
           if (this._table?.getDirectoryPath() !== previous) {
             await this.bindSession();
             if (!previous) await this.postMessage({ command: 'EditorSync.saved',
-              document: (message as any).editorDocument, version: (message as any).editorVersion });
+              document: message.editorDocument, version: message.editorVersion });
             await this.postMessage({ command: 'EditorSync.requestState' });
           }
         }

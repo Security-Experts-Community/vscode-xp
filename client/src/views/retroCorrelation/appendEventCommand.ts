@@ -11,24 +11,12 @@ import { DateHelper } from '../../helpers/dateHelper';
 import { EvtxConverter } from '../../models/content/evtxConverter';
 import { discoverEvtxFiles, importEvtxFiles, listConvertedEventFiles } from './retroEventFiles';
 
-export class AppendEventMessage implements WebViewMessage {
-  cmdName: string;
-  message: string;
-  params?: unknown;
-  public get xmlEventsFilePath(): string {
-    return (this.params as any).xmlEventsFilePath;
-  }
-  public get getTmpDir(): string {
-    return (this.params as any).tmpDirPath;
-  }
-}
-
-export class AppendEventsCommand extends WebViewCommand<AppendEventMessage> {
-  constructor(message: AppendEventMessage) {
+export class AppendEventsCommand extends WebViewCommand {
+  constructor(message: WebViewMessage, private readonly directory: string) {
     super(AppendEventsCommand.name, message);
   }
 
-  public async execute(_controller: BaseWebViewController, viewToken?: vscode.CancellationToken): Promise<void> {
+  public async execute(controller: BaseWebViewController, viewToken?: vscode.CancellationToken): Promise<void> {
     try {
       const selected = await vscode.window.showOpenDialog({
         canSelectMany: true, canSelectFolders: true, canSelectFiles: true,
@@ -43,7 +31,7 @@ export class AppendEventsCommand extends WebViewCommand<AppendEventMessage> {
         return;
       }
       await new EvtxConverter(config).ensureAvailable();
-      const directory = this.message.getTmpDir;
+      const directory = this.directory;
       let decision: string;
       if ((await listConvertedEventFiles(directory)).length) {
         decision = await DialogHelper.showInfo(
@@ -68,7 +56,7 @@ export class AppendEventsCommand extends WebViewCommand<AppendEventMessage> {
               getMessage: (key, ...args) => config.getMessage(key, ...args)
             });
             if (!cancellation.token.isCancellationRequested) {
-              if (count) await _controller.postMessage({ command: 'retroPrevious' });
+              if (count) await controller.postMessage({ command: 'retroPrevious' });
               await DialogHelper.showInfo(config.getMessage('View.CorrelateLogFiles.Message.ImportComplete', count, DateHelper.formatDuration(start, moment())));
             }
           } finally {

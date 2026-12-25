@@ -5,6 +5,7 @@ import { z } from './mcpRuntime.js';
 
 import type { AgentServiceContainer } from '../agentApi/agentServiceContainer';
 import { AgentError, toAgentError } from '../agentApi/contracts';
+import type { TableView } from '../views/tableListsEditor/commands/tableListCommandBase';
 import type { ExplorerType } from '../views/contentTree/contentExplorerUi';
 
 /** Tool names are part of the MCP contract; keep them stable. */
@@ -77,7 +78,7 @@ type ToolInvocation = [args: unknown, extra: ToolRequestContext];
  * Conventions:
  * - read-only tools carry readOnlyHint and never touch the SDK/KB;
  * - every domain failure comes back as an in-band `error` object with a
- *   stable code. Protocol-level errors are reserved for
+ *   stable code - protocol-level errors are reserved for
  *   transport/infrastructure failures;
  * - tool annotations are hints, not an authorization check.
  */
@@ -91,7 +92,7 @@ export function registerXpTools(server: McpServer, container: AgentServiceContai
     handler: (...invocation: ToolInvocation) => CallToolResult | Promise<CallToolResult>
   ) => register(name, options, async (...received: [extra: ToolRequestContext] | ToolInvocation) => {
       // SDK callbacks without inputSchema receive only `extra`, not ({}, extra).
-      const [args, extra] = (options.inputSchema === undefined ? [{}, received[0]] : received) as ToolInvocation;
+      const [args, extra] = received.length === 1 ? [{}, received[0]] as const : received;
       try {return await container.coordinator.run(() => handler(args, extra), extra?.signal);}
       catch (error) {return toolError(error);}
     })) as typeof server.registerTool;
@@ -100,9 +101,9 @@ export function registerXpTools(server: McpServer, container: AgentServiceContai
   server.registerTool(
     'xp_workspace_status',
     {
-      title: 'XP workspace status',
+      title: 'VSCode-XP workspace status',
       description:
-        'Instance/root/product/toolchain readiness and capabilities of the XP extension. Read-only; never runs the SDK or scans the whole KB.',
+        'Instance/root/product/toolchain readiness and capabilities of the VSCode-XP extension. Read-only; never runs the SDK or scans the whole KB.',
       annotations: readOnly
     },
     withErrors(() => container.content.status())
@@ -179,13 +180,13 @@ export function registerXpTools(server: McpServer, container: AgentServiceContai
     'xp_content_templates',
     {
       title: 'List shipped content templates',
-      description: 'Shipped rule templates shipped with the extension (normalization/correlation/enrichment/aggregation). Read-only.',
+      description: 'Rule templates shipped with the extension (normalization/correlation/enrichment/aggregation). Read-only.',
       annotations: readOnly,
       inputSchema: {
         type: z.enum(['normalization', 'correlation', 'enrichment', 'aggregation'])
       }
     },
-    withErrors((args) => Promise.resolve(container.content.templates(args.type)))
+    withErrors((args) => container.content.templates(args.type))
   );
 
   server.registerTool(
@@ -272,14 +273,7 @@ export function registerXpTools(server: McpServer, container: AgentServiceContai
         'Pure draft validation (placeholders, criteria shape, prose style) via the extension quick-check seam. No SDK, no file reads, no writes.',
       annotations: readOnly,
       inputSchema: {
-        draft: z.object({
-          RuDescription: z.string(),
-          EnDescription: z.string(),
-          Criteria: z.array(z.string()),
-          RuLocalizations: z.array(z.string()),
-          EnLocalizations: z.array(z.string()),
-          LocalizationIds: z.array(z.string())
-        }),
+        draft: localizationDraftShape,
         options: z
           .object({
             language: z.string().optional(),
@@ -289,9 +283,7 @@ export function registerXpTools(server: McpServer, container: AgentServiceContai
       }
     },
     withErrors((args) =>
-      Promise.resolve(
-        container.localization.quickCheck({ draft: args.draft, options: args.options })
-      )
+      container.localization.quickCheck({ draft: args.draft, options: args.options })
     )
   );
 
@@ -338,9 +330,9 @@ export function registerXpTools(server: McpServer, container: AgentServiceContai
         if (!job) {
           throw new AgentError('INVALID_ARGUMENT', `Unknown job id: ${args.jobId}`);
         }
-        return Promise.resolve(job.snapshot() as unknown as Record<string, unknown>);
+        return job.snapshot();
       }
-      return Promise.resolve({ jobs: container.jobs.list() });
+      return { jobs: container.jobs.list() };
     })
   );
 
@@ -360,7 +352,7 @@ export function registerXpTools(server: McpServer, container: AgentServiceContai
       if (!cancelled) {
         throw new AgentError('INVALID_ARGUMENT', `Job is unknown or already finished: ${args.jobId}`);
       }
-      return Promise.resolve({ jobId: args.jobId, cancellationRequested: true });
+      return { jobId: args.jobId, cancellationRequested: true };
     })
   );
 
@@ -374,7 +366,7 @@ export function registerXpTools(server: McpServer, container: AgentServiceContai
         jobId: z.string()
       }
     },
-    withErrors((args) => Promise.resolve(container.artifacts.attach(container.tests.jobResult(args.jobId) as Record<string, unknown>)))
+    withErrors((args) => container.artifacts.attach(container.tests.jobResult(args.jobId) as Record<string, unknown>))
   );
 
   registerChangesTools(server, container, readOnly);
@@ -400,7 +392,7 @@ function registerChangesTools(server: McpServer, container: AgentServiceContaine
         sourceRef: z.string().optional().describe('Branch-mode source ref; defaults to HEAD.')
       }
     },
-    withErrors((args) => container.changes.discover(args as never))
+    withErrors((args) => container.changes.discover(args))
   );
 
   server.registerTool(
@@ -442,7 +434,7 @@ function registerChangesTools(server: McpServer, container: AgentServiceContaine
         fingerprint: z.string().optional().describe('Fingerprint from xp_changes_discover.')
       }
     },
-    withErrors((args) => container.changes.check(args as never))
+    withErrors((args) => container.changes.check(args))
   );
 
   server.registerTool(
@@ -483,7 +475,7 @@ function registerPlanTools(server: McpServer, container: AgentServiceContainer, 
         resultIds: z.array(z.string()).describe('Test result record ids from xp_tests_results.')
       }
     },
-    withErrors((args) => container.expectations.preview(args as never))
+    withErrors((args) => container.expectations.preview(args))
   );
 
   server.registerTool(
@@ -499,7 +491,7 @@ function registerPlanTools(server: McpServer, container: AgentServiceContainer, 
         selectedIds: z.array(z.string()).describe('Change ids chosen from the preview.')
       }
     },
-    withErrors(async (args) => container.artifacts.attach(await container.expectations.apply(args as never) as unknown as Record<string, unknown>))
+    withErrors(async (args) => container.artifacts.attach({ ...await container.expectations.apply(args) }))
   );
 }
 
@@ -539,7 +531,7 @@ function registerAuthoringTools(server: McpServer, container: AgentServiceContai
         patch: z.record(z.string(), z.unknown())
       }
     },
-    withErrors((args) => container.metadata.previewPatch({ path: args.path, rootId: args.rootId }, args.patch as Record<string, unknown>))
+    withErrors((args) => container.metadata.previewPatch({ path: args.path, rootId: args.rootId }, args.patch))
   );
 
   server.registerTool(
@@ -557,7 +549,7 @@ function registerAuthoringTools(server: McpServer, container: AgentServiceContai
       }
     },
     withErrors((args) =>
-      container.metadata.apply({ path: args.path, rootId: args.rootId, patch: args.patch as Record<string, unknown>, expectedEtag: args.expectedEtag })
+      container.metadata.apply({ path: args.path, rootId: args.rootId, patch: args.patch, expectedEtag: args.expectedEtag })
     )
   );
 
@@ -574,7 +566,7 @@ function registerAuthoringTools(server: McpServer, container: AgentServiceContai
         draft: localizationDraftShape
       }
     },
-    withErrors((args) => container.localization.preview({ path: args.path, rootId: args.rootId }, args.draft as never))
+    withErrors((args) => container.localization.preview({ path: args.path, rootId: args.rootId }, args.draft))
   );
 
   server.registerTool(
@@ -592,7 +584,7 @@ function registerAuthoringTools(server: McpServer, container: AgentServiceContai
       }
     },
     withErrors((args) =>
-      container.localization.apply({ path: args.path, rootId: args.rootId, draft: args.draft as never, expectedEtag: args.expectedEtag })
+      container.localization.apply({ path: args.path, rootId: args.rootId, draft: args.draft, expectedEtag: args.expectedEtag })
     )
   );
 
@@ -615,9 +607,10 @@ function registerAuthoringTools(server: McpServer, container: AgentServiceContai
       annotations: readOnly,
       inputSchema: { ...rootIdShape, view: tableViewShape }
     },
-    withErrors((args) =>
-      Promise.resolve(container.tables.validateView(args.view as never)).then(() => ({ valid: true }))
-    )
+    withErrors((args) => {
+      container.tables.validateView(args.view as TableView);
+      return { valid: true };
+    })
   );
 
   server.registerTool(
@@ -639,7 +632,7 @@ function registerAuthoringTools(server: McpServer, container: AgentServiceContai
       container.tables.apply({
         path: args.path ?? '.',
         rootId: args.rootId,
-        view: args.view as never,
+        view: args.view as TableView,
         expectedEtag: args.expectedEtag,
         ...(args.parentDirectory ? { parentDirectory: args.parentDirectory } : {})
       })
@@ -658,7 +651,7 @@ function registerAuthoringTools(server: McpServer, container: AgentServiceContai
         sample: z.string().max(8192)
       }
     },
-    withErrors((args) => Promise.resolve(container.tables.regexCheck({ patterns: args.patterns as string[], sample: args.sample })))
+    withErrors((args) => container.tables.regexCheck({ patterns: args.patterns, sample: args.sample }))
   );
 
   server.registerTool(
@@ -676,7 +669,7 @@ function registerAuthoringTools(server: McpServer, container: AgentServiceContai
         template: z.string().optional()
       }
     },
-    withErrors((args) => container.authoring.createPreview(args as never))
+    withErrors((args) => container.authoring.createPreview(args))
   );
 
   server.registerTool(
@@ -694,7 +687,7 @@ function registerAuthoringTools(server: McpServer, container: AgentServiceContai
         template: z.string().optional()
       }
     },
-    withErrors((args) => container.authoring.createApply(args as never))
+    withErrors((args) => container.authoring.createApply(args))
   );
 
   server.registerTool(
@@ -702,7 +695,7 @@ function registerAuthoringTools(server: McpServer, container: AgentServiceContai
     {
       title: 'Preview a content mutation',
       description:
-        'Preview of rename/copy/delete over an owner: affected files, name validation, copy stays correlation-only. No disk changes.',
+        'Preview a content mutation. Delete returns all affected files, their total and an etag for the entire directory. Review the full list before confirming. Copy is limited to correlation rules.',
       annotations: readOnly,
       inputSchema: {
         ...rootIdShape,
@@ -711,7 +704,7 @@ function registerAuthoringTools(server: McpServer, container: AgentServiceContai
         newName: z.string().optional()
       }
     },
-    withErrors((args) => container.authoring.mutationPreview(args as never))
+    withErrors((args) => container.authoring.mutationPreview(args))
   );
 
   server.registerTool(
@@ -719,16 +712,17 @@ function registerAuthoringTools(server: McpServer, container: AgentServiceContai
     {
       title: 'Apply a content mutation',
       description:
-        'Rename/copy through the staged directory transaction or delete to the OS trash (never a forced recursive delete).',
+        'Rename or copy through a staged transaction. Delete moves the directory to the OS trash and requires expectedEtag from the reviewed delete preview. Preview again if the directory changed.',
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         ...rootIdShape,
         path: z.string(),
         operation: z.enum(['rename', 'copy', 'delete']),
-        newName: z.string().optional()
+        newName: z.string().optional(),
+        expectedEtag: z.string().optional().describe('Required for delete. Use the etag from xp_content_mutation_preview.')
       }
     },
-    withErrors((args) => container.authoring.mutationApply(args as never))
+    withErrors((args) => container.authoring.mutationApply(args))
   );
 }
 
@@ -745,7 +739,7 @@ function registerBuildTools(server: McpServer, container: AgentServiceContainer,
         stage: z.enum(['all', 'normalizations', 'localizations', 'wld'])
       }
     },
-    withErrors((args) => Promise.resolve(container.build.build({ rootId: args.rootId, stage: args.stage })))
+    withErrors((args) => container.build.build({ rootId: args.rootId, stage: args.stage }))
   );
 
   server.registerTool(
@@ -764,16 +758,14 @@ function registerBuildTools(server: McpServer, container: AgentServiceContainer,
       }
     },
     withErrors((args) =>
-      Promise.resolve(
-        container.build.pipelineRun({
-          path: args.correlationsPath,
-          rootId: args.rootId,
-          correlationsPath: args.correlationsPath,
-          ...(args.rawEvents !== undefined ? { rawEvents: args.rawEvents } : {}),
-          ...(args.rawEventsFilePath !== undefined ? { rawEventsFilePath: args.rawEventsFilePath } : {}),
-          ...(args.includeLocalizations !== undefined ? { includeLocalizations: args.includeLocalizations } : {})
-        })
-      )
+      container.build.pipelineRun({
+        path: args.correlationsPath,
+        rootId: args.rootId,
+        correlationsPath: args.correlationsPath,
+        ...(args.rawEvents !== undefined ? { rawEvents: args.rawEvents } : {}),
+        ...(args.rawEventsFilePath !== undefined ? { rawEventsFilePath: args.rawEventsFilePath } : {}),
+        ...(args.includeLocalizations !== undefined ? { includeLocalizations: args.includeLocalizations } : {})
+      })
     )
   );
 
@@ -807,9 +799,7 @@ function registerBuildTools(server: McpServer, container: AgentServiceContainer,
       }
     },
     withErrors((args) =>
-      Promise.resolve(
-        container.packaging.exportRun({ path: args.packagePath, rootId: args.rootId, packagePath: args.packagePath, destination: args.destination })
-      )
+      container.packaging.exportRun({ path: args.packagePath, rootId: args.rootId, packagePath: args.packagePath, destination: args.destination })
     )
   );
 
@@ -849,7 +839,7 @@ function registerBuildTools(server: McpServer, container: AgentServiceContainer,
         approveOverwrite: z.array(z.string()).optional().describe('Relative file paths whose replacement is approved.')
       }
     },
-    withErrors((args) => container.packaging.importApply(args as never))
+    withErrors((args) => container.packaging.importApply(args))
   );
 }
 
@@ -873,7 +863,7 @@ function registerDiagnosticsTools(server: McpServer, container: AgentServiceCont
         exactTestSelection: z.boolean().optional()
       }
     },
-    withErrors((args) => Promise.resolve(container.diagnostics.scan(args as never)))
+    withErrors((args) => container.diagnostics.scan(args))
   );
 
   server.registerTool(
@@ -887,7 +877,7 @@ function registerDiagnosticsTools(server: McpServer, container: AgentServiceCont
         paths: z.array(z.string()).describe('Producer source paths relative to the KB root.')
       }
     },
-    withErrors((args) => Promise.resolve(container.diagnostics.baselineCapture({ rootId: args.rootId, paths: args.paths as string[] })))
+    withErrors((args) => container.diagnostics.baselineCapture({ rootId: args.rootId, paths: args.paths }))
   );
 
   server.registerTool(
@@ -902,7 +892,7 @@ function registerDiagnosticsTools(server: McpServer, container: AgentServiceCont
         paths: z.array(z.string())
       }
     },
-    withErrors((args) => Promise.resolve(container.diagnostics.inputMigrationPreview({ rootId: args.rootId, paths: args.paths as string[] })))
+    withErrors((args) => container.diagnostics.inputMigrationPreview({ rootId: args.rootId, paths: args.paths }))
   );
 
   server.registerTool(
@@ -946,21 +936,21 @@ function registerDiagnosticsTools(server: McpServer, container: AgentServiceCont
         choices: z.record(z.string(), z.record(z.string(), z.array(z.string()))).optional()
       }
     },
-    withErrors((args) => container.diagnostics.metadataMergeApply(args as never))
+    withErrors((args) => container.diagnostics.metadataMergeApply(args))
   );
 
   server.registerTool(
     'xp_metadata_merge_stage',
     {
       title: 'Stage merged metadata',
-      description: 'Git-stages exactly the saved merged metainfo files (git add of verified files, never git add .). Git-write.',
+      description: 'Git-stages exactly the saved merged metainfo files (git add of verified files, never the whole working tree). Git-write.',
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         ...rootIdShape,
         files: z.array(z.string()).describe('Saved metainfo paths relative to the KB root.')
       }
     },
-    withErrors((args) => container.diagnostics.metadataMergeStage({ rootId: args.rootId, files: args.files as string[] }))
+    withErrors((args) => container.diagnostics.metadataMergeStage({ rootId: args.rootId, files: args.files }))
   );
 }
 
@@ -973,7 +963,7 @@ function registerLanguageTools(server: McpServer, container: AgentServiceContain
       annotations: readOnly,
       inputSchema: {}
     },
-    withErrors(() => Promise.resolve(container.language.status() as unknown as Record<string, unknown>))
+    withErrors(() => container.language.status())
   );
 
   server.registerTool(
@@ -1011,7 +1001,7 @@ function registerLanguageTools(server: McpServer, container: AgentServiceContain
       annotations: readOnly,
       inputSchema: {}
     },
-    withErrors(() => Promise.resolve(container.environment.inspect() as unknown as Record<string, unknown>))
+    withErrors(() => container.environment.inspect())
   );
 
   server.registerTool(
@@ -1062,7 +1052,7 @@ const tableViewShape = z.object({
 
 /** Wraps a handler: domain errors become in-band structured payloads. */
 function withErrors<Args extends Record<string, unknown>>(
-  handler: (args: Args, extra: { signal: AbortSignal }) => Promise<unknown> | unknown
+  handler: (args: Args, extra: { signal: AbortSignal }) => unknown
 ): (args: Args, extra: { signal: AbortSignal }) => Promise<ToolResult> {
   return async (args: Args, extra: { signal: AbortSignal }) => {
     try {

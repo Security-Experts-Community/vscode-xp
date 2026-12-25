@@ -1,7 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { Configuration } from '../models/configuration';
 import { Localization } from '../models/content/localization';
 import { RuleBaseItem } from '../models/content/ruleBaseItem';
 import { ContentTreeProvider } from '../views/contentTree/contentTreeProvider';
@@ -88,19 +87,9 @@ export interface LocalizationApplyRequest extends TargetRequest {
   expectedEtag: string;
 }
 
-/**
- * Localization reads, the pure draft quick check and the guarded save
- * (xp_localization_read / quick_check / preview / apply).
- *
- * The save mirrors the editor exactly: a private candidate model
- * (never the shared backend model), criteria/LocalizationId/language arrays
- * kept linked, and publishing through `saveMetaInfoAndLocalizations`
- * (write lock + multi-file CAS + rollback journal). The quick check is the
- * pure `inspectLocalizationDraft` seam: no files, SDK or writes.
- */
+/** Prepare metadata and both translations from a private draft before publishing them together. */
 export class LocalizationService {
   constructor(
-    private readonly config: Configuration,
     private readonly resolver: TargetResolver,
     private readonly coordinator: OperationCoordinator
   ) {}
@@ -314,16 +303,7 @@ export class LocalizationService {
     // A failed save must never leave the shared model describing unsaved drafts.
     await rule.getRuleCode();
     const candidate = Object.assign(Object.create(Object.getPrototypeOf(rule)), rule) as RuleBaseItem;
-    const metadata = rule.getMetaInfo();
-    const candidateMetadata = Object.assign(Object.create(Object.getPrototypeOf(metadata)), metadata);
-    const savedMetadata = structuredClone(metadata.toObject().AsInFile);
-    // An explicitly empty draft removes the existing criteria as well as both
-    // localization lists. Keep an existing empty YAML sequence as authored.
-    if (!localizations.length && Array.isArray(savedMetadata?.EventDescriptions) && savedMetadata.EventDescriptions.length) {
-      delete savedMetadata.EventDescriptions;
-    }
-    candidateMetadata.toObject().AsInFile = savedMetadata;
-    candidate.setMetaInfo(candidateMetadata);
+    candidate.setMetaInfo(rule.getMetaInfo().copyForEdit());
     candidate.setRuDescription(ruDescription);
     candidate.setEnDescription(enDescription);
     candidate.setLocalizationTemplates(localizations);

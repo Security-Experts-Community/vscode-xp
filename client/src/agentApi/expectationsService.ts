@@ -48,17 +48,7 @@ export interface ExpectationsApplyResult {
   journalPath: string;
 }
 
-/**
- * Batch expectation replacement
- * (xp_expectations_preview / xp_expectations_apply).
- *
- * The preview/apply seam is `batchExpectationUpdates`: only assertion
- * failures with fresh actuals become changes, raw/table/scenario structure
- * is preserved, and the multi-file transaction runs under locks with
- * staging/journal/rollback outside the KB. The prepared state lives in a
- * WeakMap keyed by the original plan object, so this service keeps the plan
- * server-side and issues an opaque planId.
- */
+/** Keep the original plan on the server because prepared writes are keyed by its object identity. */
 export class ExpectationsService {
   constructor(
     private readonly config: Configuration,

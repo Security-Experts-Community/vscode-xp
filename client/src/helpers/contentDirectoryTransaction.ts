@@ -2,7 +2,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { contentMutationMessage as message } from './contentMutationMessages';
-import { noteAgentWrite } from './agentWriteTracking';
+import { assertAgentWriteCurrent, markAgentWriteApplied } from './agentWriteTracking';
 
 const prefix = '.xp-content-edit-';
 const pending = new Map<string, Promise<void>>();
@@ -30,10 +30,11 @@ async function exists(file: string): Promise<fs.Stats | undefined> {
 }
 
 /** Windows indexers/watchers briefly deny directory moves even when every document is clean. */
-async function renameWithBusyRetry(from: string, to: string, recheck: () => Promise<void>): Promise<void> {
+async function renameWithBusyRetry(from: string, to: string, recheck: () => Promise<void>, beforeRename?: () => void): Promise<void> {
   const delays = [25, 50, 100, 200, 400, 600, 800];
   for (let attempt = 0; ; attempt++) {
     await recheck();
+    beforeRename?.();
     try { await fs.promises.rename(from, to); return; }
     catch (error) {
       if (!['EBUSY', 'EPERM'].includes(error.code) || attempt >= delays.length) throw error;
@@ -58,7 +59,7 @@ async function digest(directory: string): Promise<string> {
 
 /** Complete staging and validation before moving the original; never overwrite a target. */
 export async function mutateContentDirectory(options: ContentDirectoryMutation): Promise<{ directory: string; retainedBackup?: string }> {
-  noteAgentWrite(); // rename/duplicate take no cross-process lock; still refuse a reconfigured agent request
+  assertAgentWriteCurrent();
   const rawCopy = options.rawDirectoryCopy === true && options.duplicate === true;
   const invalidBasename = !options.newName || /[\x00-\x1f<>:"/\\|?*]|[. ]$/.test(options.newName);
   const reserved = /^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(options.newName);
@@ -126,15 +127,16 @@ async function mutateUnderLock(parent: string, options: ContentDirectoryMutation
       await renameWithBusyRetry(source, backup, async () => {
         await checkSource();
         await checkTarget();
-      });
+      }, assertAgentWriteCurrent);
       moved = true;
     }
     await renameWithBusyRetry(staged, target, async () => {
       await checkSource();
       await checkTarget(false);
       if (await digest(staged) !== stagedDigest) throw new Error(message(`Подготовленный контент изменился во время операции: ${staged}`, `The staged content changed during the operation: ${staged}`));
-    });
+    }, options.duplicate ? assertAgentWriteCurrent : undefined);
     published = true;
+    markAgentWriteApplied();
   } catch (error) {
     if (moved && !published) {
       try { await renameWithBusyRetry(backup, source, async () => {

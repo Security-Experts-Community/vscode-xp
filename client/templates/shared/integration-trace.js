@@ -3,7 +3,7 @@
   'use strict';
   const strings = {
     en: {
-      title: 'Execution path', passed: 'Passed', failed: 'Failed', error: 'Execution error', cancelled: 'Cancelled', warning: 'Warning',
+      title: 'Execution path', open: 'Open execution path', passed: 'Passed', failed: 'Failed', error: 'Execution error', cancelled: 'Cancelled', warning: 'Warning',
       normalization: 'Normalization', enrichment: 'Enrichment', correlation: 'Correlation',
       events: 'Events', event: 'Event', rules: 'Rules and filters', owner: 'Tested rule', filters: 'Filters',
       copy: 'Copy event', copied: 'Copied', copyHelp: 'Clipboard unavailable. Select the text to copy it.', loading: 'Loading event…',
@@ -14,7 +14,7 @@
       noRules: 'No matching rules or filters', noFilters: 'No filters recorded'
     },
     ru: {
-      title: 'Ход выполнения', passed: 'Пройден', failed: 'Не пройден', error: 'Ошибка выполнения', cancelled: 'Отменён', warning: 'Предупреждение',
+      title: 'Ход выполнения', open: 'Открыть ход выполнения', passed: 'Пройден', failed: 'Не пройден', error: 'Ошибка выполнения', cancelled: 'Отменен', warning: 'Предупреждение',
       normalization: 'Нормализация', enrichment: 'Обогащение', correlation: 'Корреляция',
       events: 'События', event: 'Событие', rules: 'Правила и фильтры', owner: 'Проверяемое правило', filters: 'Фильтры',
       copy: 'Копировать событие', copied: 'Скопировано', copyHelp: 'Буфер обмена недоступен. Выделите текст для копирования.', loading: 'Загрузка события…',
@@ -51,13 +51,13 @@
     target.replaceChildren();
     if (!valid(handle) || !handle.token || !open) return;
     const text = labels(language);
-    const action = button(text.title, 'xp-trace-trigger xp-trace-' + handle.outcome, () => open(handle.token));
+    const action = button(text.open, 'xp-trace-trigger xp-trace-' + handle.outcome, () => open(handle.token));
     if (['failed', 'error', 'warning'].includes(handle.outcome)) action.append(badge(text, handle.outcome));
     const symbol = node('span', '↗', 'xp-trace-launch');
     symbol.setAttribute('aria-hidden', 'true'); action.append(symbol);
-    const status = `${text.title} · ${text[handle.outcome]}`;
+    const status = `${text.open} · ${text[handle.outcome]}`;
     action.setAttribute('aria-label', status);
-    action.title = [status, handle.reasonText].filter(Boolean).join(' - ');
+    action.title = text[handle.outcome];
     target.append(action);
     if (typeof handle.reasonText === 'string' && handle.reasonText) {
       const reason = node('span', handle.reasonText, 'xp-trace-reason');

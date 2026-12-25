@@ -677,15 +677,6 @@ export class BuildArtifactsCache {
     }
   }
 
-  private static statLine(filePath: string): string {
-    try {
-      const stat = fs.statSync(filePath);
-      return `${filePath}|${stat.size}|${stat.mtimeMs}`;
-    } catch {
-      return `${filePath}|missing`;
-    }
-  }
-
   private static statFilesRecursive(fileOrDirPath: string): string[] {
     let stat: fs.Stats;
     try {

@@ -7,7 +7,7 @@ import { readTestTableNumber } from './jsonNumberSafety';
 import { JsHelper } from './jsHelper';
 
 const formKeys = ['name', 'type', 'fillType', 'ttl', 'maxSize', 'typicalSize', 'userCanEditContent', 'fields', 'defaults'];
-const names = (fields: any[]) => fields.map(field => Object.keys(field)[0]);
+const names = (fields: TableView['fields']) => fields.map(field => Object.keys(field)[0]);
 const has = (record: unknown, key: string) => Object.prototype.hasOwnProperty.call(record, key);
 const json = (object: unknown) => JSON.parse(JSON.stringify(object));
 const same = (left: unknown, right: unknown) => isDeepStrictEqual(json(left), json(right));
@@ -26,7 +26,7 @@ export function unsupportedTableValues(source: any): boolean {
     if (column.type && !['Number','String','Regex','Datetime','DateTime'].includes(column.type)) return true;
     types.set(name, column.type);
   }
-  for (const rows of Object.values(source.defaults ?? {}) as any[]) {
+  for (const rows of Object.values(source.defaults ?? {})) {
     if (!Array.isArray(rows)) return true;
     for (const row of rows) {
       if (!row || typeof row !== 'object' || Array.isArray(row)) return true;
@@ -51,7 +51,7 @@ export function checkTableDraft(view: TableView): string | undefined {
       if (!Number.isInteger(size) || size < 0 || size > 2147483647) return 'Table sizes and TTL must fit a nonnegative Int32.';
     }
   }
-  const columns = view.fields.map(field => [Object.keys(field)[0], Object.values(field)[0]] as [string, any]);
+  const columns = view.fields.map(field => Object.entries(field)[0]);
   // Only a standalone primary key has the nullable restriction. The SDK
   // allows nullable constituents of a non-nullable composite key.
   const keyColumns = columns.filter(([, field]) => field.primaryKey);
@@ -60,7 +60,7 @@ export function checkTableDraft(view: TableView): string | undefined {
   if (keyColumns.length === 1 && keyColumns[0][1].nullable) return 'A primary key cannot be nullable.';
   if (columns.some(([, field]) => !field.type || field.type === 'composite')) return 'Specify one scalar type per column.';
   if (view.fillType !== 'Registry') return;
-  for (const rows of Object.values(view.defaults ?? {}) as any[]) {
+  for (const rows of Object.values(view.defaults ?? {})) {
     const keys = new Set<string>();
     for (const row of rows) {
       const key: unknown[] = [];

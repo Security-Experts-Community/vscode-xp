@@ -104,8 +104,8 @@ function DefaultsTable({ defaultsKey }: DefaultsTableProps) {
                   <div className={styles.cell}>
                     {renderedCell}
                     {column.data.type === 'Regex' && <button type="button" className={styles.regexCheck}
-                      title={translations.RegexCheckColumn} aria-label={`${translations.RegexCheckColumn}: ${column.name}`}
-                      onClick={() => selectRegex({ columnId: column.id })}>SDK</button>}
+                      title={translations.RegexOpenColumn} aria-label={`${translations.RegexOpenColumn}: ${column.name}`}
+                      onClick={() => selectRegex({ columnId: column.id })}><Icon id="regex" size={14} /></button>}
                   </div>
                 </Tooltip>
               );

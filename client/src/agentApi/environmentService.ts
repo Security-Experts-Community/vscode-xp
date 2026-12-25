@@ -7,7 +7,6 @@ import * as vscode from 'vscode';
 import { Configuration } from '../models/configuration';
 import { AgentError, boundedText, OUTPUT_LIMITS } from './contracts';
 import { OperationCoordinator } from './operationCoordinator';
-import { TargetResolver } from './targetResolver';
 
 export interface EnvironmentInspectResult {
   product: string;
@@ -24,19 +23,10 @@ export interface EnvironmentInspectResult {
   workspaceTrusted: boolean;
 }
 
-/**
- * Read-only environment inspection
- * (xp_environment_inspect).
- *
- * Reports the resolved paths and versions without ever changing them.
- * Mutations (KBT switch, container setup, settings writes) are a
- * separately-permissioned family and are deliberately
- * not exposed as an implicit part of test runs.
- */
+/** Report the active KBT configuration without changing it. */
 export class EnvironmentService {
   constructor(
     private readonly config: Configuration,
-    private readonly resolver: TargetResolver,
     private readonly coordinator: OperationCoordinator
   ) {}
 
@@ -95,20 +85,12 @@ function safeOutputPath(config: Configuration): string {
   }
 }
 
-/**
- * Bounded reads of artifacts this API itself handed out
- * (xp_artifacts_read / release).
- *
- * An artifact reference is only ever a path inside the diagnostics output
- * tree (outside the KB) that a previous tool result reported. The registry
- * keeps the allowlist; arbitrary filesystem reads are refused.
- */
+/** Only paths previously registered from tool results can be read. */
 export class ArtifactsService {
   private readonly allowed = new Map<string, { absolutePath: string; identity: string }>();
 
   constructor(
     private readonly config: Configuration,
-    private readonly resolver: TargetResolver,
     private readonly coordinator: OperationCoordinator
   ) {}
 

@@ -18,13 +18,13 @@ export function integrationExecutionReason(summary: TestResultSummary, trace: In
   language: string): string | undefined {
   const ru = /^ru(?:-|$)/i.test(language);
   const text = (russian: string, english: string) => ru ? russian : english;
-  if (trace?.outcome === 'cancelled') return text('Запуск отменён', 'Run cancelled');
+  if (trace?.outcome === 'cancelled') return text('Запуск отменен', 'Run cancelled');
   if (summary.reason === 'unsafe-numbers') return text('Недостаточно точности для сравнения чисел', 'Numeric precision is insufficient for comparison');
   if (summary.kind === 'error' || trace?.reason === 'execution-failed') return text('Не удалось выполнить тест', 'The test could not run');
   if (trace?.outcome === 'error' || summary.kind === 'cancelled') return undefined;
 
   if (summary.kind === 'warning') {
-    if (summary.reason === 'missing-aggregate-hash') return text('Составного хэша нет, отдельные совпали', 'Combined hash is missing. Its components match');
+    if (summary.reason === 'missing-aggregate-hash') return text('Составного хеша нет, отдельные хеши совпали', 'Combined hash is missing. Its components match');
     if (summary.reason === 'unasserted-fields') return text('Дополнительные поля не проверяются', 'Additional fields are not checked');
     if (summary.reason === 'no-assertion') return text('В тесте нет активного expect', 'The test has no active expect');
   }

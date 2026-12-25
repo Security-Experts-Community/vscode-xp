@@ -5,7 +5,6 @@ import * as path from 'path';
 import { Guid } from 'guid-typescript';
 import * as vscode from 'vscode';
 
-import { Configuration } from '../models/configuration';
 import { AgentError } from './contracts';
 
 /** The KB root resolved fresh for every request. Never cached across calls. */
@@ -18,18 +17,10 @@ export interface ResolvedRoot {
   workspacePath: string;
 }
 
-/**
- * Per-window instance identity of the agent API.
- *
- * The instance id lives exactly as long as the Extension Host session. Every
- * root is re-resolved per request: a TreeItem id, an old rootId or a cached
- * path is never trusted as a durable domain identity.
- */
+/** Root IDs are valid only for the current Extension Host session. */
 export class WorkspaceIdentity {
   /** Fresh GUID per Extension Host; two windows of one KB never share it. */
   public readonly instanceId: string = Guid.create().toString();
-
-  constructor(private readonly config: Configuration) {}
 
   /**
    * Resolves the current KB root (first workspace folder).

@@ -13,7 +13,7 @@ export interface ReadinessComponent {
   fingerprint?: string;
 }
 
-/** Readiness of the content resolver, SDK, schema, localization runtime and LSP. */
+/** Component-wise readiness: content resolver, SDK, schema, localization runtime, LSP. */
 export interface WorkspaceReadiness {
   contentResolver: ReadinessComponent;
   toolchain: ReadinessComponent;

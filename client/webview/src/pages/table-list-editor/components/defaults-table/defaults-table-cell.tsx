@@ -2,6 +2,7 @@ import { memo, useContext } from 'react';
 import { useSnapshot } from 'valtio';
 import { DefaultsKey } from '~/types';
 import { useTranslations } from '~/hooks/use-translations';
+import Icon from '~/ui/icon/icon';
 import Editable from '~/ui/editable/editable';
 import Tooltip from '~/ui/tooltip/tooltip';
 import { state, useActions, useEditor } from '../../store';
@@ -40,23 +41,24 @@ function DefaultsTableCell({
   return (
     <Tooltip title={validationError || duplicatedPrimaryKeyMessage} variant="error">
       <div className={styles.cell} style={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
-      <Editable
-        className={styles.cell}
-        value={values[columnId] ?? ''}
-        searchString={searchString}
-        isInvalid={isInvalid}
-        onChange={handleChange}
-      />
-      {column?.data.type === 'Regex' && values[columnId] != null &&
-        <button type="button" className={styles.regexCheck} title={`${translations.RegexCheckOne}: ${values[columnId]}`}
-          aria-label={`${translations.RegexCheckOne}: ${column.name} (${defaultsKey})`}
-          data-regex-column={columnId} data-regex-record={recordId} data-regex-origin={defaultsKey}
-          onClick={() => checkRegex({ columnId, origin: defaultsKey, recordId })}>SDK</button>}
-      <button type="button" className={styles.nullToggle} title={values[columnId] === undefined ? translations.OmittedValueHelp : translations.NullToggleHelp}
-        aria-label={`NULL ${columnId}`} aria-pressed={values[columnId] === null}
-        onClick={() => updateDefaultValue(defaultsKey, recordId, columnId, values[columnId] === null ? '' : null)}>
-        {values[columnId] === null ? 'NULL ✓' : values[columnId] === undefined ? translations.OmittedValue : 'NULL'}
-      </button>
+        <Editable
+          className={styles.cell}
+          value={values[columnId] ?? ''}
+          searchString={searchString}
+          isInvalid={isInvalid}
+          onChange={handleChange}
+        />
+        {column?.data.type === 'Regex' && values[columnId] != null &&
+          <button type="button" className={styles.regexCheck} title={translations.RegexOpenCell}
+            aria-label={`${translations.RegexOpenCell}: ${column.name} (${defaultsKey})`}
+            data-regex-column={columnId} data-regex-record={recordId} data-regex-origin={defaultsKey}
+            onClick={() => checkRegex({ columnId, origin: defaultsKey, recordId })}><Icon id="regex" size={14} /></button>}
+        <button type="button" className={styles.nullToggle} title={values[columnId] === undefined ? translations.OmittedValueHelp : translations.NullToggleHelp}
+          aria-label={`${values[columnId] === null ? translations.SetEmpty : translations.SetNull}: ${column?.name ?? columnId}`}
+          aria-pressed={values[columnId] === null}
+          onClick={() => updateDefaultValue(defaultsKey, recordId, columnId, values[columnId] === null ? '' : null)}>
+          {values[columnId] === null ? 'NULL ✓' : values[columnId] === undefined ? translations.OmittedValue : 'NULL'}
+        </button>
       </div>
     </Tooltip>
   );

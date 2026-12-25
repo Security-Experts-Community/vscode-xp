@@ -85,16 +85,7 @@ export interface TestsResultsResult extends Page<TestResultRecordDto> {
   detail?: TestResultDetailDto;
 }
 
-/**
- * Saved-test execution shared by UI and MCP (xp_tests_run /
- * xp_tests_results).
- *
- * Runs go through `runSavedTestResults` so UI and MCP see the very same
- * TestResultsStore, RuntimeQueue serialization and binding fences. The run
- * never silently saves a dirty editor: only saved files participate
- * (inputMode 'saved'), and exact case selection is requested whenever
- * specific numbers are named.
- */
+/** Run saved tests through the editor’s queue and results store. */
 export class TestsService {
   constructor(
     private readonly config: Configuration,
@@ -163,7 +154,7 @@ export class TestsService {
   /**
    * Lists the latest stored results (one record per saved test) with optional
    * filters; `detailId` loads one full record through the store's verified
-   * artifact path via `loadResult`, which also handles inline results.
+   * artifact path.
    */
   public async results(request: TestsResultsRequest): Promise<TestsResultsResult> {
     this.coordinator.assertAcceptingRequests();

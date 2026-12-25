@@ -1,14 +1,13 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
-import * as classTransformer from 'class-transformer';
 
 import { MustacheFormatter } from '../mustacheFormatter';
 import { Configuration } from '../../models/configuration';
 import { BaseWebViewController, WebViewDescriptor, WebViewMessage } from '../baseWebViewController';
 import { Log } from '../../extension';
 import { CorrelateEventsCommand } from './correlateEventsCommand';
-import { AppendEventMessage, AppendEventsCommand } from './appendEventCommand';
+import { AppendEventsCommand } from './appendEventCommand';
 import { DialogHelper } from '../../helpers/dialogHelper';
 import { listConvertedEventFiles } from './retroEventFiles';
 import { ExceptionHelper } from '../../helpers/exceptionHelper';
@@ -75,10 +74,6 @@ export class RetroCorrelationViewController extends BaseWebViewController {
 
   protected async preRender(): Promise<boolean> {
     this.tmpDirPath = this.descriptor.config.getRandTmpSubDirectoryPath();
-    this.xmlEventsFilePath = path.join(
-      this.tmpDirPath,
-      RetroCorrelationViewController.XML_EVENTS_FILENAME
-    );
 
     await fs.promises.mkdir(this.tmpDirPath, { recursive: true });
     return true;
@@ -139,17 +134,8 @@ export class RetroCorrelationViewController extends BaseWebViewController {
 
   private async executeMessage(message: WebViewMessage, directory: string, token: vscode.CancellationToken): Promise<void> {
     switch (message.cmdName) {
-      case 'AppendEventsCommand': {
-        // TODO: подумать над улучшением представления команд.
-        message.params = {
-          tmpDirPath: directory,
-          xmlEventsFilePath: this.xmlEventsFilePath
-        };
-
-        const typedMessage = classTransformer.plainToInstance(AppendEventMessage, message);
-        const cmd = new AppendEventsCommand(typedMessage);
-        return cmd.execute(this, token);
-      }
+      case 'AppendEventsCommand':
+        return new AppendEventsCommand(message, directory).execute(this, token);
       case 'CorrelateEventsCommand': {
         const jsonFiles = await listConvertedEventFiles(directory);
         if (jsonFiles.length === 0) {
@@ -158,14 +144,7 @@ export class RetroCorrelationViewController extends BaseWebViewController {
           );
           return;
         }
-        const cmd = new CorrelateEventsCommand(message);
-        // TODO: подумать над улучшением представления команд.
-        message.params = {
-          tmpDirPath: directory,
-          xmlEventsFilePath: this.xmlEventsFilePath
-        };
-
-        return cmd.execute(this, token);
+        return new CorrelateEventsCommand(message, directory).execute(this, token);
       }
       default: {
         Log.error(
@@ -175,9 +154,6 @@ export class RetroCorrelationViewController extends BaseWebViewController {
     }
   }
 
-  private xmlEventsFilePath: string;
   private tmpDirPath: string;
   private operation?: { cancellation: vscode.CancellationTokenSource; completion: Promise<void> };
-
-  public static XML_EVENTS_FILENAME = 'events.xml';
 }

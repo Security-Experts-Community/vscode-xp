@@ -6,7 +6,7 @@ import * as vscode from 'vscode';
 import { Configuration } from '../../models/configuration';
 import { changedContentItems, ChangedContentItem } from '../../models/diagnostics/changedContent';
 import { readGitChangeSnapshot, assertGitChangeSnapshotCurrent, GitChangeSnapshot, GitInventoryChangedError, readGitChanges } from '../../models/diagnostics/gitChanges';
-import { readGitBranchComparison, assertGitBranchComparisonCurrent, listGitBranchRefs, fetchGitBranchRefs,
+import { readGitBranchComparison, assertGitBranchComparisonCurrent, listGitBranchRefs, fetchGitBranchRefs, writableSourceBranch,
   readGitBranchTree, readGitComparisonSource, readGitComparisonSources, materializeGitBranchSource, BranchComparisonSnapshot } from '../../models/diagnostics/gitBranchComparison';
 import { readGitLocalComparison, assertGitLocalComparisonCurrent, assertGitLocalComparisonUnchangedExcept, GitLocalComparisonSnapshot } from '../../models/diagnostics/gitLocalComparison';
 import { inventoryBranchPreviewOwners, scopeReviewChanges } from '../../models/diagnostics/branchReviewInventory';
@@ -16,6 +16,7 @@ import { OwnedRuntimeLease } from '../../models/runtime/ownedRuntime';
 import { inventoryRepository, RepositoryInventory, IndexedTestKind, RepositoryInventoryOptions } from '../../models/diagnostics/repositoryIndex';
 import { inventoryContentPreviewOwners } from '../../models/diagnostics/changedContentPreview';
 import { runContentChangeTests, ChangeRunProgress, ContentChangeRunResult } from '../../models/diagnostics/contentChangeTestRun';
+import { previewMrExpectationUpdates } from '../../models/diagnostics/mrExpectationPreview';
 import { BatchExpectationPlan, previewBatchExpectationUpdates, applyBatchExpectationUpdates } from '../../models/tests/batchExpectationUpdates';
 import { runSavedTestResults } from '../../models/tests/testResultsRunner';
 import { TestResultsStore, TestResultRecord } from '../../models/tests/testResultsStore';
@@ -42,7 +43,7 @@ import { contentCheckFindings, visibleRepositoryFindings } from './repositoryChe
 import { ContentTreeProvider } from '../contentTree/contentTreeProvider';
 import { ContentCheckFreshness, isContentCheckInput } from './contentCheckFreshness';
 
-const canonical = (value: string) => process.platform==='win32'?path.resolve(value).toLowerCase():path.resolve(value);
+const canonical = contentCheckPathKey;
 const contentCheckScopes = ['repository', 'uncommitted', 'mr', 'affected'] as const;
 type ContentCheckScope = typeof contentCheckScopes[number];
 const resultActions=new Set(['diff','open','open-localization','details','raw-result','open-finding','full-test','preview','apply','apply-and-check',
@@ -170,6 +171,7 @@ class ChangeTestsSession implements vscode.Disposable {
   private executionRoot?:string;
   private executionConfig?:Configuration;
   private workingPreview?:BatchExpectationPlan;
+  private workingPreviewBranch?:string;
   private applyBlocked='';
   private readonly mrAppliedFiles=new Map<string,string>();
   private mrPendingFiles?:Map<string,{before:string;after:string}>;
@@ -428,7 +430,7 @@ class ChangeTestsSession implements vscode.Disposable {
     }catch(error){
       if(this.displayCancellation===cancellation&&!this.disposed&&!(error instanceof vscode.CancellationError)&&!(error instanceof OperationCanceledException)){
         this.changeDisplay={...request,busy:false,error:error instanceof GitInventoryChangedError?
-          this.tr('Файл меняется во время чтения. Откройте diff ещё раз после сохранения.','The file is changing while being read. Open the diff again after saving.'):error.message};
+          this.tr('Файл меняется во время чтения. После сохранения откройте сравнение изменений повторно.','The file is changing while being read. Save the changes and open the diff again.'):error.message};
       }
     }finally{
       if(this.displayCancellation===cancellation){
@@ -549,7 +551,7 @@ class ChangeTestsSession implements vscode.Disposable {
       inputs:this.tr('Проверка входных событий','Checking input events'),provenance:this.tr('Проверка событий корреляции','Checking upstream correlation events'),
       structure:this.tr('Проверка структуры контента','Checking content structure'),
       localization:this.tr('Проверка локализаций','Checking localizations'),
-      tests:this.tr('Прогон выбранных тестов','Running selected tests'),preview:this.tr('Подготовка замен','Preparing replacements'),
+      tests:this.tr('Запуск выбранных тестов','Running selected tests'),preview:this.tr('Подготовка замен','Preparing replacements'),
       apply:this.tr('Применение замен','Applying replacements'),done:this.tr('Проверка завершена','Check completed')};
       const generic=/^(Resolving candidate|Checking (upstream|test|saved)|Running selected|Completed|Finding|Loading)/.test(value.message);
     const indexed=/^Index: (\d+) directories, (\d+) files$/.exec(value.message);
@@ -560,7 +562,7 @@ class ChangeTestsSession implements vscode.Disposable {
     this.publish();
   }
   private async operation<T>(phase:string,action:(token:vscode.CancellationToken)=>Promise<T>):Promise<T>{
-    if(this.busy)throw new Error(this.tr('Дождитесь текущей операции','Wait for the current operation'));
+    if(this.busy)throw new Error(this.tr('Дождитесь завершения текущей операции','Wait for the current operation to finish'));
     this.busy=true;this.error='';this.cancellation=new vscode.CancellationTokenSource();this.updateProgress({phase,message:'Loading…'});
     try{return await vscode.window.withProgress({location:vscode.ProgressLocation.Notification,title:this.panel?.title||'XP',cancellable:true},
       async(progress,token)=>{
@@ -802,8 +804,8 @@ class ChangeTestsSession implements vscode.Disposable {
   private unsavedMessage(documents:readonly vscode.TextDocument[]):string{
     const names=documents.slice(0,10).map(document=>path.relative(this.root,document.uri.fsPath)||document.uri.fsPath);
     const more=documents.length>10?this.tr(` и ещё ${documents.length-10}`,` and ${documents.length-10} more`):'';
-    return this.tr('Есть несохранённые файлы в KB - проверка использует только сохранённые версии. Сохраните их: ',
-      'The KB has unsaved files; the check uses saved versions only. Save them first: ')+names.join(', ')+more;
+    return this.tr('Перед проверкой сохраните файлы базы знаний: ',
+      'Save the knowledgebase files before checking: ')+names.join(', ')+more;
   }
   private assertSaved(root?:string):void{
     const dirty=this.dirtyDocuments(root);
@@ -1136,7 +1138,7 @@ class ChangeTestsSession implements vscode.Disposable {
   private async prepare(ids:unknown):Promise<void>{
     const records=this.selected(ids);
     if(records.some(record=>isAggregateWarning(record.presentation)))throw new Error(this.tr(
-      'При отсутствии только составного хэша замена ожиданий недоступна.',
+      'Если отсутствует только составной хеш, замена ожиданий недоступна.',
       'Expectations cannot be replaced when only the combined hash is missing.'));
     if(records.some(record=>record.result.status!=='failed'&&record.presentation?.kind!=='warning'))throw new Error(this.tr(
       'Выберите несовпадения ожиданий или новые поля','Select expectation mismatches or new fields'));
@@ -1149,13 +1151,13 @@ class ChangeTestsSession implements vscode.Disposable {
       const candidates=await Promise.all(records.map(async record=>({id:record.id,test:record.test,result:await this.store.loadResult(record),
         assertFresh:async()=>{if(token.isCancellationRequested)throw new vscode.CancellationError();await this.store.assertFresh(record,source);}})));
       const plan=await previewBatchExpectationUpdates(candidates,{repositoryRoot:this.reviewRoot()});
-      if(source!==await this.store.currentSource(this.reviewRoot()))throw new Error(this.tr('Исходники изменились после прогона','Sources changed after the run'));
+      if(source!==await this.store.currentSource(this.reviewRoot()))throw new Error(this.tr('Исходные файлы изменились после запуска тестов','Source files changed after the test run'));
       await this.assertReviewCurrent();
-      this.preview=plan;this.previewSource=source;this.workingPreview=undefined;this.applyBlocked='';
+      this.preview=plan;this.previewSource=source;this.workingPreview=undefined;this.workingPreviewBranch=undefined;this.applyBlocked='';
       if(this.immutableComparison()){
         try{
-          await this.assertMrWritable();
-          const rebound=await Promise.all(candidates.map(async candidate=>{
+          this.workingPreviewBranch=await this.assertMrWritable();
+          this.workingPreview=await previewMrExpectationUpdates(plan,candidates,this.root,candidate=>{
             const map=(file:string)=>file?path.join(this.root,path.relative(this.reviewRoot(),file)):undefined;
             const test={...candidate.test,rulePath:map(candidate.test.rulePath),testPath:map(candidate.test.testPath),
               expectationPath:map(candidate.test.expectationPath),rawPath:map(candidate.test.rawPath)};
@@ -1169,9 +1171,7 @@ class ChangeTestsSession implements vscode.Disposable {
                     'Рабочий файл отличается от проверенного снимка: ','Working file differs from the checked snapshot: ')+path.relative(this.root,file));
                 }
               }};
-          }));
-          this.workingPreview=await previewBatchExpectationUpdates(rebound,{repositoryRoot:this.root});
-          if(this.workingPreview.rejections.length)this.applyBlocked=this.workingPreview.rejections.map(value=>value.message).join('\n');
+          });
         }catch(error){this.applyBlocked=error.message;}
       }
     });
@@ -1212,10 +1212,10 @@ class ChangeTestsSession implements vscode.Disposable {
     const dirty=vscode.workspace.textDocuments.find(document=>document.uri.scheme==='file'&&canonical(document.uri.fsPath)===canonical(working)&&document.isDirty);
     if(current!==undefined){
       if((dirty?.getText()??current).replace(/\r\n/g,'\n')===checked.replace(/\r\n/g,'\n'))return openProject();
-      const project=this.tr('Файл проекта','Project file'),snapshot=this.tr('Проверенная версия','Checked version');
+      const project=this.tr('Открыть файл проекта','Open project file'),snapshot=this.tr('Открыть проверенную версию','Open checked version');
       const answer=await vscode.window.showWarningMessage(this.tr(
-        'Файл проекта отличается от версии, проверенной в MR. Какую открыть?',
-        'The project file differs from the version checked in MR. Which should be opened?'),project,snapshot);
+        'Файл проекта отличается от версии, проверенной в MR. Какой файл открыть?',
+        'The project file differs from the version checked in the MR. Which file do you want to open?'),project,snapshot);
       if(this.disposed)return;
       if(answer===project)return openProject();
       if(answer!==snapshot)return;
@@ -1223,10 +1223,11 @@ class ChangeTestsSession implements vscode.Disposable {
     if(this.disposed)return;
     return this.readOnlyDocuments.open(path.relative(this.root,working),checked,language,this.branchSnapshot?.sourceCommit);
   }
-  private async assertMrWritable():Promise<void>{
+  private async assertMrWritable():Promise<string>{
     await assertGitBranchComparisonCurrent(this.root,this.branchSnapshot);
     const listing=await listGitBranchRefs(this.root);
-    if(listing.headCommit!==this.branchSnapshot.sourceCommit)throw new Error(this.tr(
+    const branch=writableSourceBranch(listing,this.branchSnapshot);
+    if(!branch||this.workingPreviewBranch&&branch!==this.workingPreviewBranch)throw new Error(this.tr(
       'Для сохранения ожиданий откройте исходную ветку MR и повторите предпросмотр. Проверка снимка доступна без переключения.',
       'To save expectations, open the MR source branch and preview again. Snapshot checks do not require switching.'));
     const changes=await readGitChanges(this.root);
@@ -1238,6 +1239,7 @@ class ChangeTestsSession implements vscode.Disposable {
         'Before saving MR expectations, save or resolve other working-tree changes. Nothing was overwritten.'));
     }
     this.assertSaved(this.root);
+    return branch;
   }
   private async assertExpectedWriteSnapshot(baseline:GitChangeSnapshot,changes:readonly {filePath:string;before:string;after:string}[]):Promise<GitChangeSnapshot>{
     const current=await readGitChangeSnapshot(this.root,{includeHeadFiles:false});
@@ -1282,17 +1284,17 @@ class ChangeTestsSession implements vscode.Disposable {
   private async apply(ids:unknown,check=false):Promise<void>{
     const selected=this.selected(ids),plan=this.preview;
     this.assertVisibleResultsCurrent(selected);
-    if(!plan||selected.some(record=>!plan.changes.some(change=>change.id===record.id)))throw new Error(this.tr('Подготовьте diff заново','Prepare the diff again'));
-    const confirm=check?this.tr('Заменить и проверить','Replace and check'):this.tr('Заменить','Replace');
-    const prompt=check?this.tr('Сохранить выбранные ожидания на диск и повторно проверить эти тесты?','Save selected expectations to disk and rerun these tests?'):
-      this.tr('Сохранить выбранные ожидания на диск без запуска тестов?','Save selected expectations to disk without running tests?');
+    if(!plan||selected.some(record=>!plan.changes.some(change=>change.id===record.id)))throw new Error(this.tr('Повторите предпросмотр','Open the preview again'));
+    const confirm=check?this.tr('Заменить и проверить','Replace and check'):this.tr('Заменить ожидания','Replace expectations');
+    const prompt=check?this.tr('Заменить ожидания выбранных тестов и повторить их запуск?','Replace the expectations of selected tests and rerun them?'):
+      this.tr('Заменить ожидания выбранных тестов без повторного запуска?','Replace the expectations of selected tests without rerunning them?');
     const answer=await vscode.window.showWarningMessage(prompt,{modal:true},confirm);
     if(answer!==confirm)return;if(this.preview!==plan)throw new Error(this.tr('Предпросмотр устарел','Preview is stale'));
     await this.operation('apply',async token=>{
       this.assertVisibleResultsCurrent(selected);this.assertSaved();if(token.isCancellationRequested)return;
-      const assertFresh=async()=>{if(this.previewSource!==await this.store.currentSource(this.reviewRoot()))throw new Error(this.tr('Исходники изменились','Sources changed'));};
+      const assertFresh=async()=>{if(this.previewSource!==await this.store.currentSource(this.reviewRoot()))throw new Error(this.tr('Исходные файлы изменились','Sources changed'));};
       if(this.immutableComparison()){
-        if(this.applyBlocked||!this.workingPreview)throw new Error(this.applyBlocked||this.tr('Подготовьте diff заново','Prepare the diff again'));
+        if(this.applyBlocked||!this.workingPreview)throw new Error(this.applyBlocked||this.tr('Повторите предпросмотр','Open the preview again'));
         await this.assertMrWritable();const working=this.workingPreview;
         this.mrPendingFiles=new Map(working.changes.filter(change=>selected.some(record=>record.id===change.id))
           .map(change=>[canonical(change.filePath),{before:change.before,after:change.after}]));
@@ -1348,7 +1350,7 @@ class ChangeTestsSession implements vscode.Disposable {
     const readOnly=['diff','open','open-localization','details','raw-result','open-finding','change-detail','change-open-diff','change-open-file','scope-copy-path','scope-open','full-test',
       'repository-diff','repository-export','repository-results'].includes(message.type);
     if((this.busy||this.actionPending)&&!readOnly)
-      throw new Error(this.tr('Дождитесь текущей операции','Wait for the current operation'));
+      throw new Error(this.tr('Дождитесь завершения текущей операции','Wait for the current operation to finish'));
     if(readOnly){await this.receiveAction(message);return;}
     this.error='';this.actionPending=true;this.publish();
     try { await this.receiveAction(message); }
@@ -1412,9 +1414,9 @@ class ChangeTestsSession implements vscode.Disposable {
     if(message.type==='branch-fetch'&&this.mode==='mr'){
       await this.operation('load',async()=>{
         const listing=await listGitBranchRefs(this.root);
-        if(!listing.remotes.length)throw new Error(this.tr('В репозитории нет remote.','The repository has no remote.'));
+        if(!listing.remotes.length)throw new Error(this.tr('В репозитории не настроен удаленный репозиторий.','No remote repository is configured.'));
         const remote=listing.remotes.length===1?listing.remotes[0]:await vscode.window.showQuickPick(listing.remotes,
-          {placeHolder:this.tr('Remote для git fetch','Remote for git fetch')});
+          {placeHolder:this.tr('Выберите удаленный репозиторий для git fetch','Select a remote repository for git fetch')});
         if(!remote)return;await fetchGitBranchRefs(this.root,remote);await this.reloadComparisonRefs();
       });return;
     }

@@ -33,16 +33,7 @@ export interface TableSaveRequest extends TargetRequest {
   parentDirectory?: string;
 }
 
-/**
- * Tabular list authoring and the XP regex engine
- * (xp_table_describe / read / preview / apply, xp_regex_check).
- *
- * The save path mirrors the editor command exactly: the full validation
- * list (name, descriptions, sizes, column names, PK/composite key,
- * PT+LOC exclusivity), unsupported structures (AssetGrid/unknown/foreign
- * defaults) are refused instead of losing hidden data, and the write goes
- * through the staged directory transaction with digest re-checks.
- */
+/** Reject tables the editor cannot represent before preparing a directory transaction. */
 export class TableService {
   constructor(
     private readonly config: Configuration,
@@ -128,7 +119,7 @@ export class TableService {
     if (!Array.isArray(fields) || fields.length === 0) {
       throw new AgentError('INVALID_ARGUMENT', 'At least one column is required.');
     }
-    const names = fields.map((field) => Object.keys(field)[0]).filter((name) => name !== undefined) as string[];
+    const names = fields.map((field) => Object.keys(field)[0]).filter((name) => name !== undefined);
     const invalid = names.find((name) => !/^[a-z][a-z0-9_.]{0,31}$/i.test(name));
     if (invalid !== undefined) {
       throw new AgentError('INVALID_ARGUMENT', `Invalid column name: ${invalid}`);
@@ -218,7 +209,7 @@ export class TableService {
   }
 
   /**
-   * The XP regex check uses the real SDK engine in a Runtime-write
+   * XP regex check through the real SDK engine: a Runtime-write
    * job, never a JavaScript RegExp. Runs as a job because it launches
    * evt-tests with the documented limits and can be cancelled.
    */
@@ -257,7 +248,7 @@ function primaryKeyNames(view: TableView): string[] {
       const name = Object.keys(field)[0];
       return name !== undefined && field[name]?.primaryKey === true;
     })
-    .map((field) => Object.keys(field)[0] as string);
+    .map((field) => Object.keys(field)[0]);
 }
 
 function findDuplicate(values: string[]): string | null {

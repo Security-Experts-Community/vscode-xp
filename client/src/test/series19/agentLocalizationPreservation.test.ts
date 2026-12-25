@@ -24,7 +24,7 @@ suite('Agent localization write plans preserve YAML', () => {
           getEnLocalizationText: () => 'EN ' + id
         }))
       } as RuleBaseItem;
-      const service = new LocalizationService(undefined, undefined, undefined);
+      const service = new LocalizationService(undefined, undefined);
       const writes = await service['buildLocalizationWrites'](candidate, owner);
       assert.deepStrictEqual(writes.map(write => write.file), paths);
       for (const [index, write] of writes.entries()) {

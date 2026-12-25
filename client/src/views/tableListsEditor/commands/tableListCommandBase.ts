@@ -5,16 +5,20 @@ import { TableListsEditorViewProvider } from '../tableListsEditorViewProvider';
 export class TableListMessage {
   command: string;
   payload: TableView;
+  document?: string;
+  editorDocument?: string;
+  editorVersion?: number;
+  editorRevision?: number;
 }
 
-export interface TableFieldView {
+export type TableFieldView = {
   index: boolean;
   nullable: boolean;
   primaryKey: boolean;
   type: string;
   unique: boolean;
-  compositeFields: string[];
-}
+  compositeFields?: string[];
+};
 
 export interface TableView {
   name: string;
@@ -24,13 +28,13 @@ export interface TableView {
   maxSize: number | undefined;
   typicalSize: number | undefined;
   userCanEditContent: boolean;
-  fields: any[];
+  fields: Record<string, TableFieldView>[];
   metainfo: {
     ruDescription: string;
     enDescription: string;
     objectId: string;
   };
-  defaults: any;
+  defaults: Record<string, Record<string, string | number | null>[]>;
   /** UI-only copy of the hidden composite key, removed before serialization. */
   compositeKey?: TableFieldView;
 }

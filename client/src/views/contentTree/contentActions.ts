@@ -66,18 +66,18 @@ export function contentActions(kind:string,language:string):ContentAction[]{
     }
     group('Checks','Проверки');
     if(rules.includes(kind))add('play','Run rule tests','Запустить тесты правила','xp.tests.run');
-    if(['Normalization','Correlation','Enrichment'].includes(kind))add('check-all','Run validation','Запустить валидацию','xp.contentTree.verifyFolder');
+    if(['Normalization','Correlation','Enrichment'].includes(kind))add('check-all','Run validation','Запустить проверку','xp.contentTree.verifyFolder');
     add('references','Content checks','Проверка контента','xp.diagnostics.affected');
     if(rules.includes(kind))add('list-tree','Test results','Результаты тестов','xp.tests.results');
     group('Navigation','Навигация');
-    if(kind!=='Table')add('split-horizontal','Open to the Side','Открыть сбоку','xp.contentTree.openToSideCommand');
+    if(kind!=='Table')add('split-horizontal','Open to the side','Открыть сбоку','xp.contentTree.openToSideCommand');
     add('type-hierarchy','Relations','Связи','xp.contentTree.relations');
     add('files','Reveal in File Explorer','Показать в проводнике','xp.contentTree.revealFile');
     group('Files','Файлы');
     add('edit','Rename','Переименовать','xp.contentTree.renameItemCommand');
-    if(kind==='Correlation')add('copy','Duplicate','Создать копию','xp.contentTree.duplicateItemCommand');
+    if(kind==='Correlation')add('copy','Create a copy','Создать копию','xp.contentTree.duplicateItemCommand');
     add('trash','Delete','Удалить','xp.contentTree.deleteItemCommand');
-  }else if(kind==='contentLoadError')add('warning','Load problems','Проблемы загрузки','xp.contentTree.loadIssues');
+  }else if(kind==='contentLoadError')add('warning','Show loading errors','Показать ошибки загрузки','xp.contentTree.loadIssues');
   else if(['PackageFolder','AnotherFolder'].includes(kind))add('references','Content checks','Проверка контента','xp.diagnostics.affected');
   if(!content.includes(kind))add('files','Reveal in File Explorer','Показать в проводнике','xp.contentTree.revealFile');
   return entries;

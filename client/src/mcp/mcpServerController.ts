@@ -27,18 +27,7 @@ export interface McpServerStatus {
   cause?: string;
 }
 
-/**
- * Owns the MCP transport lifecycle.
- *
- * - The server is disabled by default (`xpConfig.mcp.enabled`); nothing
- *   listens until the user opts in.
- * - Loopback-only Streamable HTTP with a per-start random bearer token. The
- *   token lives in memory and is revealed only by the explicit
- *   `xp.mcp.showEndpoint` command - never logged, never written to the KB.
- * - Untrusted workspaces never get a server even though the manifest allows
- *   the extension itself to run untrusted.
- * - Shutdown runs before the LSP early-return in deactivate.
- */
+/** Start only in a trusted workspace. The endpoint command is the only UI that reveals the token. */
 export class McpServerController implements vscode.Disposable {
   public static readonly showEndpointCommand = 'xp.mcp.showEndpoint';
 
@@ -110,12 +99,12 @@ export class McpServerController implements vscode.Disposable {
     this.authToken = undefined;
     if (transport) {
       await transport.stop();
-      this.log?.info('XP MCP server stopped.');
+      this.log?.info('VSCode-XP MCP server stopped.');
     }
   }
 
   public dispose(): void {
-    void this.stop().catch(error => this.log?.warn('XP MCP server shutdown failed.', error));
+    void this.stop().catch(error => this.log?.warn('VSCode-XP MCP server shutdown failed.', error));
   }
 
   private isEnabled(): boolean {
@@ -157,10 +146,7 @@ export class McpServerController implements vscode.Disposable {
   }
 
   private runtimeRequirement(): string {
-    if (vscode.env.language?.startsWith('ru')) {
-      return `Для XP MCP нужен Node.js ${minimumNodeMajor} или новее в Extension Host. В этом окне используется Node.js ${this.nodeVersion}. Обновите VS Code, чтобы включить MCP.`;
-    }
-    return `XP MCP requires Node.js ${minimumNodeMajor} or later in the VS Code Extension Host. This window uses Node.js ${this.nodeVersion}. Update VS Code to enable MCP.`;
+    return this.config.getMessage('View.Mcp.RuntimeRequirement', minimumNodeMajor, this.nodeVersion);
   }
 
   private shouldStart(revision: number): boolean {
@@ -179,14 +165,14 @@ export class McpServerController implements vscode.Disposable {
       const cause = this.notRunningCause();
       if (cause) {
         this.log?.warn(cause === 'incompatible-node-version' ? this.runtimeRequirement()
-          : `XP MCP server is enabled but will not start: ${cause}.`);
+          : `VSCode-XP MCP server is enabled but will not start: ${cause}.`);
         return;
       }
       await this.startTransport(revision);
     }).catch(error => {
       if (this.disposed || this.revision !== revision) return;
       this.startFailure ??= 'server-start-failed';
-      this.log?.warn('XP MCP server could not start: ' + (error instanceof Error ? error.message : String(error)));
+      this.log?.warn('VSCode-XP MCP server could not start: ' + (error instanceof Error ? error.message : String(error)));
     });
   }
 
@@ -224,7 +210,7 @@ export class McpServerController implements vscode.Disposable {
     this.authToken = auth.token;
     this.tokenSource = auth.source;
     this.log?.info(
-      `XP MCP server is listening on 127.0.0.1:${transport.port} (POST ${transport.endpointPath}); use the '${McpServerController.showEndpointCommand}' command to connect a client.`
+      `VSCode-XP MCP server is listening on 127.0.0.1:${transport.port} (POST ${transport.endpointPath}); use the '${McpServerController.showEndpointCommand}' command to connect a client.`
     );
   }
 
@@ -240,11 +226,16 @@ export class McpServerController implements vscode.Disposable {
     await this.whenSettled();
     const status = this.status();
     if (!status.running || !status.endpoint || !this.authToken) {
-      const enabled = status.enabled;
-      const cause = status.cause ?? (enabled ? 'not-started' : 'disabled');
+      const cause = status.enabled ? status.cause : 'disabled';
+      const messages: Record<string, string> = {
+        'disabled': 'View.Mcp.Disabled',
+        'workspace-not-trusted': 'View.Mcp.Untrusted',
+        'runtime-load-failed': 'View.Mcp.LoadFailed',
+        'server-start-failed': 'View.Mcp.StartFailed'
+      };
       void vscode.window.showInformationMessage(
         cause === 'incompatible-node-version' ? this.runtimeRequirement()
-          : `XP MCP server is not running (${cause}). ${enabled ? '' : 'Enable it with the xpConfig.mcp.enabled setting.'}`
+          : this.config.getMessage(messages[cause] ?? 'View.Mcp.NotStarted')
       );
       return;
     }
@@ -256,10 +247,9 @@ export class McpServerController implements vscode.Disposable {
           ? 'Streamable HTTP, loopback only. The token comes from the xpConfig.mcp.token setting.'
           : 'Streamable HTTP, loopback only. Pass the token as a Bearer header. The token changes on every server restart; set xpConfig.mcp.token for a stable one.'
     };
-    const copy = vscode.l10n.t('Copy');
+    const copy = this.config.getMessage('View.Mcp.CopyEndpoint');
     const selected = await vscode.window.showInformationMessage(
-      `XP MCP endpoint: ${payload.endpoint}`,
-      copy
+      this.config.getMessage('View.Mcp.Endpoint', payload.endpoint), copy
     );
     if (selected === copy) {
       if (this.authToken !== payload.token || this.endpointUrl() !== payload.endpoint) return;

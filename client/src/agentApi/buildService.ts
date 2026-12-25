@@ -33,16 +33,7 @@ export interface PipelineRunRequest extends TargetRequest {
   includeLocalizations?: boolean;
 }
 
-/**
- * SDK compilation stages and the interactive full pipeline
- * (xp_build / xp_pipeline_run).
- *
- * Builds mirror the manifest commands (same config builder order, same
- * siemj execution and output publishing through SiemjManager) but report
- * machine-readable diagnostics instead of dialogs. The pipeline runner is
- * the `runDetailed` seam: stages, chain, warnings, notNormalized and trace
- * - a pipeline exploration, never a saved-test assertion.
- */
+/** Use the same build stages as the editor and return diagnostics to the caller. */
 export class BuildService {
   constructor(
     private readonly config: Configuration,
