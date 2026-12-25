@@ -1398,7 +1398,7 @@ export class Configuration {
   }
 
   public getRuntimeDirectories(): RuntimeDirectories {
-    return new RuntimeDirectories(this.getBaseOutputDirectoryPath(), this.getKbFullPath());
+    return new RuntimeDirectories(this.getBaseOutputDirectoryPath(), this.getKbFullPath(), this);
   }
 
   public getResultDirectoryPath(kind: ResultKind): string {

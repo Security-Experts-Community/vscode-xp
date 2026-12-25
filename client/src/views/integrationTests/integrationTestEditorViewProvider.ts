@@ -220,7 +220,7 @@ export class IntegrationTestEditorViewProvider {
       rule.reloadIntegrationTests();
       this.view.webview.onDidReceiveMessage(this.receiveMessageFromWebView, this);
       const view = this.view, directory = this.testsTmpFilesPath;
-      await restoreIntegrationEditorResults(this.config, rule, directory, () => {
+      await restoreIntegrationEditorResults(this.config, rule, this.resultLease, () => {
         if (this.view !== view || this.rule !== rule) return false;
         try { return this.admittedTestReports(rule) === directory; } catch { return false; }
       }).catch(error=>Log.debug(`Saved integration results unavailable: ${error.message}`));

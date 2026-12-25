@@ -1,17 +1,24 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
+import { resolveOutputPath } from '../../helpers/outputLocation';
 
 export type OwnedRuntimeKind = 'sdk-config' | 'sdk-cache' | 'integration-results' | 'event-results' | 'template' | 'git-snapshot';
 export interface OwnedRuntimeLease { directory: string; isOwned(): boolean; release(remove?: boolean): Promise<void>; }
 interface Entry {
   version: 1; id: string; directory: string; kind: OwnedRuntimeKind; created: number; used: number;
   pid: number; cacheKey?: string;
+  /** Workspace exceptions belong to the exact output that granted them. */
+  output?: string;
+  /** A copied marker cannot transfer ownership to a replacement directory. */
+  identity?: string;
   /** Set while a removal is in progress: the directory was atomically moved here and is being deleted. */
   trash?: string;
 }
 interface OwnerReference { deref(): object | undefined; }
+type RuntimeTarget = Partial<Pick<Entry, 'kind' | 'output' | 'directory' | 'identity'>>;
 const MARKER = '.xp-owned-runtime.json', LOCK = '.xp-runtime-use.json';
+const KINDS = ['sdk-config','sdk-cache','integration-results','event-results','template','git-snapshot'];
 const registries = new Set<OwnedRuntimeRegistry>();
 const activeRemovals = new Set<string>();
 const pins = new Map<string, Set<OwnerReference>>();
@@ -22,6 +29,20 @@ const inside = (root: string, file: string) => {
   return !relative || !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep);
 };
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code !== 'ESRCH'; } };
+
+function isRuntimePath(output: string, directory: string, kind?: OwnedRuntimeKind): boolean {
+  const parts = path.relative(output, directory).split(path.sep);
+  if (parts[0] === 'xp-runtime' && /^[a-f0-9]{12}$/.test(parts[1])) parts.splice(0, 2, 'runtime');
+  if (parts[0] === 'sdk-work') parts.splice(0, 1, 'runtime', 'sdk-cache');
+  if (parts[0] !== 'runtime' || !KINDS.includes(parts[1])) return false;
+  if (kind && parts[1] !== kind) return false;
+  return parts.length === 2 && !kind || parts.length === 3 && /^[A-Za-z0-9-]+[a-f0-9]{12}$/.test(parts[2]);
+}
+
+function directoryIdentity(directory: string): string {
+  const stat = fs.lstatSync(directory, { bigint: true });
+  return stat.dev + ':' + stat.ino;
+}
 
 /**
  * Delete a validated owned tree with bounded parallelism over its subtrees: a full-KB branch
@@ -73,22 +94,28 @@ export class OwnedRuntimeRegistry {
   constructor(readonly root: string, private readonly protectedPaths: () => string[],
     private readonly limits = { maxEntries: 64, maxBytes: 1024 ** 3, maxAgeMs: 7 * 24 * 60 * 60 * 1000 },
     private readonly refreshReaders: () => void = () => {},
-    private readonly isActiveOutput?: (directory: string) => boolean) {
+    private readonly isActiveOutput?: (directory: string) => boolean,
+    private readonly workspaceOutput?: () => string | undefined) {
     this.root = path.resolve(root); registries.add(this);
   }
-  private safe(directory: string): boolean {
+  private safe(directory: string, runtime?: RuntimeTarget): boolean {
     const target = path.resolve(directory);
+    const index = path.join(this.root, 'index');
+    if (runtime && (inside(index, target) || inside(target, index))) return false;
     const protectedRoots=this.protectedPaths().flatMap(root=>{
       try{return[path.resolve(root),fs.realpathSync(root)];}catch{return[path.resolve(root)];}
     });
-    if (protectedRoots.some(root => inside(root, target) || inside(target, root))) return false;
-    let ancestor = target;
-    while (!fs.existsSync(ancestor)) {
-      const parent = path.dirname(ancestor);
-      if (parent === ancestor) return false;
-      ancestor = parent;
+    const overlaps = protectedRoots.filter(root => inside(root, target) || inside(target, root));
+    if (overlaps.length || runtime?.output) {
+      const output = runtime && this.workspaceOutput?.();
+      if (!output || overlaps.some(root => !inside(root, output) || canonical(root) === canonical(output))) return false;
+      if (runtime.directory && (!runtime.output || canonical(runtime.output) !== canonical(output))) return false;
+      if (!isRuntimePath(output, runtime.directory ?? target, runtime.kind)) return false;
     }
-    try { return canonical(fs.realpathSync(ancestor)) === canonical(ancestor) && !fs.lstatSync(ancestor).isSymbolicLink(); }
+    try {
+      if (canonical(resolveOutputPath(target)) !== canonical(target)) return false;
+      return !runtime?.output || directoryIdentity(target) === runtime.identity;
+    }
     catch { return false; }
   }
   private async initialize(): Promise<void> {
@@ -105,12 +132,12 @@ export class OwnedRuntimeRegistry {
         if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 8192) continue;
         const entry = JSON.parse(await fs.promises.readFile(file, 'utf8')) as Entry;
         if (entry.version === 1 && name === entry.id + '.json' && path.isAbsolute(entry.directory) &&
-          ['sdk-config','sdk-cache','integration-results','event-results','template','git-snapshot'].includes(entry.kind) &&
+          KINDS.includes(entry.kind) && (entry.output === undefined || typeof entry.output === 'string' && typeof entry.identity === 'string') &&
           Number.isFinite(entry.created) && Number.isFinite(entry.used) && Number.isSafeInteger(entry.pid)) this.entries.set(entry.id, entry);
       } catch { /* An incomplete/unrelated index file grants no deletion authority. */ }
     }
   }
-  canUse(directory: string): boolean { return this.safe(directory); }
+  canUse(directory: string): boolean { return this.safe(directory, {}); }
   private async save(entry: Entry): Promise<void> {
     if (!this.safe(path.join(this.root, 'index'))) throw new Error('Owned runtime index traverses a link.');
     const file = path.join(this.root, 'index', entry.id + '.json');
@@ -119,7 +146,7 @@ export class OwnedRuntimeRegistry {
     finally { await fs.promises.rm(temporary, { force: true }); }
   }
   private async valid(entry: Entry): Promise<boolean> {
-    if (!this.safe(entry.directory)) return false;
+    if (!this.safe(entry.directory, entry)) return false;
     try {
       const directory = await fs.promises.lstat(entry.directory), file = path.join(entry.directory, MARKER);
       const marker = await fs.promises.lstat(file);
@@ -150,7 +177,7 @@ export class OwnedRuntimeRegistry {
     }
   }
   private async unlock(entry: Entry, token: string): Promise<void> {
-    if (!this.safe(entry.directory)) return;
+    if (!this.safe(entry.directory, entry)) return;
     const file = path.join(entry.directory, LOCK);
     try {
       const stat=await fs.promises.lstat(file);
@@ -163,7 +190,7 @@ export class OwnedRuntimeRegistry {
     return entry.kind === 'integration-results' && this.isActiveOutput?.(entry.directory) === true;
   }
   private owns(entry: Entry, token: string): boolean {
-    if (!this.safe(entry.directory)) return false;
+    if (!this.safe(entry.directory, entry)) return false;
     const marker = path.join(entry.directory, MARKER), lock = path.join(entry.directory, LOCK);
     const isReceipt = (file: string, maxSize: number) => {
       const stat = fs.lstatSync(file, { throwIfNoEntry: false });
@@ -207,6 +234,11 @@ export class OwnedRuntimeRegistry {
   private async register(directory: string, kind: OwnedRuntimeKind, cacheKey?: string): Promise<OwnedRuntimeLease> {
     const entry: Entry = { version: 1, id: crypto.randomBytes(16).toString('hex'), directory: path.resolve(directory), kind,
       created: Date.now(), used: Date.now(), pid: process.pid, cacheKey };
+    if (!this.safe(directory)) {
+      entry.output = this.workspaceOutput?.();
+      entry.identity = directoryIdentity(directory);
+      if (!entry.output || !this.safe(directory, entry)) throw new Error('Unsafe owned runtime directory.');
+    }
     await fs.promises.writeFile(path.join(directory, MARKER), entry.id, { flag: 'wx' });
     // Neither this registry nor another one reading the persisted index may
     // observe a reusable lane before its creator has acquired the writer lock.
@@ -229,22 +261,26 @@ export class OwnedRuntimeRegistry {
   async create(kind: OwnedRuntimeKind, options: { parent?: string; prefix?: string; cacheKey?: string } = {}): Promise<OwnedRuntimeLease> {
     await this.initialize();
     if (options.prefix && !/^[A-Za-z0-9-]+$/.test(options.prefix)) throw new Error('Invalid owned runtime prefix.');
-    const parent = options.parent && this.safe(options.parent) ? path.resolve(options.parent) : path.join(this.root, 'data');
-    if (!this.safe(parent)) throw new Error('Cannot select a safe owned runtime directory.');
+    const parent = options.parent && this.canUse(options.parent) ? path.resolve(options.parent) : path.join(this.root, 'data');
+    const directory = path.join(parent, (options.prefix || 'xp-') + crypto.randomBytes(6).toString('hex'));
+    if (!this.safe(directory, {kind})) throw new Error('Cannot select a safe owned runtime directory.');
     await fs.promises.mkdir(parent, { recursive: true });
-    const directory = await fs.promises.mkdtemp(path.join(parent, options.prefix || 'xp-'));
+    if (!this.safe(directory, {kind})) throw new Error('Unsafe owned runtime directory.');
+    await fs.promises.mkdir(directory);
     return this.register(directory, kind, options.cacheKey);
   }
   /** An existing directory is never adopted, even if its name looks like a UUID. */
   async createExact(kind: OwnedRuntimeKind, directory: string): Promise<OwnedRuntimeLease | undefined> {
     await this.initialize();
-    if (!this.safe(directory) || fs.existsSync(directory)) return undefined;
+    if (!this.safe(directory, {kind}) || fs.existsSync(directory)) return undefined;
     await fs.promises.mkdir(path.dirname(directory), { recursive: true });
+    if (!this.safe(directory, {kind})) return undefined;
     try { await fs.promises.mkdir(directory); } catch (error) { if (error.code === 'EEXIST') return undefined; throw error; }
     return this.register(directory, kind);
   }
   async acquireCache(cacheKey: string, parent?: string): Promise<OwnedRuntimeLease> {
     await this.initialize();
+    if (parent && !this.canUse(parent)) throw new Error('Unsafe SDK cache directory.');
     for (const entry of [...this.entries.values()].filter(value => value.kind === 'sdk-cache' && value.cacheKey === cacheKey &&
       (!parent || inside(parent,value.directory))).sort((a,b) => b.used-a.used)) {
       if (entry.pid !== process.pid && alive(entry.pid)) continue;
@@ -321,7 +357,8 @@ export class OwnedRuntimeRegistry {
       try { entry.trash = trash; entry.pid = process.pid; await this.save(entry); recorded = true; }
       catch { entry.trash = undefined; /* No index write (e.g. a failed registration): delete in place. */ }
       if (this.retireIfRepurposed(entry, token)) return false;
-      const guardedMove = entry.kind === 'integration-results' && this.isActiveOutput !== undefined;
+      const guardedMove = Boolean(entry.output) || entry.kind === 'integration-results' && this.isActiveOutput !== undefined;
+      if (guardedMove && !this.owns(entry, token)) return false;
       if (recorded) {
         try {
           // A configured output can change during any await. Check and move in the same turn.
@@ -347,11 +384,12 @@ export class OwnedRuntimeRegistry {
   /** Finish a recorded removal; `verify` re-checks the moved tree when resuming another session's delete. */
   private async removeTrash(entry: Entry, verify: boolean): Promise<boolean> {
     const trash = entry.trash;
-    if (!trash || !inside(path.dirname(entry.directory), trash) || !path.basename(trash).startsWith(path.basename(entry.directory) + '.xp-trash-'))
+    const prefix = entry.directory + '.xp-trash-';
+    if (!trash || !trash.startsWith(prefix) || !/^[a-f0-9]{12}$/.test(trash.slice(prefix.length)))
       return false;
     try {
       const stat = await fs.promises.lstat(trash);
-      if (!stat.isDirectory() || stat.isSymbolicLink() || !this.safe(trash)) return false;
+      if (!stat.isDirectory() || stat.isSymbolicLink() || !this.safe(trash, entry)) return false;
       if (verify && await this.treeBytes(trash, entry.kind) === undefined) return false;
       await removeTree(trash);
     } catch (error) { if (error.code !== 'ENOENT') return false; }

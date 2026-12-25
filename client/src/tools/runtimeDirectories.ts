@@ -1,6 +1,8 @@
 import { createHash, randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { checkedOutputChild } from '../helpers/outputLocation';
+import type { Configuration } from '../models/configuration';
 
 const session = ownedDirectoryName();
 const resultKinds = ['normalization', 'correlation', 'localization', 'integration'] as const;
@@ -43,7 +45,7 @@ export class RuntimeDirectories {
   public readonly runs: string;
   public readonly cache: string;
 
-  constructor(output: string, workspace: string) {
+  constructor(private readonly output: string, workspace: string, private readonly config?: Configuration) {
     const key = createHash('sha256')
       .update(workspace || '')
       .digest('hex')
@@ -55,11 +57,13 @@ export class RuntimeDirectories {
   }
 
   public newRun(rootFolder?: string): string {
-    return path.join(this.runs, rootFolder ?? '', randomBytes(8).toString('hex'));
+    const directory = path.join(this.runs, rootFolder ?? '', randomBytes(8).toString('hex'));
+    return checkedOutputChild(this.output, directory, this.config);
   }
 
   public newResult(kind: ResultKind): string {
-    return path.join(this.root, 'results', kind, ownedDirectoryName());
+    const directory = path.join(this.root, 'results', kind, ownedDirectoryName());
+    return checkedOutputChild(this.output, directory, this.config);
   }
 
   public async clean(target: CleanupTarget, automatic = false): Promise<number> {

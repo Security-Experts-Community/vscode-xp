@@ -11,6 +11,8 @@ import { TestScenario } from '../../helpers/testScenario';
 import { PerformanceTrace } from '../../helpers/performanceTrace';
 import { testRepositoryRoot } from './testResultsRunner';
 import { runWithConcurrency } from '../../helpers/runWithConcurrency';
+import type { OwnedRuntimeLease } from '../runtime/ownedRuntime';
+import { workspaceDockerOutput } from '../runtime/configurationRuntime';
 
 const canonical = (file: string) => process.platform === 'win32' ? path.resolve(file).toLowerCase() : path.resolve(file);
 const normalizeDriveLetter = (file: string) => process.platform === 'win32'
@@ -18,15 +20,22 @@ const normalizeDriveLetter = (file: string) => process.platform === 'win32'
 const stamp = (stat: fs.Stats) => [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
 
 /** Restore verified event TEXT, not deleted SDK paths, after closing/reopening a test editor. */
-export async function restoreIntegrationEditorResults(config: Configuration, rule: RuleBaseItem, directory: string,
+export async function restoreIntegrationEditorResults(config: Configuration, rule: RuleBaseItem, destination: string | OwnedRuntimeLease,
   isOpen: () => boolean = () => true): Promise<void> {
   const owner = rule.getFilePath(), root = testRepositoryRoot(owner);
+  const directory = typeof destination === 'string' ? destination : path.join(destination.directory, 't');
   const safeDirectory = () => {
-    try { return canonical(resolveOutputPath(directory)) === canonical(directory) &&
-      !containsOutputPath(root, [directory]) && !containsOutputPath(directory, [root]); }
+    try {
+      if (canonical(resolveOutputPath(directory)) !== canonical(directory) || containsOutputPath(directory, [root])) return false;
+      if (typeof destination === 'string') return !containsOutputPath(root, [directory]);
+      if (!destination.isOwned()) return false;
+      if (!containsOutputPath(root, [directory])) return true;
+      const output = workspaceDockerOutput(config, root);
+      return !!output && containsOutputPath(output, [directory]);
+    }
     catch { return false; }
   };
-  if (!safeDirectory()) throw new Error('Integration results must be outside the knowledgebase and must not traverse links.');
+  if (!safeDirectory()) throw new Error('The integration results directory is unsafe or no longer owned by this editor.');
   const store = TestResultsStore.get(config), revision = config.getContentRevision();
   const records = new Map(store.list(root).filter(record => record.test.kind === 'integration' &&
     canonical(record.test.rulePath) === canonical(owner) && record.binding && !record.accepted &&

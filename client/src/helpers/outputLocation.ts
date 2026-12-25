@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import type { Configuration } from '../models/configuration';
 
 export function contains(parent: string, candidate: string): boolean {
   const relative = path.relative(parent, candidate);
@@ -21,6 +22,15 @@ export function resolveOutputPath(candidate: string): string {
       current = parent;
     }
   }
+}
+
+/** A mounted output can have a physical alias, but its children must not redirect SDK writes. */
+export function checkedOutputChild(root: string, child: string, config?: Configuration): string {
+  const expected = path.join(resolveOutputPath(root), path.relative(root, child));
+  if (!contains(root, child) || path.relative(expected, resolveOutputPath(child))) {
+    throw new Error(config?.getMessage?.('Error.UnsafeSdkRuntime') ?? 'Unsafe SDK output path.');
+  }
+  return child;
 }
 
 /** A deletion includes a protected path if either spelling leads into the deleted tree. */

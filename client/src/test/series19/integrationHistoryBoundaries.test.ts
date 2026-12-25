@@ -7,6 +7,7 @@ import type { Configuration } from '../../models/configuration';
 import { TestResultsStore, TestResultRecord } from '../../models/tests/testResultsStore';
 import { restoreIntegrationEditorResults } from '../../models/tests/integrationEditorResults';
 import { integrationSourcesMatch } from '../../models/tests/integrationOutputIdentity';
+import { createOutputRuntime } from '../../models/runtime/configurationRuntime';
 import type { RuleBaseItem } from '../../models/content/ruleBaseItem';
 import type { IResultTestFiles } from '../../helpers/regExpHelper';
 
@@ -20,7 +21,7 @@ suite('Integration result history boundaries', () => {
   let ruleFile: string;
   const textHash = (text: string) => crypto.createHash('sha256').update(text).digest('hex');
   setup(async () => {
-    root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'xp-history-boundaries-'));
+    root = await fs.promises.mkdtemp(path.join(fs.realpathSync(os.tmpdir()), 'xp-history-boundaries-'));
     owner = path.join(root, 'packages', 'audit', 'rule');
     await fs.promises.mkdir(owner, { recursive: true });
     ruleFile = path.join(owner, 'rule.co');
@@ -111,6 +112,48 @@ suite('Integration result history boundaries', () => {
       } finally { Object.defineProperty(fs, 'lstatSync', descriptor); }
       assert.strictEqual(ownerReads, 5);
     } finally { fs.createReadStream = createStream; }
+  });
+
+  test('restores saved reports only into the live editor directory under the mounted Docker output', async () => {
+    const [record] = await saveResults();
+    const output = path.join(root, 'build', 'custom-results');
+    const storage = await fs.promises.mkdtemp(path.join(fs.realpathSync(os.tmpdir()), 'xp-editor-storage-'));
+    Object.assign(config, {
+      getWorkspaceKbRoot: () => root, getKbFullPath: () => root,
+      getContentRoots: () => [path.join(root, 'packages')],
+      getBaseOutputDirectoryPath: () => output,
+      shouldUseDockerToolRunner: () => true,
+      getContext: () => ({ globalStorageUri: {fsPath: storage}, subscriptions: [] })
+    });
+    store.currentSource = async () => record.binding.sourceFingerprint;
+    let restored: IResultTestFiles | undefined;
+    const test = {
+      getTestCode: () => record.result.expected,
+      getTestCodeFilePath: () => record.test.testPath,
+      createRunSnapshot: () => ({number: record.test.number}),
+      matchesRunSnapshot: () => true,
+      applyRunResult: (_snapshot: unknown, _status: unknown, _revision: number, files: IResultTestFiles) => {
+        restored = files;
+        return true;
+      },
+      setOutput() {}
+    };
+    const rule = {getName: () => 'rule', getFilePath: () => ruleFile, getIntegrationTests: () => [test]} as unknown as RuleBaseItem;
+    try {
+      const lease = await createOutputRuntime(config, 'integration-results', {prefix: 'it-'});
+      const reports = path.join(lease.directory, 't');
+      await assert.rejects(restoreIntegrationEditorResults(config, rule, reports));
+      await restoreIntegrationEditorResults(config, rule, lease);
+      assert.ok(restored);
+      assert.strictEqual(path.dirname(restored.actualEventsFilePath), reports);
+      assert.ok(fs.existsSync(restored.detailedReportFilePath));
+      await lease.release(true);
+      await assert.rejects(restoreIntegrationEditorResults(config, rule, lease));
+      assert.ok(!fs.existsSync(lease.directory));
+    } finally {
+      await fs.promises.rm(storage, {recursive: true, force: true});
+      await fs.promises.rm(path.join(root, 'build'), {recursive: true, force: true});
+    }
   });
 
   test('restores with the saved Windows drive spelling and keeps checking that source', async function () {

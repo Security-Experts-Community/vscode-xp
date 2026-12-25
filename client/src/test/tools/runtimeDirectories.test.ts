@@ -83,6 +83,15 @@ suite('Каталоги запусков XP', () => {
     assert.ok(fs.existsSync(file));
   });
 
+  test('SDK не создаёт рабочие папки и отчёты через ссылку под каталогом вывода', () => {
+    fs.mkdirSync(workspace);
+    fs.mkdirSync(output);
+    fs.symlinkSync(workspace, paths.root, 'junction');
+    assert.throws(() => paths.newRun());
+    assert.throws(() => paths.newResult('integration'));
+    assert.deepEqual(fs.readdirSync(workspace), []);
+  });
+
   test('Старые результаты очищаются через неделю, открытый сеанс и свежие файлы сохраняются', async () => {
     const live = paths.newResult('correlation');
     const old = path.join(path.dirname(live), ended);

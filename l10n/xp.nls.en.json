@@ -61,6 +61,7 @@
     "Command.ResetKbtSettings.Confirm": "Reset",
 
     "Error.OutputDirectoryPathIsNotSet": "The temporary object folder path is not specified. Specify the path in the [setting](command:workbench.action.openSettings?['xpConfig.outputDirectoryPath']).",
+    "Error.UnsafeSdkRuntime": "Could not create an SDK working directory. Set xpConfig.outputDirectoryPath to a short path without symlinks or junctions. For Docker, you can also use a dedicated directory inside the open knowledge base, outside the source folders.",
     "Error.IncorrectOutputDirectoryPath": "Could not create the folder at {0}. Specify the correct path in the [setting](command:workbench.action.openSettings?['xpConfig.outputDirectoryPath']).",
 
     "Error.UtilityPathIsIncorrect": "The {0} utility was not found in XP Knowledge Base Toolkit (KBT). Download the [current version](https://github.com/vxcontrol/xp-kbt/releases), unpack the archive, and specify the path of the root folder in the [setting](command:workbench.action.openSettings?['xpConfig.kbtBaseDirectory']).",

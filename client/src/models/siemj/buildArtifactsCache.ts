@@ -9,6 +9,7 @@ import { drainWithConcurrency } from '../../helpers/runWithConcurrency';
 import { buildSourceStatSignature, collectBuildSourceInventory, type BuildSourceStat } from '../../helpers/buildSourceInventory';
 import { parseDocument } from 'yaml';
 import { OperationCanceledException } from '../operationCanceledException';
+import { checkedOutputChild } from '../../helpers/outputLocation';
 
 import { Configuration } from '../configuration';
 import { Log } from '../../extension';
@@ -452,13 +453,15 @@ export class BuildArtifactsCache {
 
   private directory(type: BuildArtifactType): string {
     const tables = type === BuildArtifactType.TablesSchema || type === BuildArtifactType.TablesDb;
-    return path.join(
-      this.config.getBuildArtifactsCacheDirectoryPath(),
+    const cache = this.config.getBuildArtifactsCacheDirectoryPath();
+    const directory = path.join(
+      cache,
       path.basename(this.contentRootPath),
       tables ? 'tables' : 'graphs',
       type,
       this.inputs.get(type)
     );
+    return checkedOutputChild(cache, directory, this.config);
   }
 
   // Отпечаток относится к постоянной копии. Рабочие каталоги у всех запусков разные.
