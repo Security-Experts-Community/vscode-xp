@@ -6,22 +6,8 @@ import { PathLocator } from './pathLocator';
 import { XpException } from '../xpException';
 
 export class SIEMPathHelper extends PathLocator {
-  private constructor(kbFullPath: string) {
-    super(kbFullPath);
-  }
-
-  private static _instance: SIEMPathHelper;
-
-  public static get(): SIEMPathHelper {
-    const kbFullPath =
-      vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0
-        ? vscode.workspace.workspaceFolders[0].uri.fsPath
-        : undefined;
-
-    if (!SIEMPathHelper._instance) {
-      SIEMPathHelper._instance = new SIEMPathHelper(kbFullPath);
-    }
-    return SIEMPathHelper._instance;
+  public static get(kbFullPath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath): SIEMPathHelper {
+    return new SIEMPathHelper(kbFullPath);
   }
 
   public getKbPath(): string {
@@ -108,18 +94,5 @@ export class SIEMPathHelper extends PathLocator {
 
   public getRequiredRootDirectories(): string[] {
     return [path.join('common', 'rules_filters'), 'packages'];
-  }
-
-  public isKbOpened(): boolean {
-    const kbPath = SIEMPathHelper.get();
-    const requredFolders = kbPath.getContentRoots();
-    requredFolders.concat(kbPath.getRulesDirFilters());
-
-    for (const folder of requredFolders) {
-      if (!fs.existsSync(folder)) {
-        return false;
-      }
-    }
-    return true;
   }
 }

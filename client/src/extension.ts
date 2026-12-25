@@ -189,11 +189,6 @@ export async function activate(context: ExtensionContext): Promise<void> {
     refreshAgentLsp();
     if (client) context.subscriptions.push(client.onDidChangeState(refreshAgentLsp));
 
-    const rootPath =
-      vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0
-        ? vscode.workspace.workspaceFolders[0].uri.fsPath
-        : undefined;
-
     YamlHelper.configure(
       {
         lineWidth: -1,
@@ -205,7 +200,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
       async (text: string) => text
     );
 
-    await ContentTreeProvider.init(config, rootPath);
+    await ContentTreeProvider.init(config, config.getKbFullPath());
     LocalizationEditorViewProvider.init(config);
     UnitTestContentEditorViewProvider.init(config);
     IntegrationTestEditorViewProvider.init(config);

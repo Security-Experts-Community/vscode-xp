@@ -27,7 +27,12 @@ export abstract class PathLocator {
   public abstract getContentRoots(): string[];
   public abstract getRequiredRootDirectories(): string[];
   public abstract getPackages(): string[];
-  public abstract isKbOpened(): boolean;
+  public isKbOpened(): boolean {
+    if (!this._kbFullPath || !fs.existsSync(this._kbFullPath)) return false;
+    const roots = this.getContentRoots();
+    return roots.length > 0 && roots.every(root => fs.statSync(root, { throwIfNoEntry: false })?.isDirectory());
+  }
+
   public abstract getRootByPath(directory: string): string;
   public abstract getKbPath(): string;
 

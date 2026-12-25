@@ -7,22 +7,8 @@ import { XpException } from '../xpException';
 import { ArgumentException } from '../argumentException';
 
 export class EDRPathHelper extends PathLocator {
-  private constructor(kbFullPath: string) {
-    super(kbFullPath);
-  }
-
-  private static _instance: EDRPathHelper;
-
-  public static get(): EDRPathHelper {
-    const kbFullPath =
-      vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0
-        ? vscode.workspace.workspaceFolders[0].uri.fsPath
-        : undefined;
-
-    if (!EDRPathHelper._instance) {
-      EDRPathHelper._instance = new EDRPathHelper(kbFullPath);
-    }
-    return EDRPathHelper._instance;
+  public static get(kbFullPath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath): EDRPathHelper {
+    return new EDRPathHelper(kbFullPath);
   }
 
   public getKbPath(): string {
@@ -122,17 +108,5 @@ export class EDRPathHelper extends PathLocator {
       path.join('rules', 'windows'),
       path.join('rules', 'linux')
     ];
-  }
-
-  public isKbOpened(): boolean {
-    const kbPath = EDRPathHelper.get();
-    const requiredFolders = kbPath.getContentRoots();
-    requiredFolders.concat(kbPath.getRulesDirFilters());
-    for (const folder of requiredFolders) {
-      if (!fs.existsSync(folder)) {
-        return false;
-      }
-    }
-    return true;
   }
 }

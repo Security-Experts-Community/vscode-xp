@@ -49,7 +49,7 @@ export class AgentServiceContainer implements vscode.Disposable {
   private shutdownPromise?: Promise<void>;
 
   constructor(config: Configuration, private readonly log?: Logger) {
-    this.identity = new WorkspaceIdentity();
+    this.identity = new WorkspaceIdentity(config.getKbFullPath());
     this.readiness = new ReadinessTracker(config, this.identity, () => lspState);
     this.resolver = new TargetResolver(this.identity);
     this.jobs = new AgentJobRegistry();

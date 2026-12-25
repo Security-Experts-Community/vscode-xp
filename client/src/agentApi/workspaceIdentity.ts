@@ -6,6 +6,7 @@ import { Guid } from 'guid-typescript';
 import * as vscode from 'vscode';
 
 import { AgentError } from './contracts';
+import { isOpenWorkspacePath } from '../models/locator/workspaceKnowledgebase';
 
 /** The KB root resolved fresh for every request. Never cached across calls. */
 export interface ResolvedRoot {
@@ -13,7 +14,7 @@ export interface ResolvedRoot {
   rootId: string;
   /** Real (symlink-resolved) absolute path of the KB root. */
   rootPath: string;
-  /** The workspace folder path as configured (not realpath'd). */
+  /** The selected KB path before resolving links. */
   workspacePath: string;
 }
 
@@ -22,19 +23,20 @@ export class WorkspaceIdentity {
   /** Fresh GUID per Extension Host; two windows of one KB never share it. */
   public readonly instanceId: string = Guid.create().toString();
 
-  /**
-   * Resolves the current KB root (first workspace folder).
-   *
-   * Throws ROOT_NOT_ALLOWED when no workspace folder is open or the folder
-   * cannot be resolved on disk. Multi-root arbitrariness stays out of scope:
-   * the first folder is the same root the tree and the locators use.
-   */
+  constructor(private readonly selectedRoot?: string) {}
+
+  /** Never widen a nested KB to its parent, or keep granting access to a closed folder. */
+  private workspacePath(): string | undefined {
+    const folders = (vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.fsPath);
+    const root = this.selectedRoot ?? folders[0];
+    return isOpenWorkspacePath(folders, root) ? root : undefined;
+  }
+
   public resolveRoot(expectedRootId?: string): ResolvedRoot {
-    const folders = vscode.workspace.workspaceFolders;
-    if (!folders || folders.length === 0) {
-      throw new AgentError('ROOT_NOT_ALLOWED', 'No workspace folder is open.');
+    const workspacePath = this.workspacePath();
+    if (!workspacePath) {
+      throw new AgentError('ROOT_NOT_ALLOWED', 'The knowledge base is not in an open workspace folder.');
     }
-    const workspacePath = folders[0].uri.fsPath;
     let rootPath: string;
     try {
       rootPath = fs.realpathSync(workspacePath);
@@ -57,14 +59,12 @@ export class WorkspaceIdentity {
 
   /** The current root path without throwing; used by status/readiness reads. */
   public currentRootPath(): string | undefined {
-    const folders = vscode.workspace.workspaceFolders;
-    if (!folders || folders.length === 0) {
-      return undefined;
-    }
+    const workspacePath = this.workspacePath();
+    if (!workspacePath) return undefined;
     try {
-      return fs.realpathSync(folders[0].uri.fsPath);
+      return fs.realpathSync(workspacePath);
     } catch {
-      return folders[0].uri.fsPath;
+      return workspacePath;
     }
   }
 

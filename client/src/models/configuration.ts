@@ -12,6 +12,7 @@ import { ContentType } from '../contentType/contentType';
 import { Localization } from './content/localization';
 import { EDRPathHelper } from './locator/EDRPathLocator';
 import { OsType, PathLocator } from './locator/pathLocator';
+import { isOpenWorkspacePath, resolveWorkspaceKbRoot } from './locator/workspaceKnowledgebase';
 import { SIEMPathHelper } from './locator/SIEMPathLocator';
 import { FileDiagnostics } from './siemj/siemJOutputParser';
 import { LocalizationService } from '../l10n/localizationService';
@@ -82,7 +83,7 @@ export class Configuration {
     'kbtVersionsDirectory',
     ...Configuration.KBT_TOOL_PATH_SETTINGS
   ];
-  private constructor(context: vscode.ExtensionContext) {
+  private constructor(context: vscode.ExtensionContext, private readonly workspaceKbRoot: string) {
     this.context = context;
 
     const contentType = this.getContentType();
@@ -100,17 +101,7 @@ export class Configuration {
     return this.pathHelper.getRulesDirFilters();
   }
 
-  /**
-   * Путь к каталогу `common/rules_filters`, вычисленный относительно корня контента
-   * (директории, содержащей `packages`), а не корня воркспейса VS Code.
-   *
-   * `getRulesDirFilters()` строит путь от `getKbFullPath()` (корень воркспейса). Если воркспейс
-   * открыт на уровень выше самой базы знаний (например, папка-родитель, содержащая
-   * `knowledgebase/`), сегмент базы знаний теряется, и путь промахивается. Здесь база берётся
-   * из фактического корня контента, как это делает `rules_src`.
-   *
-   * @param contentRootPath путь к корню контента (директория `.../packages`).
-   */
+  /** Use the actual build input, which can also be a snapshot of the workspace KB. */
   public getRulesDirFiltersByContentRoot(contentRootPath: string): string {
     return path.join(path.dirname(contentRootPath), 'common', 'rules_filters');
   }
@@ -121,7 +112,7 @@ export class Configuration {
     return this.pathHelper.getPackages();
   }
   public isKbOpened(): boolean {
-    return this.pathHelper.isKbOpened();
+    return !!this.getWorkspaceKbRoot() && this.pathHelper.isKbOpened();
   }
   public getRootByPath(directory: string): string {
     return this.pathHelper.getRootByPath(directory);
@@ -133,9 +124,9 @@ export class Configuration {
   public setContentType(contentType: ContentType): void {
     const previous = this.getContentType();
     if (contentType === ContentType.EDR) {
-      this.pathHelper = EDRPathHelper.get();
+      this.pathHelper = EDRPathHelper.get(this.workspaceKbRoot);
     } else {
-      this.pathHelper = SIEMPathHelper.get();
+      this.pathHelper = SIEMPathHelper.get(this.workspaceKbRoot);
     }
     this.activeContentType = contentType;
     if (previous !== contentType) this.invalidateContent();
@@ -405,6 +396,12 @@ export class Configuration {
     return this.localizationService.getMessage(messageKey, ...args);
   }
 
+  /** Diagnostic snapshots and removed folders cannot become the active workspace KB. */
+  public getWorkspaceKbRoot(): string | undefined {
+    const folders = (vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.fsPath);
+    return isOpenWorkspacePath(folders, this.workspaceKbRoot) ? this.workspaceKbRoot : undefined;
+  }
+
   public getKbFullPath(): string {
     return this.pathHelper.getKbPath();
   }
@@ -503,7 +500,7 @@ export class Configuration {
         containerName: this.getWorkspaceConfiguration().get<string>('docker.containerName'),
         composeFile: this.getWorkspaceConfiguration().get<string>('docker.composeFile'),
         serviceName: this.getWorkspaceConfiguration().get<string>('docker.serviceName'),
-        workspaceHostPath: this.getWorkspaceConfiguration().get<string>('docker.workspaceHostPath'),
+        workspaceHostPath: this.getDockerWorkspaceHostPath(),
         workspaceContainerPath: this.getWorkspaceConfiguration().get<string>(
           'docker.workspaceContainerPath'
         ),
@@ -2018,7 +2015,7 @@ export class Configuration {
       return configuredPath;
     }
 
-    return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    return this.getWorkspaceKbRoot();
   }
 
   private getDefaultLocalOutputDirectoryPath(): string {
@@ -2138,7 +2135,12 @@ export class Configuration {
   }
 
   public static async init(context: vscode.ExtensionContext): Promise<Configuration> {
-    this._instance = new Configuration(context);
+    const folders = (vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.fsPath);
+    const settings = vscode.workspace.getConfiguration('xpConfig');
+    const mode = settings.get<ToolExecutionMode>('toolExecutionMode') ?? 'auto';
+    const dockerHost = ToolRunnerFactory.resolveMode(mode) === 'docker'
+      ? settings.get<string>('docker.workspaceHostPath') : undefined;
+    this._instance = new Configuration(context, await resolveWorkspaceKbRoot(folders, dockerHost));
     return this._instance;
   }
 
